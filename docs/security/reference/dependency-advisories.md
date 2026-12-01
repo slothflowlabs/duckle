@@ -126,6 +126,27 @@ and `parquet`'s command-line tools read through `Decoder::new`, and the rest use
 
 ---
 
+## RUSTSEC-2026-0620 - `curve25519-dalek` 4.1.3, scalar multiplication in the AVX-512 backend
+
+**Is there a fix?** On 5.1.0, and Duckle's 5.x copy took it: 5.0.0, through `ed25519-dalek` 3
+in `russh` (SFTP and SSH) and the runner, is now 5.1.0. This copy, 4.1.3, is what
+`ed25519-dalek` 2.2.0 requires, and 4.x has no patched release. It comes through `nkeys`
+0.4.5, which `async-nats` requires (its newest release, 0.53.0, still asks for `nkeys` ^0.4),
+and through `jsonwebtoken` 11.1.0. `jsonwebtoken` 12.0.0 has moved to `ed25519-dalek` 3, but
+it is a major release, and the `nkeys` path keeps 4.1.3 in the tree either way.
+
+**Is it reachable?** No. The flawed code is the AVX-512 IFMA backend, which 4.1.3 selects
+only under `cfg(all(curve25519_dalek_backend = "simd", nightly))`, and its build script sets
+`nightly` only when the compiler is a nightly rustc. Every Duckle build is on stable:
+`rust-toolchain.toml` pins `stable`, and CI and the release use
+`dtolnay/rust-toolchain@stable`. The 5.x line enables the backend on a stable rustc from
+1.89, which is why that copy was upgraded instead.
+
+**Remove when:** `async-nats` takes `nkeys` 0.6 and `jsonwebtoken` moves to 12, both on
+`ed25519-dalek` 3. The entry is wrong at once if Duckle ever builds with a nightly rustc.
+
+---
+
 ## GHSA-fc5q-39xc-vjpf - `picomatch` 4.0.7, ReDoS through repeated extglobs
 
 **Is there a fix?** No. The advisory covers every release up to 4.0.7, which is the
