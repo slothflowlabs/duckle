@@ -2735,7 +2735,11 @@ pub enum RestPagination {
     /// Increment `?<page_param>=N` starting at `start_page` (default 1)
     /// until a page returns 0 rows, or, with `has_more_path` (#399), until
     /// the true/false at that JSON pointer says there is no other page.
-    Page { page_param: String, start_page: u64, has_more_path: Option<String> },
+    ///
+    /// #412: with `total_pages_path`, a JSON pointer to the API's page count,
+    /// the walk also ends once that many pages are read, without asking for
+    /// one past the last.
+    Page { page_param: String, start_page: u64, has_more_path: Option<String>, total_pages_path: Option<String> },
     /// Follow RFC 5988 `Link` response header with rel="next".
     Link,
     /// Take the value at `next_path` from the response body and use it
@@ -2856,6 +2860,9 @@ pub struct RestSourceSpec {
     pub pagination: RestPagination,
     /// Hard cap on pages fetched (safety net against runaway loops).
     pub max_pages: u64,
+    /// #412: read only this many pages and keep them, on purpose. Unlike
+    /// `max_pages`, reaching it is not an error. None reads every page.
+    pub page_limit: Option<u64>,
     /// Stamp each row with where it came from: the exact URL, the status the
     /// server answered with, and when it was fetched.
     ///

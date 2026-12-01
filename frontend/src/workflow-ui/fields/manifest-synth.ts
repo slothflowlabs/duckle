@@ -6400,6 +6400,7 @@ function synthApiSource(comp: ComponentDef): ComponentManifest {
                     label: 'Page query parameter (page style)',
                     kind: 'text',
                     placeholder: 'page',
+                    description: 'The name of the query parameter the API reads the page number from, as it appears in its URL: page for ?page=2. Not a path in the response.',
                 },
                 {
                     key: 'startPage',
@@ -6408,10 +6409,24 @@ function synthApiSource(comp: ComponentDef): ComponentManifest {
                     defaultValue: 1,
                 },
                 {
+                    key: 'totalPagesPath',
+                    label: 'Total-pages JSON pointer (page style)',
+                    kind: 'text',
+                    placeholder: '/pagination/total_pages',
+                    description: "Optional. JSON pointer to the API's own page count in each response (e.g. /pagination/total_pages). When set, paging stops after that many pages instead of asking for one more and waiting for an empty page. The node fails if it is missing or not a whole number.",
+                },
+                {
                     key: 'maxPages',
                     label: 'Max pages (safety cap)',
                     kind: 'integer',
                     defaultValue: 100,
+                    description: 'Fails the run if it is reached while pages remain, so a partial read never passes as the whole. To read only the first pages on purpose, use Read only the first N pages.',
+                },
+                {
+                    key: 'pageLimit',
+                    label: 'Read only the first N pages',
+                    kind: 'integer',
+                    description: 'Optional. Stops after this many pages and keeps what was read, even if the API has more. Blank reads every page.',
                 },
                 {
                     key: 'urlTemplate',

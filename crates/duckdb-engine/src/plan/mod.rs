@@ -7622,6 +7622,9 @@ fn build_stage(
             response_format: RestResponseFormat::Json,
             pagination,
             max_pages,
+            // #412: the first-N-pages limit is a src.rest field; the GraphQL
+            // forms leave it out (GRAPHQL_DEAD_KEYS) and page to the end.
+            page_limit: None,
             oauth: None,
             from_view: None,
             url_template: None,
@@ -7797,7 +7800,12 @@ fn build_stage(
                     .get("startPage")
                     .and_then(|v| v.as_u64())
                     .unwrap_or(1);
-                RestPagination::Page { page_param: param, start_page, has_more_path }
+                // #412: a JSON pointer to the API's own page count.
+                let total_pages_path = string_prop(&props, "totalPagesPath")
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| if s.starts_with('/') { s } else { format!("/{}", s) });
+                RestPagination::Page { page_param: param, start_page, has_more_path, total_pages_path }
             }
             "link" => RestPagination::Link,
             "nextUrl" => {
@@ -7860,6 +7868,8 @@ fn build_stage(
             response_format,
             pagination,
             max_pages,
+            // #412: the first N pages on purpose; blank or 0 reads them all.
+            page_limit: props.get("pageLimit").and_then(|v| v.as_u64()).filter(|n| *n > 0),
             oauth,
             declared_schema: node.data.schema.clone(),
             // #257: a URL template plus a main input turns this one node into a

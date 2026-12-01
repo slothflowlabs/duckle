@@ -11060,6 +11060,98 @@ fn src_rest_more_pages_flag_that_is_not_a_boolean_fails() {
     assert!(err.contains("/data/pagination/hasMore") && err.contains("missing"), "{err}");
 }
 
+/// #412: one page in the shape the issue gives: rows under data, and the API's
+/// own page count under pagination.total_pages.
+fn page_count_reply(ids: &[u32], total_pages: u32) -> String {
+    let rows: Vec<String> = ids.iter().map(|i| format!(r#"{{"id":{i}}}"#)).collect();
+    http_reply(
+        "200 OK",
+        "",
+        &format!(r#"{{"data":[{}],"pagination":{{"limit":2,"total_pages":{total_pages}}},"status":200}}"#, rows.join(",")),
+    )
+}
+
+/// A src.rest node paging by page number over the rows under /data, into a
+/// JSONL sink, with `paging` added to its props.
+fn page_number_doc(port: u16, paging: Value, out: &str) -> PipelineDoc {
+    let mut props = json!({
+        "url": format!("http://127.0.0.1:{port}/items"),
+        "responsePath": "/data",
+        "paginationType": "page",
+    });
+    props.as_object_mut().unwrap().extend(paging.as_object().unwrap().clone());
+    doc(
+        json!([node("q", "src.rest", props), node("k", "snk.jsonl", json!({ "path": out }))]),
+        json!([main_edge("e1", "q", "k")]),
+    )
+}
+
+/// #412: page numbers stopped only on an empty page, so an API that gives its
+/// page count was asked for one page past it, and Max pages set to that count
+/// failed a run that had read every page. A total-pages pointer ends the walk on
+/// the last page; written without its leading `/`, as the other pointers may be.
+#[test]
+fn src_rest_page_pagination_stops_at_the_apis_page_count() {
+    let engine = engine_or_skip!();
+    let (port, rx) = serve_script(vec![
+        page_count_reply(&[1, 2], 3),
+        page_count_reply(&[3, 4], 3),
+        page_count_reply(&[5, 6], 3),
+        page_count_reply(&[7], 3),
+    ]);
+    let tmp = tempfile::tempdir().unwrap();
+    let out = out_path(tmp.path(), "items.jsonl");
+    let paging = json!({ "totalPagesPath": "pagination/total_pages", "maxPages": 3 });
+    let r = engine.execute_pipeline(&page_number_doc(port, paging, &out));
+    let sent: Vec<String> = rx.try_iter().collect();
+    assert_eq!(r.status, "ok", "{:?}", r.error);
+    assert_eq!(std::fs::read_to_string(&out).unwrap().lines().count(), 6);
+    assert_eq!(sent.len(), 3, "no request past the API's last page: {sent:?}");
+    assert!(sent[2].starts_with("GET /items?page=3 "), "{}", sent[2]);
+}
+
+/// #412: a page parameter the API does not read ("pagination/page", a path into
+/// the response) got page 1 back for every page, so the run read the same rows
+/// until Max pages and then blamed the cap. A page that repeats the one before
+/// it now fails there, naming the parameter.
+#[test]
+fn src_rest_page_that_repeats_the_one_before_fails_naming_the_parameter() {
+    let engine = engine_or_skip!();
+    let (port, rx) = serve_script(vec![
+        page_count_reply(&[1, 2], 3),
+        page_count_reply(&[1, 2], 3),
+        page_count_reply(&[1, 2], 3),
+    ]);
+    let tmp = tempfile::tempdir().unwrap();
+    let out = out_path(tmp.path(), "never.jsonl");
+    let r = engine.execute_pipeline(&page_number_doc(port, json!({ "pageParam": "pagination/page" }), &out));
+    let sent: Vec<String> = rx.try_iter().collect();
+    assert_eq!(r.status, "error");
+    let err = r.error.unwrap_or_default();
+    assert!(err.contains("'pagination/page'") && err.contains("page 2"), "{err}");
+    assert_eq!(sent.len(), 2, "stops at the first repeat, not at Max pages: {sent:?}");
+}
+
+/// #412: Max pages fails a run it stops short, since a partial read must not pass
+/// as the whole. Reading only the first pages is a choice of its own, and keeps
+/// what it read.
+#[test]
+fn src_rest_reads_only_the_first_pages_it_is_asked_for() {
+    let engine = engine_or_skip!();
+    let (port, rx) = serve_script(vec![
+        page_count_reply(&[1, 2], 9),
+        page_count_reply(&[3, 4], 9),
+        page_count_reply(&[5, 6], 9),
+    ]);
+    let tmp = tempfile::tempdir().unwrap();
+    let out = out_path(tmp.path(), "items.jsonl");
+    let r = engine.execute_pipeline(&page_number_doc(port, json!({ "pageLimit": 2 }), &out));
+    let sent: Vec<String> = rx.try_iter().collect();
+    assert_eq!(r.status, "ok", "{:?}", r.error);
+    assert_eq!(std::fs::read_to_string(&out).unwrap().lines().count(), 4);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+}
+
 /// #407: one page of a POST API that answers `{"data": [...], "hasMore": ...}`.
 fn post_page(ids: &[u32], has_more: &str) -> String {
     let rows: Vec<String> = ids.iter().map(|i| format!(r#"{{"id":{i}}}"#)).collect();

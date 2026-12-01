@@ -1061,7 +1061,9 @@ mod tests {
         // itself had been filtered out.
         // `responseFormat` too: the arm reads every answer as JSON, so a choice of
         // XML or server-sent events changed nothing.
-        const DEAD: [&str; 7] = [
+        // #412: and the page-number count and the first-N-pages limit, which the
+        // arm hardcodes away (no page numbers, page_limit None).
+        const DEAD: [&str; 9] = [
             "paginationType",
             "concurrency",
             "checkpoint",
@@ -1069,6 +1071,8 @@ mod tests {
             "maxRequests",
             "nextUrlPath",
             "responseFormat",
+            "totalPagesPath",
+            "pageLimit",
         ];
         const PAGING: [&str; 4] = ["cursorNextPath", "hasMorePath", "cursorVariable", "maxPages"];
         for id in ["src.graphql", "src.linear", "src.monday"] {

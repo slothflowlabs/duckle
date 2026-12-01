@@ -17109,6 +17109,15 @@ impl DuckdbEngine {
                 _ => 1,
             };
             let mut parent_pages = 0_u64;
+            // #412: page numbers that stop only on an empty page never stop
+            // when the API does not read the page parameter, since it serves
+            // the same page again. With no flag or page count of the API's own
+            // to stop on, a page that repeats the one before fails there.
+            let watch_repeats = matches!(
+                &spec.pagination,
+                RestPagination::Page { has_more_path: None, total_pages_path: None, .. }
+            );
+            let mut last_page_print: Option<u64> = None;
             // An API that takes the page in a POST body gets it there: `{offset}`,
             // `{page}` and `{page_size}` in the body are filled in for every
             // request, and the query parameter they stand for is left off. Offset
@@ -17325,6 +17334,28 @@ impl DuckdbEngine {
                     }
                 };
                 let row_count = rows.len();
+                // #412: compared before any stamp, which would tell two copies of
+                // one page apart.
+                if watch_repeats && row_count > 0 {
+                    let print = page_fingerprint(&rows);
+                    if last_page_print == Some(print) {
+                        let param = match &spec.pagination {
+                            RestPagination::Page { page_param, .. } if !paged_in_body("{page}") => {
+                                format!("the page parameter '{page_param}'")
+                            }
+                            _ => "the {page} in the request body".to_string(),
+                        };
+                        return Err(EngineError::Query(format!(
+                            "rest: page {page_no} came back with the same {row_count} row(s) as page {}, \
+                             so the API does not seem to read {param}. Set Page query parameter to the \
+                             name the API takes in its URL (page for ?page=2), not a path in its response. \
+                             If the API repeats its last page past the end instead, set a total-pages or \
+                             more-pages JSON pointer so paging knows where to stop.",
+                            page_no.saturating_sub(1)
+                        )));
+                    }
+                    last_page_print = Some(print);
+                }
                 // Stamp each row with where it came from. Underscore-prefixed, matching the
                 // audit stamp the rest of the tool writes, and only on a row that is an
                 // object - a scalar row has nowhere to put it.
@@ -17490,13 +17521,23 @@ impl DuckdbEngine {
                             }
                         }
                     }
-                    RestPagination::Page { page_param, has_more_path, .. } => {
+                    RestPagination::Page { page_param, has_more_path, total_pages_path, .. } => {
                         // #399: the API's own word where it gives one, else an
                         // empty page.
                         let more = match has_more_path {
                             Some(p) => more_pages(&response, p, parent_pages, &format!("{} {page_url}", spec.method))?,
                             None => row_count > 0,
                         };
+                        // #412: and its own page count, where it gives one, ends
+                        // the walk on the last page instead of one past it.
+                        let more = more
+                            && match total_pages_path {
+                                Some(p) => {
+                                    parent_pages
+                                        < page_count(&response, p, parent_pages, &format!("{} {page_url}", spec.method))?
+                                }
+                                None => true,
+                            };
                         if !more {
                             false
                         } else {
@@ -17562,6 +17603,11 @@ impl DuckdbEngine {
                     }
                 };
                 if !advanced {
+                    break;
+                }
+                // #412: the first N pages, on purpose: what was read is the
+                // result, unlike Max pages, which fails a run it stops short.
+                if spec.page_limit.is_some_and(|n| parent_pages >= n) {
                     break;
                 }
                 if parent_pages >= spec.max_pages {
@@ -21119,6 +21165,36 @@ fn more_pages(response: &JsonValue, path: &str, page: u64, request: &str) -> Res
             answer_excerpt(response)
         ))),
     }
+}
+
+/// #412: the API's own page count, the whole number at `path`. A number written
+/// as text is read too; anything else fails the node, naming the path, as the
+/// more-pages flag does.
+fn page_count(response: &JsonValue, path: &str, page: u64, request: &str) -> Result<u64, EngineError> {
+    let found = response.pointer(path);
+    let count = match found {
+        Some(JsonValue::Number(n)) => n.as_u64(),
+        Some(JsonValue::String(s)) => s.trim().parse::<u64>().ok(),
+        _ => None,
+    };
+    count.ok_or_else(|| {
+        EngineError::Query(format!(
+            "rest: the page count at {path} is {} in the answer to page {page} ({request}), \
+             where a whole number was expected. That answer begins: {}",
+            found.map_or("missing".to_string(), |v| v.to_string()),
+            answer_excerpt(response)
+        ))
+    })
+}
+
+/// #412: what one page held, to tell a page the API serves again from a new one.
+fn page_fingerprint(rows: &[JsonValue]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for row in rows {
+        row.to_string().hash(&mut h);
+    }
+    h.finish()
 }
 
 /// #407: the placeholders that put the page in a request body.
