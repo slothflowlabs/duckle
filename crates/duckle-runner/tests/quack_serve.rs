@@ -83,6 +83,27 @@ fn a_server_answers_its_token_and_stops_with_the_runner() {
     }
 }
 
+/// An --init statement that fails stops the server before it answers, and the
+/// runner says so, rather than serving without what --init was to set up.
+#[test]
+fn a_failing_init_stops_the_server_before_it_serves() {
+    let Some(duckdb) = duckdb() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let init = tmp.path().join("init.sql");
+    std::fs::write(&init, "SELECT * FROM no_such_table;\n").unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let out = Command::new(env!("CARGO_BIN_EXE_duckle-runner"))
+        .args(["quack-serve", "--listen", &format!("localhost:{port}"), "--gpu", "off", "--duckdb", &duckdb])
+        .arg("--init")
+        .arg(&init)
+        .env("DUCKLE_QUACK_TOKEN", TOKEN)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{}", String::from_utf8_lossy(&out.stdout));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("no_such_table") && err.contains("stopped before it answered"), "{err}");
+}
+
 #[test]
 fn without_a_token_it_does_not_start() {
     let out = Command::new(env!("CARGO_BIN_EXE_duckle-runner"))

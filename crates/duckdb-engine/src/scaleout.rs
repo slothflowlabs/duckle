@@ -122,6 +122,11 @@ impl DuckdbEngine {
         for s in &spec.servers {
             policy::outbound_host_allowed(&scaleout::quack_host(s)).map_err(EngineError::Query)?;
         }
+        // Every process below loads the quack extension at once. Where it is
+        // not installed yet, each would download it into the same cache file
+        // and some lose that race (CI, DuckDB 2.0.1: servers that never started),
+        // so one process installs it first.
+        self.run(None, &policy::duckdb_extension_prelude("quack", false), false)?;
         // A preview or a schema detect reads one file on one server.
         let servers: Vec<String> = if self.probing {
             spec.servers[..1].to_vec()

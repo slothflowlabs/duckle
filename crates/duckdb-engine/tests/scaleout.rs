@@ -37,30 +37,56 @@ struct Server {
     port: u16,
 }
 
+/// The quack extension, installed once before any server starts. The tests run
+/// at once, and servers each downloading it into the same cache file lost that
+/// race on a fresh CI runner (DuckDB 2.0.1): some never started, and one served
+/// without the setting its own init made, which needs the extension too.
+fn quack_installed(bin: &str) {
+    static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    ONCE.get_or_init(|| {
+        let out = Command::new(bin)
+            .args([":memory:", "-no-init", "-c", "INSTALL quack; LOAD quack;"])
+            .env("DUCKDB_AGENT_MODE", "0")
+            .output()
+            .expect("duckdb runs");
+        assert!(out.status.success(), "INSTALL quack: {}", String::from_utf8_lossy(&out.stderr));
+    });
+}
+
 impl Server {
     /// `init` runs before the server starts, in the server's own session.
     fn start(bin: &str, init: &str) -> Server {
+        quack_installed(bin);
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        // What the server says goes to a file, so a server that does not start
+        // says why rather than only that it did not answer.
+        let log = std::env::temp_dir().join(format!("duckle-scaleout-server-{port}.log"));
         let mut child = Command::new(bin)
             .args([":memory:", "-no-init"])
             .env("DUCKDB_AGENT_MODE", "0")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(std::fs::File::create(&log).expect("server log"))
             .spawn()
             .expect("duckdb starts");
+        // `.bail on`: an init statement that fails stops the server rather than
+        // leaving it serving without what the test set up.
         let sql = format!(
-            "SET threads = 2;\n{init}\nCALL quack_serve('quack:localhost:{port}', token := '{TOKEN}');\n"
+            ".bail on\nSET threads = 2;\n{init}\nCALL quack_serve('quack:localhost:{port}', token := '{TOKEN}');\n"
         );
         // stdin stays open: the server lives as long as the process waits on it.
         child.stdin.as_mut().unwrap().write_all(sql.as_bytes()).unwrap();
-        let server = Server { child, port };
+        let mut server = Server { child, port };
         let deadline = Instant::now() + Duration::from_secs(90);
         let probe = format!(
             "SELECT * FROM quack_query('quack:localhost:{port}', 'SELECT 1 AS one', token := '{TOKEN}')"
         );
         while query(bin, &probe).is_empty() {
-            assert!(Instant::now() < deadline, "the server on port {port} never answered");
+            let said = || std::fs::read_to_string(&log).unwrap_or_default();
+            if let Ok(Some(status)) = server.child.try_wait() {
+                panic!("the server on port {port} stopped ({status}): {}", said());
+            }
+            assert!(Instant::now() < deadline, "the server on port {port} never answered: {}", said());
             std::thread::sleep(Duration::from_millis(250));
         }
         server

@@ -175,7 +175,9 @@ pub fn run() -> Result<i32, String> {
     let token = token.unwrap_or_default();
     let bin = crate::resolve_duckdb(o.duckdb.clone())?;
 
-    let mut sql = String::new();
+    // A statement that fails (a bad --init, say) stops the server, rather than
+    // leaving it serving without what was meant to be set up first.
+    let mut sql = String::from(".bail on\n");
     if let Some(n) = o.threads {
         sql.push_str(&format!("SET threads = {n};\n"));
     }

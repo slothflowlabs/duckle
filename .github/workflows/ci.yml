@@ -150,7 +150,7 @@ jobs:
         # parallel test threads downloading the same extension into the
         # shared ~/.duckdb cache.
         run: |
-          "$DUCKLE_DUCKDB_BIN" :memory: -c "INSTALL postgres; INSTALL mysql; INSTALL sqlite; INSTALL excel; INSTALL httpfs; INSTALL iceberg; INSTALL delta; INSTALL ducklake; INSTALL vss; INSTALL fts; INSTALL inet;"
+          "$DUCKLE_DUCKDB_BIN" :memory: -c "INSTALL postgres; INSTALL mysql; INSTALL sqlite; INSTALL excel; INSTALL httpfs; INSTALL iceberg; INSTALL delta; INSTALL ducklake; INSTALL vss; INSTALL fts; INSTALL inet; INSTALL quack;"
 
       # The desktop crate embeds duckle-runner AND duckle-mcp at compile time
       # via build.rs include_bytes!, so both binaries must exist before anything
