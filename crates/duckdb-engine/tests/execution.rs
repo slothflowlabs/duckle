@@ -4177,6 +4177,67 @@ fn sqlserver_upsert_merges_and_inserts() {
     assert_upsert_result(&out);
 }
 
+/// #414, the reporter's shape: key (id, key, value), and `value` is NULL on the
+/// row to mark processed. SQL Server's `t.value = s.value` is never true for a
+/// NULL, so the MERGE inserted the row again on every run instead of updating.
+#[test]
+fn sqlserver_upsert_matches_a_null_in_a_key_column() {
+    let engine = engine_or_skip!();
+    let (host, port, db, user, pass) = match mssql_env() {
+        Some(x) => x,
+        None => {
+            eprintln!("skipping: set DUCKLE_MSSQL_HOST to run against a real SQL Server");
+            return;
+        }
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let seed = write_file(
+        tmp.path(),
+        "seed.csv",
+        "id,key,value,processed\n1665633392,Operator,,0\n1665633392,pincode,5279,1\n",
+    );
+    let mark = write_file(tmp.path(), "mark.csv", "id,key,value,processed\n1665633392,Operator,,1\n");
+    let out = out_path(tmp.path(), "out.csv");
+    let table = format!("duckle_nullkey_{}", uniq_suffix());
+    let snk = |path: &str, mode: &str| {
+        json!([
+            node("s", "src.csv", json!({ "path": path, "hasHeader": true })),
+            node("w", "snk.sqlserver", json!({
+                "host": host, "port": port, "database": db, "user": user, "password": pass,
+                "schema": "dbo", "tableName": table, "mode": mode,
+                "conflictColumns": ["id", "key", "value"], "trustCert": true
+            })),
+        ])
+    };
+    let r1 = engine.execute_pipeline(&doc(snk(&seed, "overwrite"), json!([main_edge("e", "s", "w")])));
+    assert_eq!(r1.status, "ok", "seed failed: {:?}", r1.error);
+    // Twice: the first run used to insert a second Operator row, and every run
+    // after it another one.
+    for _ in 0..2 {
+        let r2 = engine.execute_pipeline(&doc(snk(&mark, "upsert"), json!([main_edge("e", "s", "w")])));
+        assert_eq!(r2.status, "ok", "upsert failed: {:?}", r2.error);
+    }
+    let read = doc(
+        json!([
+            node("r", "src.sqlserver", json!({
+                "host": host, "port": port, "database": db, "user": user, "password": pass,
+                "query": format!("SELECT [key], [value], processed FROM dbo.[{table}] ORDER BY [key]"),
+                "trustCert": true
+            })),
+            node("k", "snk.csv", json!({ "path": out, "hasHeader": true })),
+        ]),
+        json!([main_edge("e", "r", "k")]),
+    );
+    let r3 = engine.execute_pipeline(&read);
+    assert_eq!(r3.status, "ok", "readback failed: {:?}", r3.error);
+    let csv = std::fs::read_to_string(&out).unwrap();
+    assert_eq!(
+        csv.lines().skip(1).collect::<Vec<_>>(),
+        ["Operator,,1", "pincode,5279,1"],
+        "the NULL-keyed row must be updated once, not inserted again: {csv}"
+    );
+}
+
 /// tiberius 0.13 gave every command round-trip a 30s limit by default, where
 /// 0.12 had none. A query can go quiet for longer than that and still be right -
 /// a big sort, a MERGE, a slow view - so a batch that sends nothing for 31s must
@@ -4498,7 +4559,7 @@ fn duckdb_upsert_without_conflict_columns_errors() {
 /// whatever DuckDB does with them. DuckDB 2.0.0 refused them only when the key
 /// was already in the table; 2.0.1 applies every match instead, so which row's
 /// values won was not defined; and a NEW key arriving twice was always inserted
-/// twice. A NULL key never matches anything, so it is not "one key".
+/// twice. A NULL key matches the same NULL (#414), so it is one key too.
 #[test]
 fn duckdb_merge_refuses_two_input_rows_for_one_key() {
     let engine = engine_or_skip!();
@@ -4551,10 +4612,66 @@ fn duckdb_merge_refuses_two_input_rows_for_one_key() {
     assert!(format!("{:?}", r.error).contains("id=2"), "got: {:?}", r.error);
     assert_eq!(table("after_new"), "1,old");
 
-    // One row per key merges as before, and NULL keys are each inserted.
-    let r = write("clean", "id,name\n1,new\n3,c\n,x\n,y\n", "merge");
+    // One row per key merges as before, a NULL key among them.
+    let r = write("clean", "id,name\n1,new\n3,c\n,x\n", "merge");
     assert_eq!(r.status, "ok", "a merge with one row per key: {:?}", r.error);
-    assert_eq!(table("after_clean"), ",x ,y 1,new 3,c");
+    assert_eq!(table("after_clean"), ",x 1,new 3,c");
+
+    // The NULL key twice is two rows for one key, and says which.
+    let r = write("null_twice", "id,name\n,y\n,z\n", "merge");
+    assert_eq!(r.status, "error", "two rows for the NULL key must be refused");
+    assert!(format!("{:?}", r.error).contains("id=NULL"), "got: {:?}", r.error);
+    assert_eq!(table("after_null_twice"), ",x 1,new 3,c");
+}
+
+/// #414: `t.k = s.k` is never true when the key holds a NULL, so every run
+/// inserted such a row again instead of updating it. The reporter's shape: the
+/// key is (id, key, value) and `value` is NULL on the rows to mark processed.
+#[test]
+fn duckdb_merge_matches_a_null_in_a_key_to_the_same_null() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let dbfile = out_path(tmp.path(), "out.duckdb");
+    let write = |name: &str, csv: &str, mode: &str| {
+        let input = write_file(tmp.path(), &format!("{name}.csv"), csv);
+        let mut source = node("s", "src.csv", json!({ "path": input, "hasHeader": true }));
+        source["data"]["schema"] = json!([
+            { "name": "id", "type": "int64" }, { "name": "key", "type": "string" },
+            { "name": "value", "type": "string" }, { "name": "processed", "type": "int64" }
+        ]);
+        engine.execute_pipeline(&doc(
+            json!([
+                source,
+                node("w", "snk.duckdb", json!({
+                    "database": dbfile, "tableName": "attrs", "mode": mode,
+                    "conflictColumns": ["id", "key", "value"]
+                })),
+            ]),
+            json!([main_edge("e", "s", "w")]),
+        ))
+    };
+    let seed = "id,key,value,processed\n1665633392,Operator,,0\n1665633392,pincode,5279,1\n";
+    assert_eq!(write("seed", seed, "overwrite").status, "ok");
+    let r = write("mark", "id,key,value,processed\n1665633392,Operator,,1\n", "merge");
+    assert_eq!(r.status, "ok", "merge: {:?}", r.error);
+
+    let out = out_path(tmp.path(), "back.csv");
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("r", "src.duckdb", json!({ "database": dbfile, "tableName": "attrs" })),
+            node("k", "snk.csv", json!({ "path": out, "hasHeader": true })),
+        ]),
+        json!([main_edge("e", "r", "k")]),
+    ));
+    assert_eq!(r.status, "ok", "read back: {:?}", r.error);
+    let mut rows: Vec<String> =
+        std::fs::read_to_string(&out).unwrap().lines().skip(1).map(String::from).collect();
+    rows.sort();
+    assert_eq!(
+        rows,
+        ["1665633392,Operator,,1", "1665633392,pincode,5279,1"],
+        "the NULL-keyed row must be updated, not inserted again"
+    );
 }
 
 #[test]
@@ -7694,6 +7811,119 @@ fn snk_databricks_posts_multirow_insert() {
     assert!(body.contains(r#""warehouse_id":"wh-abc123""#), "expected warehouse_id: {}", body);
     assert!(body.contains(r#""wait_timeout":"30s""#), "expected wait_timeout: {}", body);
     assert!(body.contains(r#""on_wait_timeout":"CONTINUE""#), "expected on_wait_timeout: {}", body);
+}
+
+/// A statement API stand-in that answers `requests` posts with `reply` and hands
+/// back the `statement` field of each request body, in order.
+fn statement_stub(
+    requests: usize,
+    reply: &'static [u8],
+) -> (u16, std::sync::mpsc::Receiver<String>, std::thread::JoinHandle<()>) {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().unwrap().port();
+    let handle = std::thread::spawn(move || {
+        for stream in incoming_bounded(&listener, requests) {
+            let mut stream = match stream { Ok(s) => s, Err(_) => break };
+            stream.set_read_timeout(Some(Duration::from_millis(250))).ok();
+            let mut buf = Vec::with_capacity(16384);
+            let mut chunk = [0u8; 4096];
+            for _ in 0..20 {
+                match stream.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    Err(_) => break,
+                }
+            }
+            let text = String::from_utf8_lossy(&buf).to_string();
+            let body = text.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+            let stmt = serde_json::from_str::<Value>(body)
+                .ok()
+                .and_then(|v| v.get("statement").and_then(Value::as_str).map(String::from))
+                .unwrap_or_default();
+            let _ = tx.send(stmt);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                reply.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(reply);
+            let _ = stream.flush();
+            let _ = stream.shutdown(std::net::Shutdown::Write);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+    (port, rx, handle)
+}
+
+/// #414: `t.k = s.k` is never true for a NULL, so an upsert inserted a row whose
+/// key holds a NULL again on every run. A key column holding a NULL in the batch
+/// matches with Spark's null-safe `<=>`; the others keep `=`.
+#[test]
+fn snk_databricks_upsert_matches_a_null_key_null_safely() {
+    let engine = engine_or_skip!();
+    let (port, rx, handle) =
+        statement_stub(1, br#"{"statement_id":"m-1","status":{"state":"SUCCEEDED"}}"#);
+    let tmp = tempfile::tempdir().unwrap();
+    let csv = write_file(tmp.path(), "in.csv", "id,key,value\n1,Operator,\n1,pincode,5279\n");
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("s", "src.csv", json!({ "path": csv, "hasHeader": true })),
+            node("db", "snk.databricks", json!({
+                "workspace": "dbc-test.cloud.databricks.com",
+                "endpoint": format!("http://127.0.0.1:{port}/api/2.0/sql/statements/"),
+                "pat": "dapi-secret-pat", "warehouseId": "wh-abc123",
+                "catalog": "main", "schema": "default", "tableName": "attrs",
+                "mode": "upsert", "conflictColumns": ["id", "key", "value"]
+            })),
+        ]),
+        json!([main_edge("e1", "s", "db")]),
+    ));
+    assert_eq!(r.status, "ok", "databricks upsert failed: {:?}", r.error);
+    let stmt = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the MERGE");
+    let _ = handle.join();
+    assert!(
+        stmt.contains("ON t.`id` = s.`id` AND t.`key` = s.`key` AND t.`value` <=> s.`value` "),
+        "only the key holding a NULL matches null-safely: {stmt}"
+    );
+}
+
+/// #414 for Snowflake: the key holding a NULL matches with IS NOT DISTINCT FROM,
+/// which Snowflake and its DuckDB-backed emulator both read.
+#[test]
+fn snk_snowflake_upsert_matches_a_null_key_null_safely() {
+    let engine = engine_or_skip!();
+    // CREATE TABLE IF NOT EXISTS, then the MERGE.
+    let (port, rx, handle) = statement_stub(2, br#"{"status":"ok"}"#);
+    let tmp = tempfile::tempdir().unwrap();
+    let csv = write_file(tmp.path(), "in.csv", "id,key,value\n1,Operator,\n1,pincode,5279\n");
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("s", "src.csv", json!({ "path": csv, "hasHeader": true })),
+            node("sf", "snk.snowflake", json!({
+                "account": "test-account",
+                "endpoint": format!("http://127.0.0.1:{port}/api/v2/statements"),
+                "authType": "pat", "pat": "test",
+                "database": "MYDB", "schema": "PUBLIC", "tableName": "ATTRS",
+                "mode": "upsert", "conflictColumns": ["id", "key", "value"]
+            })),
+        ]),
+        json!([main_edge("e1", "s", "sf")]),
+    ));
+    assert_eq!(r.status, "ok", "snowflake upsert failed: {:?}", r.error);
+    let wait = std::time::Duration::from_secs(5);
+    let create = rx.recv_timeout(wait).expect("the CREATE TABLE");
+    assert!(create.starts_with("CREATE TABLE"), "got: {create}");
+    let stmt = rx.recv_timeout(wait).expect("the MERGE");
+    let _ = handle.join();
+    assert!(
+        stmt.contains(
+            r#"ON t."id" = s."id" AND t."key" = s."key" AND t."value" IS NOT DISTINCT FROM s."value" "#
+        ),
+        "only the key holding a NULL matches null-safely: {stmt}"
+    );
 }
 
 #[test]

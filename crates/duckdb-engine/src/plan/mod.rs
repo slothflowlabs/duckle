@@ -2282,6 +2282,50 @@ pub(crate) fn delete_flag_sql(
     )
 }
 
+/// How a dialect writes "equal, or both NULL" for a MERGE key (#414).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NullSafeEq {
+    /// `a IS NOT DISTINCT FROM b`: DuckDB and Snowflake.
+    IsNotDistinctFrom,
+    /// `a <=> b`: Databricks, where Spark keeps it a join key and an OR would not be.
+    Spaceship,
+    /// `(a = b OR (a IS NULL AND b IS NULL))`: SQL Server before 2022 and Oracle,
+    /// which have no operator for it.
+    OrBothNull,
+}
+
+/// A MERGE's ON clause, `t` (the target's alias) against `s` (the source's), key
+/// by key.
+///
+/// `t.k = s.k` is never true when the key holds a NULL, so a row with a NULL in
+/// its key was inserted again on every run instead of updated (#414). A key for
+/// which `has_null` says an incoming row is NULL matches NULL to NULL. Every other
+/// key keeps a plain `=`: with no NULL arriving it gives the same answer, and it
+/// leaves an index on the target's key usable.
+pub(crate) fn merge_key_match(
+    keys: &[String],
+    t: &str,
+    s: &str,
+    quote: impl Fn(&str) -> String,
+    has_null: impl Fn(&str) -> bool,
+    eq: NullSafeEq,
+) -> String {
+    keys.iter()
+        .map(|k| {
+            let (a, b) = (format!("{t}.{}", quote(k)), format!("{s}.{}", quote(k)));
+            if !has_null(k) {
+                return format!("{a} = {b}");
+            }
+            match eq {
+                NullSafeEq::IsNotDistinctFrom => format!("{a} IS NOT DISTINCT FROM {b}"),
+                NullSafeEq::Spaceship => format!("{a} <=> {b}"),
+                NullSafeEq::OrBothNull => format!("({a} = {b} OR ({a} IS NULL AND {b} IS NULL))"),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" AND ")
+}
+
 /// Parse ADBC database options from a node's `options` array (key/value pairs)
 /// plus the optional bare `uri` convenience key. Shared by src.adbc-style
 /// wrappers and the ADBC ingest sink.

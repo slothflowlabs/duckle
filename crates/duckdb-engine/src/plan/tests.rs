@@ -1209,6 +1209,31 @@
     }
 
     #[test]
+    fn a_merge_key_matches_null_to_null_only_where_a_null_arrives() {
+        // #414: `t.k = s.k` is never true for a NULL, so a row with a NULL in its
+        // key was inserted again on every run. Each dialect spells the null-safe
+        // match its own way; a key with no NULL arriving keeps `=`.
+        let keys = vec!["id".to_string(), "value".to_string()];
+        let q = |c: &str| format!("[{c}]");
+        let nulls = |k: &str| k == "value";
+        let on = |eq| merge_key_match(&keys, "t", "s", q, nulls, eq);
+        assert_eq!(
+            on(NullSafeEq::OrBothNull),
+            "t.[id] = s.[id] AND (t.[value] = s.[value] OR (t.[value] IS NULL AND s.[value] IS NULL))"
+        );
+        assert_eq!(
+            on(NullSafeEq::IsNotDistinctFrom),
+            "t.[id] = s.[id] AND t.[value] IS NOT DISTINCT FROM s.[value]"
+        );
+        assert_eq!(on(NullSafeEq::Spaceship), "t.[id] = s.[id] AND t.[value] <=> s.[value]");
+        // No NULL arriving: the join every sink sent before.
+        assert_eq!(
+            merge_key_match(&keys, "t", "s", q, |_| false, NullSafeEq::OrBothNull),
+            "t.[id] = s.[id] AND t.[value] = s.[value]"
+        );
+    }
+
+    #[test]
     fn a_delete_flag_also_matches_the_tag_cdc_diff_gives() {
         // xf.cdc.diff tags a removed row "deleted"; a sink's default delete value,
         // "delete", is DuckLake CDC's tag. On the default both delete, in every
@@ -5249,7 +5274,8 @@
         )
         .unwrap();
         assert!(sql.contains("MERGE INTO"), "got: {}", sql);
-        assert!(sql.contains("ON (tgt.\"k\" = src.\"k\")"), "got: {}", sql);
+        // A NULL in the key matches the same NULL (#414).
+        assert!(sql.contains("ON (tgt.\"k\" IS NOT DISTINCT FROM src.\"k\")"), "got: {}", sql);
         // The UPDATE SET lists exactly the non-key columns (the key is matched
         // on, never updated).
         assert!(

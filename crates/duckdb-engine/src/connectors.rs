@@ -1833,12 +1833,6 @@ impl DuckdbEngine {
             .map(|c| sf_quote_ident(c))
             .collect::<Vec<_>>()
             .join(", ");
-        let on_clause = spec
-            .upsert_keys
-            .iter()
-            .map(|k| format!("t.{q} = s.{q}", q = sf_quote_ident(k)))
-            .collect::<Vec<_>>()
-            .join(" AND ");
         let sf_key_set: std::collections::HashSet<&str> =
             spec.upsert_keys.iter().map(|s| s.as_str()).collect();
         // Target columns in MERGE ... UPDATE SET are unqualified (Snowflake
@@ -2008,6 +2002,14 @@ impl DuckdbEngine {
                         format!("SELECT {}", items.join(", "))
                     })
                     .collect();
+                let on_clause = plan::merge_key_match(
+                    &spec.upsert_keys,
+                    "t",
+                    "s",
+                    sf_quote_ident,
+                    |k| holds_null(chunk, k),
+                    plan::NullSafeEq::IsNotDistinctFrom,
+                );
                 format!(
                     "MERGE INTO {tgt} t USING ({src}) s ON {on}{del}{matched} WHEN NOT MATCHED{guard} THEN INSERT ({cols}) VALUES ({ins})",
                     tgt = qualified,
@@ -2215,12 +2217,6 @@ impl DuckdbEngine {
                 .map(|c| oq(c))
                 .collect::<Vec<_>>()
                 .join(", ");
-            let on_clause = spec
-                .upsert_keys
-                .iter()
-                .map(|k| format!("t.{0} = s.{0}", oq(k)))
-                .collect::<Vec<_>>()
-                .join(" AND ");
             let update_set = data_cols
                 .iter()
                 .filter(|c| !key_set.contains(c.as_str()))
@@ -2284,6 +2280,15 @@ impl DuckdbEngine {
                         format!("SELECT {} FROM dual", items.join(", "))
                     })
                     .collect();
+                // Oracle has no null-safe equality operator (#414).
+                let on_clause = plan::merge_key_match(
+                    &spec.upsert_keys,
+                    "t",
+                    "s",
+                    &oq,
+                    |k| holds_null(chunk, k),
+                    plan::NullSafeEq::OrBothNull,
+                );
                 let merge = format!(
                     "MERGE INTO {tgt} t USING ({src}) s ON ({on}){matched}{del} WHEN NOT MATCHED THEN INSERT ({cols}) VALUES ({ins}){ins_where}",
                     tgt = qualified,
@@ -15373,12 +15378,6 @@ impl DuckdbEngine {
             qualified,
             col_defs
         );
-        let on_clause = spec
-            .upsert_keys
-            .iter()
-            .map(|k| format!("t.{q} = s.{q}", q = ss_quote_ident(k)))
-            .collect::<Vec<_>>()
-            .join(" AND ");
         let key_set: std::collections::HashSet<&str> =
             spec.upsert_keys.iter().map(|s| s.as_str()).collect();
         let update_set = data_cols
@@ -15475,6 +15474,15 @@ impl DuckdbEngine {
                         } else {
                             format!(" WHEN MATCHED THEN UPDATE SET {}", update_set)
                         };
+                        // SQL Server 2019 has no IS NOT DISTINCT FROM (#414).
+                        let on_clause = plan::merge_key_match(
+                            &spec.upsert_keys,
+                            "t",
+                            "s",
+                            ss_quote_ident,
+                            |k| holds_null(chunk, k),
+                            plan::NullSafeEq::OrBothNull,
+                        );
                         format!(
                             "MERGE INTO {tgt} AS t USING (VALUES {vals}) AS s ({src_cols}) ON {on}{del}{matched} WHEN NOT MATCHED{guard} THEN INSERT ({cols}) VALUES ({ins});",
                             tgt = qualified,
@@ -19281,12 +19289,6 @@ impl DuckdbEngine {
             .map(|c| db_quote_ident(c))
             .collect::<Vec<_>>()
             .join(", ");
-        let on_clause = spec
-            .upsert_keys
-            .iter()
-            .map(|k| format!("t.{q} = s.{q}", q = db_quote_ident(k)))
-            .collect::<Vec<_>>()
-            .join(" AND ");
         let dk_key_set: std::collections::HashSet<&str> =
             spec.upsert_keys.iter().map(|s| s.as_str()).collect();
         let update_set = data_cols
@@ -19355,6 +19357,14 @@ impl DuckdbEngine {
                 } else {
                     format!(" WHEN MATCHED THEN UPDATE SET {}", update_set)
                 };
+                let on_clause = plan::merge_key_match(
+                    &spec.upsert_keys,
+                    "t",
+                    "s",
+                    db_quote_ident,
+                    |k| holds_null(chunk, k),
+                    plan::NullSafeEq::Spaceship,
+                );
                 format!(
                     "MERGE INTO {tgt} t USING ({src}) s ON {on}{del}{matched} WHEN NOT MATCHED{guard} THEN INSERT ({cols}) VALUES ({ins})",
                     tgt = qualified,
@@ -22762,6 +22772,12 @@ pub(crate) fn sanitize_path_segment(name: &str) -> String {
 /// SQL error in the body (a `message` plus a non-success `sqlState`). Detect
 /// that so a failed statement fails the run instead of silently succeeding.
 /// Returns Some(error) when the body indicates a SQL error, None on success.
+/// Whether any of `rows` holds a NULL in `column` (a missing field is written as
+/// NULL, so it counts as one). Decides which keys a MERGE matches null-safely (#414).
+fn holds_null(rows: &[JsonValue], column: &str) -> bool {
+    rows.iter().any(|r| r.get(column).map_or(true, JsonValue::is_null))
+}
+
 fn snowflake_body_error(body: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(body).ok()?;
     let sql_state = v.get("sqlState").and_then(|s| s.as_str()).unwrap_or("");

@@ -3959,6 +3959,8 @@ Validators split their input: passing rows continue on the main port, failures r
 
 Database sinks support an optional **dead-letter (validate-before-insert)** step: rows that do not match the declared column types are split off to a dead-letter file (parquet / csv / json) and only the clean rows are inserted.
 
+**A NULL in a key column.** An upsert or merge that runs as a `MERGE` (the SQL Server, Oracle, Snowflake and Databricks upserts, and the merge mode of the DuckDB, SQLite, MotherDuck and DuckLake sinks) matches a NULL in a key column to the same NULL. A row whose key holds a NULL is updated, not inserted again on every run. SQL Server's own unique keys treat a NULL the same way. Two input rows whose keys are equal, NULLs included, are two rows for one key: deduplicate before the sink.
+
 ### Control flow
 
 **24 control-flow components available today.**
@@ -4237,7 +4239,7 @@ Duckle pins DuckDB 2.0.1 (LTS). Most of what changes is invisible, but these you
 |---|---|
 | A `.duckdb` file Duckle creates | Unchanged: still written in the 1.5 storage format, so DuckDB 1.5 and newer open it. DuckDB 2.0 on its own writes a format no 1.x can open; Duckle starts the CLI at storage version 1.5. A file that already exists keeps its format. |
 | A **DuckLake** whose catalog is a DuckDB file | The first write upgrades the catalog file, and DuckDB 1.x can no longer attach the lake. Reading it changes nothing. A catalog in PostgreSQL, SQLite or MySQL is not a DuckDB file, so this does not apply to it. Moving the catalog to DuckLake 1.1 stays opt-in: add `AUTOMATIC_MIGRATION` = `true` under Catalog parameters. |
-| The **merge** write mode | Two input rows for one key are refused, and the error names the key ("more than one input row has the key id=1"), whether or not that key is already in the table. Duckle checks this itself: DuckDB 1.5 kept the first row silently, 2.0.0 refused only a key already in the table, and 2.0.1 refuses neither, so which row's values land is not defined. A key with a NULL in it never matches, so each such row is inserted. Deduplicate before the sink. |
+| The **merge** write mode | Two input rows for one key are refused, and the error names the key ("more than one input row has the key id=1"), whether or not that key is already in the table. Duckle checks this itself: DuckDB 1.5 kept the first row silently, 2.0.0 refused only a key already in the table, and 2.0.1 refuses neither, so which row's values land is not defined. A NULL in a key matches the same NULL in the table, so two input rows with the same NULL key are refused like any other pair. Deduplicate before the sink. |
 | A **Quack** server still on DuckDB 1.5 | Not reachable: the protocol changed in both directions (a 2.0 client gets HTTP 500 from a 1.5 server, and a 1.5 client cannot read a 2.0 server's reply). Upgrade the server along with Duckle. Against a 2.0 server, reading, writing and token checks work as before. |
 | A **PostgreSQL** server that does not answer | The extension tries to connect twice before it gives up, so a failure takes two connect timeouts. |
 | An **Intel Mac** | DuckDB 2.0 builds no community extensions for Intel Macs, where 1.5.5 did. The SQL Server sink's Bulk write loads one (`mssql`), so on an Intel Mac untick Bulk write, which writes through Duckle's own SQL Server driver instead; a SQL node's `loadExtensions` cannot name one there either. Every core extension is still published for it. |

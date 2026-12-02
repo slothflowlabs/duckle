@@ -6641,11 +6641,16 @@ fn build_merge_stmt(
             )));
         }
     }
-    let on = keys
-        .iter()
-        .map(|k| format!("tgt.{k} = src.{k}", k = quote_ident(k)))
-        .collect::<Vec<_>>()
-        .join(" AND ");
+    // A NULL in a key matches the same NULL (#414). DuckDB hashes IS NOT
+    // DISTINCT FROM like `=`, so every key takes it.
+    let on = super::merge_key_match(
+        &keys,
+        "tgt",
+        "src",
+        quote_ident,
+        |_| true,
+        super::NullSafeEq::IsNotDistinctFrom,
+    );
     let set_clause = data_cols
         .iter()
         .filter(|c| !keys.iter().any(|k| k.as_str() == **c))
@@ -6681,23 +6686,25 @@ fn build_merge_stmt(
     // One input row per key, checked here rather than left to DuckDB. 2.0.0
     // refused a MERGE in which two input rows matched one target row; 2.0.1
     // applies every match, so which row's values win is not defined; and on
-    // both, a key not yet in the target was inserted once per input row. A key
-    // with a NULL in it never matches, so it is not counted. The check is a
-    // filter because an error() in a projected column the MERGE never reads is
-    // pruned by the optimizer and does not run (measured on 2.0.0).
-    let present = keys
-        .iter()
-        .map(|k| format!("{} IS NOT NULL", quote_ident(k)))
-        .collect::<Vec<_>>()
-        .join(" AND ");
+    // both, a key not yet in the target was inserted once per input row. A NULL
+    // in a key matches the same NULL (#414), and PARTITION BY groups NULLs
+    // together, so a NULL key is counted like any other. The check is a filter
+    // because an error() in a projected column the MERGE never reads is pruned
+    // by the optimizer and does not run (measured on 2.0.0).
     let partition = keys.iter().map(|k| quote_ident(k)).collect::<Vec<_>>().join(", ");
     let key_text = keys
         .iter()
-        .map(|k| format!("'{}=' || CAST({} AS VARCHAR)", sql_escape(k), quote_ident(k)))
+        .map(|k| {
+            format!(
+                "'{}=' || COALESCE(CAST({} AS VARCHAR), 'NULL')",
+                sql_escape(k),
+                quote_ident(k)
+            )
+        })
         .collect::<Vec<_>>()
         .join(" || ', ' || ");
     let one_row_per_key = format!(
-        "(SELECT * FROM {from_quoted} QUALIFY CASE WHEN {present} AND count(*) OVER (PARTITION BY {partition}) > 1 \
+        "(SELECT * FROM {from_quoted} QUALIFY CASE WHEN count(*) OVER (PARTITION BY {partition}) > 1 \
          THEN error('{component}: more than one input row has the key ' || {key_text} || \
          '. Merge writes one row per key; deduplicate before the sink.') ELSE true END)",
         component = sql_escape(component_id),
