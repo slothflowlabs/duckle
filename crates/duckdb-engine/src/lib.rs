@@ -104,6 +104,7 @@ mod pulsar;
 mod pinecone;
 mod grpc;
 mod orc;
+mod scaleout;
 mod sqs;
 mod trino;
 mod sqlserver_cdc;
@@ -2967,6 +2968,7 @@ impl DuckdbEngine {
                     Some(RuntimeSpec::AvroSink(spec)) => self.run_avro_sink(&db_path, spec),
                     Some(RuntimeSpec::QvdSink(spec)) => self.run_qvd_sink(&db_path, spec),
                     Some(RuntimeSpec::OrcSource(spec)) => self.run_orc_source(&db_path, spec),
+                    Some(RuntimeSpec::ScaleOutSource(spec)) => self.run_scaleout_source(&db_path, spec),
                     Some(RuntimeSpec::OrcSink(spec)) => self.run_orc_sink(&db_path, spec),
                     Some(RuntimeSpec::SqsSource(spec)) => {
                         self.run_sqs_source(&db_path, spec, queue_peek, &mut sqs_received)

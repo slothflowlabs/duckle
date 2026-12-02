@@ -54,6 +54,7 @@ mod manifest;
 mod pipetest;
 mod python;
 mod selfextract;
+mod quack_serve;
 mod work;
 mod sequence_cmd;
 mod swarm_relay;
@@ -75,6 +76,8 @@ USAGE:
     duckle-runner python <check|prepare>   (the workspace's Python environment)
     duckle-runner xsd <list|accept>       (accepted XML parser contracts)
     duckle-runner gpu [--recheck] [--duckdb <path>]  (whether runs can use the GPU)
+    duckle-runner quack-serve [--listen <host:port>] [--gpu auto|on|off]
+                                           (serve this DuckDB to a Scale-out Scan node)
 
 TEST:
     Run a pipeline against a fixed input and assert the rows out of one node.
@@ -2777,6 +2780,16 @@ fn main() -> ExitCode {
     // `import` -> convert a folder of legacy job files into pipelines.
     if std::env::args().nth(1).as_deref() == Some("import") {
         return match import::run() {
+            Ok(code) => ExitCode::from(code as u8),
+            Err(e) => {
+                eprintln!("duckle-runner: {e}");
+                ExitCode::from(2)
+            }
+        };
+    }
+    // `quack-serve` -> a Quack server on this DuckDB, for a Scale-out Scan node.
+    if std::env::args().nth(1).as_deref() == Some("quack-serve") {
+        return match quack_serve::run() {
             Ok(code) => ExitCode::from(code as u8),
             Err(e) => {
                 eprintln!("duckle-runner: {e}");

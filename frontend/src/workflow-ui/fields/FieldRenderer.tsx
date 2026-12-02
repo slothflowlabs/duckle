@@ -282,7 +282,7 @@ function renderInput(field: Field, value: unknown, onChange: (v: unknown) => voi
             );
         case 'aggregations':
             return (
-                <AggregationsField value={value as Aggregation[] | undefined} onChange={onChange} />
+                <AggregationsField field={field} value={value as Aggregation[] | undefined} onChange={onChange} />
             );
         case 'casts':
             return (

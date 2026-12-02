@@ -1,17 +1,23 @@
 import { useContext } from 'react';
 import { X } from 'lucide-react';
 import { FieldContext } from './FieldContext';
-import { AGG_FUNCTIONS, type Aggregation, type AggregationFunction } from './types';
+import { AGG_FUNCTIONS, type Aggregation, type AggregationFunction, type Field } from './types';
 
 
 type Props = {
+    field?: Field;
     value: Aggregation[] | undefined;
     onChange: (v: Aggregation[]) => void;
 };
 
-export function AggregationsField({ value, onChange }: Props) {
+export function AggregationsField({ field, value, onChange }: Props) {
     const { upstreamSchema } = useContext(FieldContext);
     const aggs = value ?? [];
+    // A field may offer fewer functions (a scale-out scan splits only those
+    // that combine from partials), and may take a typed column where there is
+    // no upstream to pick from (a source reads its own files).
+    const functions: string[] = field?.options?.map(o => o.value) ?? AGG_FUNCTIONS;
+    const typeColumn = !!field?.allowCustom && upstreamSchema.length === 0;
 
     const add = () => {
         const first = upstreamSchema[0];
@@ -62,6 +68,25 @@ export function AggregationsField({ value, onChange }: Props) {
                     </div>
                     {aggs.map((a, i) => (
                         <div className="field-agg-row" key={i}>
+                            {typeColumn ? (
+                                <input
+                                    type="text"
+                                    className="schema-input"
+                                    value={a.column}
+                                    placeholder="column (empty: rows)"
+                                    spellCheck={false}
+                                    onChange={e => {
+                                        const col = e.target.value;
+                                        update(i, {
+                                            column: col,
+                                            output:
+                                                a.output && a.output !== a.func + '_' + a.column
+                                                    ? a.output
+                                                    : a.func + '_' + col,
+                                        });
+                                    }}
+                                />
+                            ) : (
                             <select
                                 className="schema-input"
                                 value={a.column}
@@ -89,6 +114,7 @@ export function AggregationsField({ value, onChange }: Props) {
                                     </option>
                                 ) : null}
                             </select>
+                            )}
                             <select
                                 className="schema-input"
                                 value={a.func}
@@ -102,7 +128,7 @@ export function AggregationsField({ value, onChange }: Props) {
                                     })
                                 }
                             >
-                                {AGG_FUNCTIONS.map(f => (
+                                {functions.map(f => (
                                     <option key={f} value={f}>
                                         {f}
                                     </option>

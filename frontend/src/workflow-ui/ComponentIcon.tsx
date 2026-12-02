@@ -52,6 +52,8 @@ const BASE_FALLBACK: Record<string, ComponentType<IconProps>> = {
     odata: Globe,
     soap: FileCode,
     grpc: Network,
+    // One scan spread over several servers.
+    scaleout: Network,
     webhook: Webhook,
     email: Mail,
     clipboard: Clipboard,

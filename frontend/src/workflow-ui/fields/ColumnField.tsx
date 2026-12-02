@@ -1,6 +1,43 @@
-import { useContext } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import type { Field } from './types';
 import { FieldContext } from './FieldContext';
+
+/** Column names typed as `a, b, c`: trimmed, blanks dropped. */
+export function typedColumns(text: string): string[] {
+    return text
+        .split(',')
+        .map(s => s.trim())
+        .filter(s => s.length > 0);
+}
+
+/**
+ * Column names typed by hand, for a field that allows it where there is no
+ * upstream to pick from (a source that reads its own files). The text is kept
+ * as typed: rebuilding it from the parsed list would eat a comma the moment it
+ * was typed, before the next name.
+ */
+function TypedColumns({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+    const joined = value.join(', ');
+    const [text, setText] = useState(joined);
+    useEffect(() => {
+        // Another node, or a value set elsewhere: show it. Not on our own edits.
+        if (typedColumns(text).join(', ') !== joined) setText(joined);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [joined]);
+    return (
+        <input
+            type="text"
+            className="field-input"
+            value={text}
+            placeholder="column_a, column_b"
+            spellCheck={false}
+            onChange={e => {
+                setText(e.target.value);
+                onChange(typedColumns(e.target.value));
+            }}
+        />
+    );
+}
 
 type Props = {
     field: Field;
@@ -52,8 +89,11 @@ type MultiProps = {
     onChange: (v: string[]) => void;
 };
 
-export function ColumnsField({ value, onChange }: MultiProps) {
+export function ColumnsField({ field, value, onChange }: MultiProps) {
     const { upstreamSchema } = useContext(FieldContext);
+    if (field.allowCustom && upstreamSchema.length === 0) {
+        return <TypedColumns value={value ?? []} onChange={onChange} />;
+    }
     const selected = new Set(value ?? []);
     const upstreamNames = new Set(upstreamSchema.map(c => c.name));
     // Selected columns that are no longer in the upstream. Render them too

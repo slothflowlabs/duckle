@@ -85,6 +85,10 @@ export type Field = {
      * set is not closed - a CSV delimiter, or a text encoding, where DuckDB
      * accepts over a thousand names and a dropdown can only carry the ones
      * people usually want.
+     *
+     * On a `columns` or `aggregations` field: with no upstream schema to pick
+     * from, column names are typed instead (a source that reads its own files).
+     * On `aggregations`, `options` then lists the functions offered.
      */
     allowCustom?: boolean;
     /**

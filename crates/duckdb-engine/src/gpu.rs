@@ -195,7 +195,7 @@ fn managed_config() -> Option<PathBuf> {
 /// The `SIRIUS_CONFIG_FILE` a DuckDB child should get: the config Duckle wrote,
 /// once a GPU check in this process has. Never written just to be passed on, so
 /// a machine that never checks never gets the file.
-pub(crate) fn config_for_children() -> Option<PathBuf> {
+pub fn config_for_children() -> Option<PathBuf> {
     MANAGED_CONFIG.get().cloned().flatten()
 }
 
@@ -531,7 +531,7 @@ pub fn for_run(bin: &Path) -> Result<RunGpu, String> {
 }
 
 /// The statements that put Sirius into a DuckDB session for a run.
-pub(crate) fn session_sql(run: &GpuRun) -> String {
+pub fn session_sql(run: &GpuRun) -> String {
     // Quiet first, or Sirius's warnings land in the run's JSON output.
     if run.strict {
         // Set after the load: set before it, a load that falls back fails too,

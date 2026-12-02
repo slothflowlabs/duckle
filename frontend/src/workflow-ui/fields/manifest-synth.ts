@@ -4867,6 +4867,56 @@ function synthWarehouseSource(comp: ComponentDef): ComponentManifest {
             },
         ]);
     }
+    if (comp.id === 'src.scaleout') {
+        // One scan split across Quack servers: each filters and pre-aggregates
+        // its share of the files, the run combines them. Only what combines
+        // from partials is offered (engine: plan/scaleout.rs).
+        return base(comp, [
+            {
+                label: 'Servers',
+                fields: [
+                    {
+                        key: 'servers', label: 'Quack servers', kind: 'textarea', required: true, rows: 3,
+                        monospace: true, placeholder: 'worker1.internal:9494\nworker2.internal:9494',
+                        description: 'One per line, host:port (port 9494 when left out). Every server runs the same DuckDB release as Duckle: start one with `duckle-runner quack-serve`. The token gives full SQL access to a server, so keep servers on a private network.',
+                    },
+                    { key: 'token', label: 'Token', kind: 'text', secret: true, placeholder: '${ENV:QUACK_TOKEN}', description: 'The token the servers were started with.' },
+                    { key: 'disableSsl', label: 'Plain HTTP (no TLS)', kind: 'bool', defaultValue: false, description: 'Only on a private network or behind a TLS proxy. Quack uses TLS for any server that is not on this machine.' },
+                ],
+            },
+            {
+                label: 'Files',
+                fields: [
+                    {
+                        key: 'path', label: 'Files', kind: 'text', required: true, placeholder: 's3://bucket/events/*.parquet',
+                        description: 'A file or pattern every server can read: object storage, or the same mounted path on each server. The first server lists it, and each server gets a share of the files.',
+                    },
+                    {
+                        key: 'format', label: 'Format', kind: 'select', defaultValue: 'parquet',
+                        options: [
+                            { value: 'parquet', label: 'Parquet' },
+                            { value: 'csv', label: 'CSV' },
+                            { value: 'json', label: 'JSON' },
+                        ],
+                    },
+                    { key: 'readOptions', label: 'Read options', kind: 'text', monospace: true, placeholder: "header = true, delim = ';'", description: 'Extra options for the reader, as in DuckDB. For CSV and JSON, every server reads with the column types the whole pattern gives, unless these set `columns`.' },
+                ],
+            },
+            {
+                label: 'On each server',
+                fields: [
+                    { key: 'filter', label: 'Filter (WHERE)', kind: 'text', monospace: true, placeholder: "event_date >= DATE '2026-01-01'", description: 'Rows each server keeps. Filtering here means fewer rows leave the servers.' },
+                    { key: 'columns', label: 'Columns', kind: 'columns', allowCustom: true, description: 'Without aggregation: the columns sent back (empty: all). Leave empty when you group or aggregate.' },
+                    { key: 'groupBy', label: 'Group by', kind: 'columns', allowCustom: true },
+                    {
+                        key: 'aggregations', label: 'Aggregations', kind: 'aggregations', allowCustom: true,
+                        options: ['count', 'sum', 'avg', 'min', 'max'].map(f => ({ value: f, label: f })),
+                        description: 'Each server aggregates its share and Duckle combines them, so only sum, count, min, max and avg are offered. Aggregating here is where scale-out pays: rows sent back cost more than rows read.',
+                    },
+                ],
+            },
+        ]);
+    }
     return base(comp, [
         {
             label: 'Account',

@@ -2,7 +2,8 @@
 
 Status: explored and measured 2026-10-23. **Phase 1 is built** (2026-10-30): several `serve`
 replicas can share a workspace on one host. Across hosts the account store is what is left,
-and nothing here has been measured on two real hosts yet.
+and nothing here has been measured on two real hosts yet. **One scan across servers is built**
+(2026-12-02): the Scale-out Scan source and `duckle-runner quack-serve`, below.
 
 ## The short version
 
@@ -21,8 +22,10 @@ and nothing here has been measured on two real hosts yet.
   makes object storage fast for small stateless workers (3 to 6 times through Duckle, see
   below), Quack lets many processes write one DuckDB database, and DuckLake with a Postgres
   catalog gives many writers one table. None of it decides who runs a schedule.
-- **DuckDB still runs a query on one machine.** 2.0 does not split a query across a
-  cluster, so Duckle's model stays what it is: distribute tasks, never queries.
+- **A scan that shrinks the data can now span machines.** The Scale-out Scan source deals a
+  file scan out to several DuckDB servers over Quack, each filters and pre-aggregates its
+  share, and the run combines them. DuckDB still runs any one query on one machine; DuckDB
+  Scales (announced 2026-12-01) is what splits whole queries, joins included.
 
 ## What was measured
 
@@ -94,9 +97,50 @@ multi-host answer DuckLake documents, SQLite works on one host, and a Quack-serv
 works but resolves contention by retrying (E4). The DuckLake extension also upgrades a
 DuckDB-file catalog on its first write, after which 1.x cannot attach it.
 
-**Not added: distributed execution.** One query still runs in one process. Work that is too
-big for a machine goes to pushdown, or is split by Duckle into tasks (`ctl.foreach` with
-`dispatch: "queue"`).
+**Not added in 2.0: distributed execution.** One query still runs in one process. Work that
+is too big for a machine goes to pushdown, is split by Duckle into tasks (`ctl.foreach` with
+`dispatch: "queue"`), or, when it is a scan that shrinks the data, into shares across Quack
+servers (next section).
+
+## Built: one scan across Quack servers
+
+`src.scaleout` takes a list of Quack servers and a file pattern every server can read. The
+first server lists the files; they are dealt out in name order, file `i` to server `i mod n`;
+each server runs the node's filter, columns and partial aggregates over its share; the run
+attaches every share's result and combines them. `sum`, `count`, `min` and `max` combine from
+their partials, `avg` travels as a sum and a count, and anything that does not combine (a
+median, a distinct count) is refused when the pipeline compiles rather than computed wrongly.
+It is DuckDB Scales' shape on a small scale: file shares, partial aggregates, a final stage.
+
+| # | Measured 2026-12-02 (one 20-core machine, DuckDB 2.0.0, servers capped at 4 threads) | Result |
+|---|---|---|
+| E6 | `DESCRIBE` of one `quack_query` share against running it | 0.46 s against 0.44 s: **the remote query runs while the statement binds**. A `UNION ALL` of three shares took the sum of the three; `quack_prepare_inline_rows = 0` and `preserve_insertion_order = false` changed nothing |
+| E7 | 120M rows / 0.71 GB Parquet, 4,000 groups; 60M rows / 1.5 GB CSV | One process per share, three servers: Parquet **0.63 s**, CSV **1.34 s**, against one 4-thread DuckDB 0.88 s and 2.18 s (one 12-thread DuckDB: 0.43 s and 1.08 s). Sending back 10% of the rows as they are: 0.93 s against 0.58 s |
+| E8 | The same Parquet aggregate through `duckle-runner --pipeline`, three `quack-serve` workers | Identical result (4,000 groups, none differing). 1.30 s against 0.91 s for one 4-thread run: the fixed cost (release check, listing, finishing) and three servers sharing one machine's cores outweigh 0.3 s of work per share |
+
+What that decided:
+
+- **One DuckDB process per share**, started together (E6). A single statement naming every
+  server would wait for each in turn.
+- **Each share's result is a DuckDB file**, attached read-only to finish. Parquet has no 128-bit
+  integer, so the HUGEINT a sum of integers gives came back as a DOUBLE, which rounds past
+  2^53 (a test sums three times 2^53 + 1).
+- **CSV and JSON types come from the whole pattern**, found once on the first server and handed
+  to every server: a share holding only `1.50` sniffs a number, and with the rest it is text.
+- **A share whose server fails moves to the next server**, and the run's note says where and
+  why. Every server must answer, on this engine's release line, before any work is sent.
+- **The servers read the files themselves**, with their own credentials, so no secret travels to
+  them; the token gives full SQL access to a server, so they belong on a private network.
+
+`duckle-runner quack-serve` starts a server on the runner's own DuckDB, so the release lines
+match. It refuses to serve other machines without a TLS decision (`--no-tls`, or a certificate
+and key), because Quack's default there is a self-signed certificate that a client does not
+trust. On Linux with an NVIDIA GPU it loads Sirius the way a run does (`--gpu`).
+
+What it does not do: move rows between servers. A join of two large inputs, a window over the
+whole table, a distinct count: those need a shuffle, which is DuckDB Scales' work. Scales runs
+today inside Amazon Athena, which distributes a large DuckDB query by itself, and is to be open
+source in the first half of 2027.
 
 ## Built: each occurrence is claimed exactly once
 

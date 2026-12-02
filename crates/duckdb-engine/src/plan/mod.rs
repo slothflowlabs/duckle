@@ -994,6 +994,8 @@ pub enum RuntimeSpec {
     AvroSink(AvroSinkSpec),
     QvdSink(QvdSinkSpec),
     OrcSource(OrcSourceSpec),
+    /// src.scaleout: one scan split across Quack servers.
+    ScaleOutSource(scaleout::ScaleOutSpec),
     OrcSink(OrcSinkSpec),
     SqsSource(SqsSourceSpec),
     SqsSink(SqsSinkSpec),
@@ -2671,6 +2673,7 @@ fn build_stage(
     let mut avro_sink: Option<AvroSinkSpec> = None;
     let mut qvd_sink: Option<QvdSinkSpec> = None;
     let mut orc_source: Option<OrcSourceSpec> = None;
+    let mut scaleout_source: Option<scaleout::ScaleOutSpec> = None;
     let mut orc_sink: Option<OrcSinkSpec> = None;
     let mut sqs_source: Option<SqsSourceSpec> = None;
     let mut sqs_sink: Option<SqsSinkSpec> = None;
@@ -6324,6 +6327,11 @@ fn build_stage(
             .ok_or_else(|| EngineError::Config(format!("{}: path required", component_id)))?;
         edi_source = Some(EdiSourceSpec { node_id: node.id.clone(), path });
         (String::new(), StageKind::View, None)
+    } else if component_id == "src.scaleout" {
+        // One scan split across Quack servers: each filters and pre-aggregates
+        // its share of the files, the run finishes the aggregate.
+        scaleout_source = Some(scaleout::spec_from_props(&props, &node.id)?);
+        (String::new(), StageKind::View, None)
     } else if component_id == "src.orc" {
         // Apache ORC through orc-rust. Every file carries its own schema; a
         // pattern reads several, which must agree on their columns.
@@ -8944,6 +8952,7 @@ fn build_stage(
         .or_else(|| avro_sink.map(RuntimeSpec::AvroSink))
         .or_else(|| qvd_sink.map(RuntimeSpec::QvdSink))
         .or_else(|| orc_source.map(RuntimeSpec::OrcSource))
+        .or_else(|| scaleout_source.map(RuntimeSpec::ScaleOutSource))
         .or_else(|| orc_sink.map(RuntimeSpec::OrcSink))
         .or_else(|| sqs_source.map(RuntimeSpec::SqsSource))
         .or_else(|| sqs_sink.map(RuntimeSpec::SqsSink))
@@ -9111,6 +9120,7 @@ fn build_stage(
 
 mod builders;
 pub mod generate;
+pub mod scaleout;
 // #306: the chunk layer constrains a source by rewriting its read, and it must
 // use the SAME two functions the compiler does. A second opinion about what a
 // source reads is a second opinion about what the extract contains.

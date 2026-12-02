@@ -895,6 +895,17 @@ pub fn check(policy: &Policy, doc: &PipelineDoc) -> Vec<Violation> {
                     });
                 }
             }
+            // A list of servers (src.scaleout's Quack servers) reaches every
+            // host in it, one per line or comma, each a bare `host:port`.
+            for server in crate::plan::scaleout::quack_servers(&props) {
+                let host = crate::plan::scaleout::quack_host(&server);
+                if !host.is_empty() && !host_allowed(allowed, &host) {
+                    out.push(Violation {
+                        node: node.id.clone(),
+                        detail: format!("'{label}' reaches {host}, which is not an allowed domain"),
+                    });
+                }
+            }
         }
 
         // Writes are where the damage is, so the sink checks are the ones that
@@ -1661,6 +1672,21 @@ mod tests {
         // Only `host` is read bare: a `path` without a scheme is a local file.
         let file = doc_of(serde_json::json!([node("w", "snk.csv", serde_json::json!({ "path": "out.csv" }))]));
         assert!(check(&p, &file).is_empty());
+    }
+
+    /// A scale-out node reaches every server it lists, so every one is held to
+    /// the allowed domains, not just a single `host`.
+    #[test]
+    fn every_scaleout_server_is_held_to_the_allowed_domains() {
+        let p = policy_from("network:\n  allowedDomains:\n    - example.com\n");
+        let to = |servers: serde_json::Value| {
+            doc_of(serde_json::json!([node("s", "src.scaleout", serde_json::json!({ "servers": servers }))]))
+        };
+        let found = check(&p, &to(serde_json::json!("w1.example.com:9494\nw2.evil.example.org")));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].detail.contains("w2.evil.example.org"), "{found:?}");
+        assert!(check(&p, &to(serde_json::json!(["quack:w1.example.com", "w2.example.com:9000"]))).is_empty());
+        assert_eq!(check(&p, &to(serde_json::json!("[::1]:9494"))).len(), 1, "an IPv6 literal is a host too");
     }
 
     /// A string prefix is not a containment test. `/var/lake/development` is
