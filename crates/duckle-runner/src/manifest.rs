@@ -393,7 +393,10 @@ mod tests {
         .unwrap();
         std::env::set_var("DUCKLE_MEMORY_LIMIT", "4GB");
         std::env::set_var("DUCKLE_THREADS", "2");
-        std::env::set_var("DUCKLE_GPU", "on");
+        // `off`, not `on`: the variable is the whole process's, and a pipeline
+        // test running in parallel read `on` and failed for want of a GPU
+        // (CI, 2026-12-02). Recording `off` tests the same path.
+        std::env::set_var("DUCKLE_GPU", "off");
         std::env::remove_var("DUCKLE_TEMP_DIR");
         let path =
             write_manifest(ws, "demo", &doc, "ok", 5, 1_700_000_000_003, None, &[], &[], &[], false)
@@ -407,7 +410,7 @@ mod tests {
         assert_eq!(m["body"]["resourceLimits"]["threads"], json!("2"));
         // A GPU sums in another order than the CPU, so whether one was asked
         // for is part of what a run was given.
-        assert_eq!(m["body"]["resourceLimits"]["gpu"], json!("on"));
+        assert_eq!(m["body"]["resourceLimits"]["gpu"], json!("off"));
         assert!(
             m["body"]["resourceLimits"].get("tempDirectory").is_none(),
             "an unset limit is DuckDB's default, not a value we chose"
