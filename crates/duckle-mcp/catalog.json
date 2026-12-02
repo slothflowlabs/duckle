@@ -1,6 +1,6 @@
 {
   "version": "1",
-  "componentCount": 447,
+  "componentCount": 449,
   "components": [
     {
       "id": "src.csv",
@@ -8661,6 +8661,139 @@
                 "rows": 5,
                 "placeholder": "SELECT * FROM duckle_src.main.orders WHERE status = $1",
                 "description": "Used when Read mode is Custom SQL. Reference the attached source as duckle_src. Note: a custom query is materialized through a parquet file, so predicate / projection pushdown into the source does not apply - put any filtering in this SQL rather than relying on a downstream Filter to limit the scan."
+              }
+            ]
+          }
+        ],
+        "ports": {
+          "inputs": [],
+          "outputs": [
+            {
+              "id": "main",
+              "label": "main",
+              "type": "main"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "src.athena",
+      "label": "Amazon Athena (DuckDB)",
+      "kind": "source",
+      "availability": "available",
+      "summary": "Run a DuckDB SQL query in Amazon Athena on its DuckDB engine (an AWS preview), which spreads a large query over many workers (DuckDB Scales), and bring back the result once per run. Through AWS's athena DuckDB extension; signs in with access keys or the run's AWS identity.",
+      "category": "Sources",
+      "group": "Cloud Warehouses",
+      "ports": {
+        "inputs": [],
+        "outputs": [
+          {
+            "id": "main",
+            "label": "main",
+            "type": "main"
+          }
+        ]
+      },
+      "manifest": {
+        "id": "src.athena",
+        "kind": "source",
+        "label": "Amazon Athena (DuckDB)",
+        "description": "Run a DuckDB SQL query in Amazon Athena on its DuckDB engine (an AWS preview), which spreads a large query over many workers (DuckDB Scales), and bring back the result once per run. Through AWS's athena DuckDB extension; signs in with access keys or the run's AWS identity.",
+        "schemaSource": "autodetect",
+        "sections": [
+          {
+            "label": "Athena",
+            "fields": [
+              {
+                "key": "region",
+                "label": "Region",
+                "kind": "text",
+                "required": true,
+                "placeholder": "us-east-1"
+              },
+              {
+                "key": "workgroup",
+                "label": "Workgroup",
+                "kind": "text",
+                "defaultValue": "primary",
+                "description": "Athena's DuckDB engine is a preview: the AWS account must be enabled for it, and the workgroup must keep query results (Athena-managed storage or an S3 location)."
+              },
+              {
+                "key": "catalog",
+                "label": "Data catalog",
+                "kind": "text",
+                "defaultValue": "AwsDataCatalog"
+              },
+              {
+                "key": "database",
+                "label": "Database",
+                "kind": "text",
+                "placeholder": "analytics",
+                "description": "Where table names without a database resolve."
+              },
+              {
+                "key": "cloudAuth",
+                "label": "Sign in with",
+                "kind": "select",
+                "defaultValue": "keys",
+                "options": [
+                  {
+                    "label": "Access keys",
+                    "value": "keys"
+                  },
+                  {
+                    "label": "IAM role / environment",
+                    "value": "environment"
+                  }
+                ],
+                "description": "The environment uses the AWS identity the run has where it runs - an instance or container role, IRSA, SSO, a profile or AWS_* variables - with no key in the pipeline. A run with none stops before it reads anything."
+              },
+              {
+                "key": "accessKey",
+                "label": "Access key",
+                "kind": "text",
+                "visibleWhen": {
+                  "key": "cloudAuth",
+                  "equals": "keys"
+                },
+                "secret": true
+              },
+              {
+                "key": "secretKey",
+                "label": "Secret key",
+                "kind": "text",
+                "placeholder": "••••••••",
+                "visibleWhen": {
+                  "key": "cloudAuth",
+                  "equals": "keys"
+                },
+                "secret": true
+              },
+              {
+                "key": "sessionToken",
+                "label": "Session token",
+                "kind": "text",
+                "visibleWhen": {
+                  "key": "cloudAuth",
+                  "equals": "keys"
+                },
+                "secret": true
+              }
+            ]
+          },
+          {
+            "label": "Query",
+            "fields": [
+              {
+                "key": "query",
+                "label": "Query (DuckDB SQL)",
+                "kind": "textarea",
+                "required": true,
+                "monospace": true,
+                "rows": 8,
+                "placeholder": "SELECT region, sum(amount) AS revenue\nFROM sales\nGROUP BY region",
+                "description": "Runs in Athena on its DuckDB engine, in DuckDB's SQL dialect. Athena spreads a large query over many workers (DuckDB Scales) and only the result comes back, once per run. Tables resolve in the data catalog and database above."
               }
             ]
           }
@@ -38271,6 +38404,139 @@
                     "value": "json"
                   }
                 ]
+              }
+            ]
+          }
+        ],
+        "ports": {
+          "inputs": [
+            {
+              "id": "main",
+              "label": "main",
+              "type": "main"
+            }
+          ],
+          "outputs": []
+        }
+      }
+    },
+    {
+      "id": "snk.athena.execute",
+      "label": "Run in Athena (DuckDB)",
+      "kind": "sink",
+      "availability": "available",
+      "summary": "Run one DuckDB SQL statement in Amazon Athena on its DuckDB engine (an AWS preview), which spreads a large one over many workers (DuckDB Scales): an INSERT or CREATE TABLE AS over Iceberg tables in the Glue Data Catalog, with the data never leaving AWS. Self-contained: no input needed.",
+      "category": "Sinks",
+      "group": "Cloud Warehouses",
+      "ports": {
+        "inputs": [
+          {
+            "id": "main",
+            "label": "main",
+            "type": "main"
+          }
+        ],
+        "outputs": []
+      },
+      "manifest": {
+        "id": "snk.athena.execute",
+        "kind": "sink",
+        "label": "Run in Athena (DuckDB)",
+        "description": "Run one DuckDB SQL statement in Amazon Athena on its DuckDB engine (an AWS preview), which spreads a large one over many workers (DuckDB Scales): an INSERT or CREATE TABLE AS over Iceberg tables in the Glue Data Catalog, with the data never leaving AWS. Self-contained: no input needed.",
+        "schemaSource": "autodetect",
+        "sections": [
+          {
+            "label": "Athena",
+            "fields": [
+              {
+                "key": "region",
+                "label": "Region",
+                "kind": "text",
+                "required": true,
+                "placeholder": "us-east-1"
+              },
+              {
+                "key": "workgroup",
+                "label": "Workgroup",
+                "kind": "text",
+                "defaultValue": "primary",
+                "description": "Athena's DuckDB engine is a preview: the AWS account must be enabled for it, and the workgroup must keep query results (Athena-managed storage or an S3 location)."
+              },
+              {
+                "key": "catalog",
+                "label": "Data catalog",
+                "kind": "text",
+                "defaultValue": "AwsDataCatalog"
+              },
+              {
+                "key": "database",
+                "label": "Database",
+                "kind": "text",
+                "placeholder": "analytics",
+                "description": "Where table names without a database resolve."
+              },
+              {
+                "key": "cloudAuth",
+                "label": "Sign in with",
+                "kind": "select",
+                "defaultValue": "keys",
+                "options": [
+                  {
+                    "label": "Access keys",
+                    "value": "keys"
+                  },
+                  {
+                    "label": "IAM role / environment",
+                    "value": "environment"
+                  }
+                ],
+                "description": "The environment uses the AWS identity the run has where it runs - an instance or container role, IRSA, SSO, a profile or AWS_* variables - with no key in the pipeline. A run with none stops before it reads anything."
+              },
+              {
+                "key": "accessKey",
+                "label": "Access key",
+                "kind": "text",
+                "visibleWhen": {
+                  "key": "cloudAuth",
+                  "equals": "keys"
+                },
+                "secret": true
+              },
+              {
+                "key": "secretKey",
+                "label": "Secret key",
+                "kind": "text",
+                "placeholder": "••••••••",
+                "visibleWhen": {
+                  "key": "cloudAuth",
+                  "equals": "keys"
+                },
+                "secret": true
+              },
+              {
+                "key": "sessionToken",
+                "label": "Session token",
+                "kind": "text",
+                "visibleWhen": {
+                  "key": "cloudAuth",
+                  "equals": "keys"
+                },
+                "secret": true
+              }
+            ]
+          },
+          {
+            "label": "Statement",
+            "fields": [
+              {
+                "key": "sql",
+                "label": "Statement (DuckDB SQL)",
+                "kind": "textarea",
+                "required": true,
+                "monospace": true,
+                "rows": 8,
+                "placeholder": "INSERT INTO daily_revenue\nSELECT day, sum(amount) FROM sales GROUP BY day",
+                "description": "One statement, run in Athena on its DuckDB engine, which spreads a large one over many workers (DuckDB Scales). Nothing comes back to Duckle. In Athena, writes work on Iceberg tables in the Glue Data Catalog."
               }
             ]
           }

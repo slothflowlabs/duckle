@@ -254,6 +254,7 @@ pub(crate) fn build_view_sql(
         "src.postgres" | "src.cockroach" | "src.mysql" | "src.mariadb"
         | "src.motherduck" | "src.ducklake" | "src.pgvector"
         | "src.redshift" | "src.bigquery" | "src.quack" => build_relational_source(component_id, props),
+        "src.athena" => build_athena_source(props),
         "src.avro" => Ok(build_avro_source(props)),
         "src.excel" => Ok(build_excel_source(props, declared)),
         "src.inline" => Ok(build_inline_source(props)),
@@ -6111,6 +6112,8 @@ pub(crate) fn attach_prelude(component_id: &str, props: &JsonValue) -> String {
         "snk.motherduck" => return md_attach(props, false),
         "src.quack" => return quack_attach(props, true),
         "snk.quack" => return quack_attach(props, false),
+        // An incomplete node gets no prelude; build_athena_source says why.
+        "src.athena" => return athena_attach(props, "duckle_src", true).unwrap_or_default(),
         "src.ducklake" | "src.ducklake.diff" => return ducklake_attach(props, true),
         "snk.ducklake" => return ducklake_attach(props, false),
         // BigQuery via the duckdb-bigquery community extension. The
@@ -7069,6 +7072,64 @@ pub(crate) fn quack_attach(props: &JsonValue, read_only: bool) -> String {
     };
 
     format!("{}ATTACH '{}' AS {}{}; ", secret, sql_escape(&url), alias, mode)
+}
+
+/// AWS's `athena` extension, from AWS's own extension repository (registering
+/// one by its host needs DuckDB 2.0.1). The registration is kept by DuckDB, so
+/// `IF NOT EXISTS` makes a second run a no-op. Where the policy denies DuckDB
+/// downloads only the LOAD runs, and the extension must already be installed.
+fn athena_extension_prelude() -> &'static str {
+    if crate::policy::duckdb_external_io_denied() {
+        "LOAD athena FROM aws.amazon.com; "
+    } else {
+        "CREATE EXTENSION REPOSITORY IF NOT EXISTS aws.amazon.com; \
+         INSTALL athena FROM aws.amazon.com; LOAD athena FROM aws.amazon.com; "
+    }
+}
+
+/// Amazon Athena on its DuckDB engine, ATTACHed as `alias`. A query or a
+/// statement then goes to it with `athena_query` / `athena_execute`, which run
+/// it in Athena as written: Athena spreads a large one over many workers, which
+/// is DuckDB Scales. Signs in with an S3 secret, which the extension takes,
+/// made from the S3 form's own fields: access keys, or the run's AWS identity.
+pub(crate) fn athena_attach(props: &JsonValue, alias: &str, read_only: bool) -> Result<String, String> {
+    let text = |k: &str| string_prop(props, k).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let region = text("region").ok_or("the AWS region is required")?;
+    let workgroup = text("workgroup").unwrap_or_else(|| "primary".into());
+    let catalog = text("catalog").unwrap_or_else(|| "AwsDataCatalog".into());
+    let secret = crate::secret_statement("s3", "duckle_athena", props).ok_or(
+        "sign in with access keys (access key and secret key), or choose Sign in with: IAM role / environment",
+    )?;
+    let mut options = vec![
+        "TYPE athena".to_string(),
+        format!("CATALOG '{}'", sql_escape(&catalog)),
+        "SECRET 'secret_duckle_athena'".to_string(),
+    ];
+    if let Some(db) = text("database") {
+        options.push(format!("DATABASE '{}'", sql_escape(&db)));
+    }
+    if read_only {
+        options.push("READ_ONLY".into());
+    }
+    Ok(format!(
+        "{}{} ATTACH 'athena://{}/{}' AS {} ({}); ",
+        athena_extension_prelude(),
+        secret,
+        sql_escape(&region),
+        sql_escape(&workgroup),
+        alias,
+        options.join(", ")
+    ))
+}
+
+/// src.athena: the node's query, run in Athena. Only its result comes back.
+pub(crate) fn build_athena_source(props: &JsonValue) -> Result<String, String> {
+    athena_attach(props, "duckle_src", true).map_err(|e| format!("src.athena: {e}"))?;
+    let query = string_prop(props, "query")
+        .map(|q| q.trim().trim_end_matches(';').trim().to_string())
+        .filter(|q| !q.is_empty())
+        .ok_or("src.athena: the query to run in Athena is required")?;
+    Ok(format!("SELECT * FROM athena_query('duckle_src', '{}')", sql_escape(&query)))
 }
 
 /// Excel sink: COPY ... TO '<path>' (FORMAT 'xlsx'). The form's

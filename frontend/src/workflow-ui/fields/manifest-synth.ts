@@ -224,6 +224,19 @@ export const storageAuthFields = (componentId: string, withSessionToken: boolean
     ];
 };
 
+// Where an Athena node runs and how it signs in: the source and the Run in
+// Athena step share them (engine: plan/builders.rs athena_attach).
+export const athenaFields = (componentId: string): Field[] => [
+    { key: 'region', label: 'Region', kind: 'text', required: true, placeholder: 'us-east-1' },
+    {
+        key: 'workgroup', label: 'Workgroup', kind: 'text', defaultValue: 'primary',
+        description: 'Athena\'s DuckDB engine is a preview: the AWS account must be enabled for it, and the workgroup must keep query results (Athena-managed storage or an S3 location).',
+    },
+    { key: 'catalog', label: 'Data catalog', kind: 'text', defaultValue: 'AwsDataCatalog' },
+    { key: 'database', label: 'Database', kind: 'text', placeholder: 'analytics', description: 'Where table names without a database resolve.' },
+    ...storageAuthFields(componentId, true),
+];
+
 // Validate-before-insert / dead-letter for DB sinks (#101): split rows that
 // cannot be cast to the declared column types off to a file instead of failing
 // the whole load. Needs a declared schema on the node.
@@ -4867,6 +4880,24 @@ function synthWarehouseSource(comp: ComponentDef): ComponentManifest {
             },
         ]);
     }
+    if (comp.id === 'src.athena') {
+        // Athena's DuckDB engine (an AWS preview) through AWS's `athena`
+        // DuckDB extension: the query runs in Athena, which spreads a large one
+        // over many workers (DuckDB Scales), and the result comes back once.
+        return base(comp, [
+            { label: 'Athena', fields: athenaFields(comp.id) },
+            {
+                label: 'Query',
+                fields: [
+                    {
+                        key: 'query', label: 'Query (DuckDB SQL)', kind: 'textarea', required: true, monospace: true, rows: 8,
+                        placeholder: 'SELECT region, sum(amount) AS revenue\nFROM sales\nGROUP BY region',
+                        description: 'Runs in Athena on its DuckDB engine, in DuckDB\'s SQL dialect. Athena spreads a large query over many workers (DuckDB Scales) and only the result comes back, once per run. Tables resolve in the data catalog and database above.',
+                    },
+                ],
+            },
+        ]);
+    }
     if (comp.id === 'src.scaleout') {
         // One scan split across Quack servers: each filters and pre-aggregates
         // its share of the files, the run combines them. Only what combines
@@ -4934,6 +4965,24 @@ function synthWarehouseSource(comp: ComponentDef): ComponentManifest {
 }
 
 function synthWarehouseSink(comp: ComponentDef): ComponentManifest {
+    if (comp.id === 'snk.athena.execute') {
+        // A statement run in Athena with athena_execute, the way Execute in
+        // Source runs one on Postgres: no rows come back, so the data never
+        // leaves AWS. Self-contained: no input needed.
+        return base(comp, [
+            { label: 'Athena', fields: athenaFields(comp.id) },
+            {
+                label: 'Statement',
+                fields: [
+                    {
+                        key: 'sql', label: 'Statement (DuckDB SQL)', kind: 'textarea', required: true, monospace: true, rows: 8,
+                        placeholder: 'INSERT INTO daily_revenue\nSELECT day, sum(amount) FROM sales GROUP BY day',
+                        description: 'One statement, run in Athena on its DuckDB engine, which spreads a large one over many workers (DuckDB Scales). Nothing comes back to Duckle. In Athena, writes work on Iceberg tables in the Glue Data Catalog.',
+                    },
+                ],
+            },
+        ]);
+    }
     if (comp.id === 'snk.databricks') {
         return base(comp, [
             {

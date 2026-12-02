@@ -3733,6 +3733,7 @@ impl DuckdbEngine {
                     | "src.ducklake"
                     | "src.bigquery"
                     | "src.quack"
+                    | "src.athena"
                     | "src.duckdb"
                     | "src.sqlite"
             )

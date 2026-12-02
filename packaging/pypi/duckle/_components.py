@@ -318,6 +318,11 @@ COMPONENTS = {
         'summary': 'Write rows as one Arrow IPC file (Feather version 2) or stream, for pandas, Polars, R or Spark to read, uncompressed or with LZ4 or ZSTD. Types stay typed, lists and structs included; a HUGEINT goes as a 38-digit decimal rather than a DOUBLE, and a UUID as its text. The file replaces the old one ...',
         'params': ['path', 'format', 'compression'],
     },
+    'snk.athena.execute': {
+        'kind': 'sink',
+        'summary': 'Run one DuckDB SQL statement in Amazon Athena on its DuckDB engine (an AWS preview), which spreads a large one over many workers (DuckDB Scales): an INSERT or CREATE TABLE AS over Iceberg tables in the Glue Data Catalog, with the data never leaving AWS. Self-contained: no input needed.',
+        'params': ['region', 'workgroup', 'catalog', 'database', 'cloudAuth', 'accessKey', 'secretKey', 'sessionToken', 'sql'],
+    },
     'snk.avro': {
         'kind': 'sink',
         'summary': "Write rows as an Apache Avro container file via the pure-Rust `apache-avro` crate. Schema is inferred from the first row's column types (long / double / string / boolean) - or supply a JSON Avro schema via the schemaJson field to override. recordName names the inferred record (default `Row`).",
@@ -787,6 +792,11 @@ COMPONENTS = {
         'kind': 'source',
         'summary': 'Asana REST. Bearer Personal Access Token (https://app.asana.com/0/my-apps). Cursor pagination on `next_page.offset` (cursorNextPath /next_page/offset, cursorParam `offset`). responsePath /data. Base URL https://app.asana.com/api/1.0.',
         'params': ['url', 'method', 'body', 'headers', 'connectionRef', 'transportRef', 'authType', 'authToken', 'authHeader', 'tokenUrl', 'clientId', 'clientSecret', 'clientAuth', 'scope', 'responseFormat', 'responsePath', 'jsonPath', 'paginationType', 'nextUrlPath', 'cursorNextPath', 'cursorParam', 'offsetParam', 'pageSize', 'totalCountPath', 'hasMorePath', 'pageParam', 'startPage', 'totalPagesPath', 'maxPages', 'pageLimit', 'incrementalField', 'incrementalInitial', 'responseMetadata', 'rawResponseDestination', 'httpProxy', 'httpUserAgent', 'httpConnectTimeoutSecs', 'httpReadTimeoutSecs', 'httpRequestsPerSecond', 'httpKeepCookies'],
+    },
+    'src.athena': {
+        'kind': 'source',
+        'summary': "Run a DuckDB SQL query in Amazon Athena on its DuckDB engine (an AWS preview), which spreads a large query over many workers (DuckDB Scales), and bring back the result once per run. Through AWS's athena DuckDB extension; signs in with access keys or the run's AWS identity.",
+        'params': ['region', 'workgroup', 'catalog', 'database', 'cloudAuth', 'accessKey', 'secretKey', 'sessionToken', 'query'],
     },
     'src.avro': {
         'kind': 'source',

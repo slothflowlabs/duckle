@@ -5693,6 +5693,92 @@
         );
     }
 
+    fn athena_doc(component: &str, props: &str, with_sink: bool) -> PipelineDoc {
+        let sink = if with_sink {
+            r#",{"id":"k1","position":{"x":0,"y":0},"data":{"label":"CSV","componentId":"snk.csv",
+                 "properties":{"path":"/tmp/out.csv","hasHeader":true}}}"#
+        } else {
+            ""
+        };
+        let edges = if with_sink {
+            r#"[{"id":"e1","source":"a1","target":"k1","data":{"connectionType":"main"}}]"#
+        } else {
+            "[]"
+        };
+        pipeline_from_json(&format!(
+            r#"{{"nodes":[{{"id":"a1","position":{{"x":0,"y":0}},"data":{{"label":"Athena",
+                 "componentId":"{component}","properties":{props}}}}}{sink}],"edges":{edges}}}"#
+        ))
+    }
+
+    /// src.athena runs its query in Athena through AWS's extension, signed in
+    /// with an S3 secret from the S3 form's fields, and reads the result ONCE:
+    /// Athena bills each query, and a live view would send it again per read.
+    #[test]
+    fn an_athena_source_runs_its_query_in_athena_and_reads_it_once() {
+        let p = athena_doc(
+            "src.athena",
+            r#"{"region":"eu-north-1","database":"analytics","accessKey":"AKIAEXAMPLE","secretKey":"s3cr3t",
+                "query":"SELECT region, sum(amount) AS revenue FROM sales WHERE note = 'it''s' GROUP BY region;"}"#,
+            true,
+        );
+        let compiled = compile(&p).unwrap();
+        let stage = &compiled.stages[0];
+        let Some(RuntimeSpec::AttachParquetSource(s)) = stage.runtime.as_ref() else {
+            panic!("an Athena result is materialized once, not read through a live view: {:?}", stage.runtime);
+        };
+        assert!(s.attach.contains(
+            "CREATE EXTENSION REPOSITORY IF NOT EXISTS aws.amazon.com; INSTALL athena FROM aws.amazon.com; LOAD athena FROM aws.amazon.com;"
+        ), "{}", s.attach);
+        assert!(s.attach.contains("CREATE OR REPLACE SECRET secret_duckle_athena (TYPE S3, KEY_ID 'AKIAEXAMPLE', SECRET 's3cr3t', REGION 'eu-north-1')"), "{}", s.attach);
+        assert!(s.attach.contains(
+            "ATTACH 'athena://eu-north-1/primary' AS duckle_src (TYPE athena, CATALOG 'AwsDataCatalog', SECRET 'secret_duckle_athena', DATABASE 'analytics', READ_ONLY);"
+        ), "{}", s.attach);
+        assert!(s.body.contains(
+            "athena_query('duckle_src', 'SELECT region, sum(amount) AS revenue FROM sales WHERE note = ''it''''s'' GROUP BY region')"
+        ), "the query goes to Athena as written, quoted once more: {}", s.body);
+    }
+
+    #[test]
+    fn an_athena_node_signs_in_as_the_run_or_says_how_to() {
+        let env = build_athena_source(&serde_json::json!({
+            "region": "us-east-1", "cloudAuth": "environment", "query": "SELECT 1"
+        }));
+        assert!(env.is_ok(), "{env:?}");
+        let attach = athena_attach(&serde_json::json!({ "region": "us-east-1", "cloudAuth": "environment" }), "duckle_src", true)
+            .unwrap();
+        assert!(attach.contains("(TYPE S3, PROVIDER credential_chain, REGION 'us-east-1')"), "{attach}");
+        let none = build_athena_source(&serde_json::json!({ "region": "us-east-1", "query": "SELECT 1" })).unwrap_err();
+        assert!(none.contains("access keys") && none.contains("IAM role"), "{none}");
+        assert!(build_athena_source(&serde_json::json!({ "cloudAuth": "environment", "query": "SELECT 1" }))
+            .unwrap_err()
+            .contains("region"));
+        assert!(build_athena_source(&serde_json::json!({ "region": "us-east-1", "cloudAuth": "environment" }))
+            .unwrap_err()
+            .contains("query"));
+    }
+
+    /// Run in Athena: one statement through athena_execute, nothing back.
+    #[test]
+    fn run_in_athena_sends_one_statement_through_athena_execute() {
+        let p = athena_doc(
+            "snk.athena.execute",
+            r#"{"region":"eu-north-1","workgroup":"etl","cloudAuth":"environment",
+                "sql":"INSERT INTO daily SELECT day, sum(amount) FROM sales GROUP BY day;"}"#,
+            false,
+        );
+        let compiled = compile(&p).unwrap();
+        let Some(RuntimeSpec::RemoteExec(spec)) = compiled.stages[0].runtime.as_ref() else {
+            panic!("{:?}", compiled.stages[0].runtime);
+        };
+        assert_eq!(spec.exec_fn, "athena_execute");
+        assert_eq!(spec.statements, ["INSERT INTO daily SELECT day, sum(amount) FROM sales GROUP BY day"]);
+        assert!(spec.attach.contains("ATTACH 'athena://eu-north-1/etl' AS duckle_dst (TYPE athena"), "{}", spec.attach);
+        assert!(!spec.attach.contains("READ_ONLY"), "a statement may write: {}", spec.attach);
+        let empty = athena_doc("snk.athena.execute", r#"{"region":"eu-north-1","cloudAuth":"environment"}"#, false);
+        assert!(compile(&empty).is_err(), "a step with no statement is refused");
+    }
+
     #[test]
     fn quack_source_emits_attach_with_secret() {
         let p = pipeline_from_json(

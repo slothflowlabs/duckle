@@ -138,9 +138,36 @@ and key), because Quack's default there is a self-signed certificate that a clie
 trust. On Linux with an NVIDIA GPU it loads Sirius the way a run does (`--gpu`).
 
 What it does not do: move rows between servers. A join of two large inputs, a window over the
-whole table, a distinct count: those need a shuffle, which is DuckDB Scales' work. Scales runs
-today inside Amazon Athena, which distributes a large DuckDB query by itself, and is to be open
-source in the first half of 2027.
+whole table, a distinct count: those need a shuffle, which is DuckDB Scales' work.
+
+## DuckDB Scales, through Athena
+
+DuckDB Scales (announced 2026-12-01) runs one DuckDB query over many machines: a coordinator
+splits the optimized plan into stages, workers run self-contained SQL over their share of the
+files and hand results on through object storage, and a local DuckDB runs the same query
+beside them, the first to finish winning. It is to be open source in the first half of 2027,
+with no SQL surface published yet. Today it runs inside Amazon Athena, whose DuckDB engine (a
+preview) distributes a large query by itself.
+
+Duckle reaches it through AWS's `athena` DuckDB extension, installed from AWS's extension
+repository (`CREATE EXTENSION REPOSITORY aws.amazon.com`, which needs DuckDB 2.0.1):
+
+- `src.athena` ATTACHes Athena and sends the node's query with `athena_query`. Its result is
+  read once per run, as every catalog source with a query is, because Athena bills each query.
+- `snk.athena.execute` sends one statement with `athena_execute`, through the runtime Execute in
+  Source uses. Nothing comes back, so a statement between Athena's own tables keeps the data in
+  AWS.
+- Both sign in with an S3 secret built from the S3 form's fields, keys or the run's AWS identity,
+  and an allowed-domains policy holds them to `athena.<region>.amazonaws.com`.
+
+Measured 2026-12-02 on DuckDB 2.0.1 through Duckle's executor, without an account: the
+extension installs and loads, and Athena answered `GetWorkGroup` with HTTP 400
+`UnrecognizedClientException` for the test keys, so every step before the network call works.
+A query that returns rows needs an account enabled for Athena's DuckDB engine
+(`tests/athena.rs` takes one from the environment).
+
+When Scales is open source, the same pair of nodes is the place for it: a node that hands a
+query to a Scales coordinator instead of Athena.
 
 ## Built: each occurrence is claimed exactly once
 

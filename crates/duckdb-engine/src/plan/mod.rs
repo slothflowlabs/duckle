@@ -1362,6 +1362,9 @@ const ATTACH_PARQUET_SOURCES: &[&str] = &[
     "src.motherduck",
     "src.bigquery",
     "src.quack",
+    // Athena bills each query, and a live view would send it again for every
+    // read of the node, a row count included: its result is read once.
+    "src.athena",
     "src.ducklake",
     "src.iceberg",
     "src.delta",
@@ -3010,6 +3013,22 @@ fn build_stage(
             attach,
             exec_fn: exec_fn.to_string(),
             statements,
+        });
+        (String::new(), StageKind::Sink, None)
+    } else if component_id == "snk.athena.execute" {
+        // One statement run in Athena on its DuckDB engine, the way Execute in
+        // Source runs one on Postgres: nothing comes back, so data that only
+        // moves between Athena's own tables never leaves AWS.
+        let attach = athena_attach(&props, "duckle_dst", false)
+            .map_err(|e| EngineError::Config(format!("{component_id}: {e}")))?;
+        let sql = string_prop(&props, "sql")
+            .map(|s| s.trim().trim_end_matches(';').trim().to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| EngineError::Config(format!("{component_id}: the statement to run is required")))?;
+        remote_exec = Some(RemoteExecSpec {
+            attach,
+            exec_fn: "athena_execute".to_string(),
+            statements: vec![sql],
         });
         (String::new(), StageKind::Sink, None)
     } else if component_id == "snk.pinecone" {

@@ -895,6 +895,18 @@ pub fn check(policy: &Policy, doc: &PipelineDoc) -> Vec<Violation> {
                     });
                 }
             }
+            // An Athena node names a region and reaches Athena's endpoint in it.
+            if matches!(component, "src.athena" | "snk.athena.execute") {
+                if let Some(region) = str_prop("region") {
+                    let host = format!("athena.{}.amazonaws.com", region.to_ascii_lowercase());
+                    if !host_allowed(allowed, &host) {
+                        out.push(Violation {
+                            node: node.id.clone(),
+                            detail: format!("'{label}' reaches {host}, which is not an allowed domain"),
+                        });
+                    }
+                }
+            }
             // A list of servers (src.scaleout's Quack servers) reaches every
             // host in it, one per line or comma, each a bare `host:port`.
             for server in crate::plan::scaleout::quack_servers(&props) {
@@ -1687,6 +1699,23 @@ mod tests {
         assert!(found[0].detail.contains("w2.evil.example.org"), "{found:?}");
         assert!(check(&p, &to(serde_json::json!(["quack:w1.example.com", "w2.example.com:9000"]))).is_empty());
         assert_eq!(check(&p, &to(serde_json::json!("[::1]:9494"))).len(), 1, "an IPv6 literal is a host too");
+    }
+
+    /// An Athena node names a region, not a host, and reaches Athena's endpoint
+    /// in it, through DuckDB rather than Duckle's HTTP agent.
+    #[test]
+    fn an_athena_node_is_held_to_the_allowed_domains_by_its_region() {
+        let to = |component: &str| {
+            doc_of(serde_json::json!([node("a", component, serde_json::json!({ "region": "eu-north-1" }))]))
+        };
+        let strict = policy_from("network:\n  allowedDomains:\n    - example.com\n");
+        for component in ["src.athena", "snk.athena.execute"] {
+            let found = check(&strict, &to(component));
+            assert_eq!(found.len(), 1, "{component}: {found:?}");
+            assert!(found[0].detail.contains("athena.eu-north-1.amazonaws.com"), "{found:?}");
+        }
+        let aws = policy_from("network:\n  allowedDomains:\n    - amazonaws.com\n");
+        assert!(check(&aws, &to("src.athena")).is_empty());
     }
 
     /// A string prefix is not a containment test. `/var/lake/development` is

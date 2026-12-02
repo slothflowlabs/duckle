@@ -174,6 +174,7 @@ export const PALETTE: Category[] = [
                     src('synapse', 'Azure Synapse', 'available', 'Azure Synapse rides the SQL Server TDS wire - same connection form as src.sqlserver.'),
                     src('motherduck', 'MotherDuck', 'available', 'Read from MotherDuck via ATTACH md:'),
                     src('quack', 'DuckDB Quack', 'available', 'Read tables from a remote DuckDB instance over the Quack protocol (HTTP on port 9494). Server runs quack_serve(...); client ATTACHes the quack: URL with a token-based SECRET.'),
+                    src('athena', 'Amazon Athena (DuckDB)', 'available', 'Run a DuckDB SQL query in Amazon Athena on its DuckDB engine (an AWS preview), which spreads a large query over many workers (DuckDB Scales), and bring back the result once per run. Through AWS\'s athena DuckDB extension; signs in with access keys or the run\'s AWS identity.'),
                     src('scaleout', 'Scale-out Scan (Quack)', 'available', 'Split one big scan of Parquet, CSV or JSON files across several DuckDB servers over the Quack protocol. Each server reads its share of the files, filters and pre-aggregates it (sum, count, min, max, avg), and the run combines the results. A share whose server fails moves to the next server. Servers run the same DuckDB release as Duckle; start one with duckle-runner quack-serve.'),
                     src('gizmosql', 'GizmoSQL', 'available', 'Query a GizmoSQL (Arrow Flight SQL) server via a clean-room pure-Rust Flight SQL client - no ADBC driver or JDBC needed. Basic-auth handshake then streams Arrow back for fast loads; TLS optional.'),
                 ],
@@ -587,6 +588,7 @@ export const PALETTE: Category[] = [
                 label: 'Cloud Warehouses',
                 components: [
                     snk('motherduck', 'MotherDuck', 'available', 'Write a table into MotherDuck via ATTACH md:'),
+                    snk('athena.execute', 'Run in Athena (DuckDB)', 'available', 'Run one DuckDB SQL statement in Amazon Athena on its DuckDB engine (an AWS preview), which spreads a large one over many workers (DuckDB Scales): an INSERT or CREATE TABLE AS over Iceberg tables in the Glue Data Catalog, with the data never leaving AWS. Self-contained: no input needed.'),
                     snk('quack', 'DuckDB Quack', 'available', 'Write a table to a remote DuckDB instance over the Quack protocol (HTTP on port 9494). Supports append / overwrite / truncate / upsert modes via the standard relational sink path.'),
                     snk('gizmosql', 'GizmoSQL', 'available', 'Write rows to a table on a GizmoSQL (Arrow Flight SQL) server via CREATE + batched INSERT over the clean-room pure-Rust Flight SQL client. Append or overwrite; TLS optional.'),
                     snk('snowflake', 'Snowflake', 'available', 'INSERT to a Snowflake table via the SQL API (/api/v2/statements) with PAT (Personal Access Token) bearer auth. Multi-row INSERTs batched at 1000 rows by default.'),
