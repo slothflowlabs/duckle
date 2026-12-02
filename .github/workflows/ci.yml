@@ -375,7 +375,9 @@ jobs:
           DUCKLE_PG_DB: postgres
           DUCKLE_PG_USER: postgres
           DUCKLE_PG_PASS: pgtest
-        run: cargo test -p duckle-duckdb-engine --test execution -- pg_
+        run: |
+          cargo test -p duckle-duckdb-engine --test execution -- pg_
+          cargo test -p duckle-duckdb-engine --test multi -- pg_
       # Logical decoding needs wal_level=logical, which a service container
       # cannot be started with, so it is set and the container restarted. The
       # final check fails the step if the setting did not take, rather than
@@ -743,7 +745,9 @@ jobs:
           DUCKLE_MYSQL_DB: ducktest
           DUCKLE_MYSQL_USER: root
           DUCKLE_MYSQL_PASS: mytest
-        run: cargo test -p duckle-duckdb-engine --test execution -- mysql_
+        run: |
+          cargo test -p duckle-duckdb-engine --test execution -- mysql_
+          cargo test -p duckle-duckdb-engine --test multi -- mysql_
       - name: Run MySQL change data capture tests
         env:
           DUCKLE_MYSQL_HOST: 127.0.0.1

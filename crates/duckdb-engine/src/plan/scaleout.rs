@@ -90,6 +90,18 @@ impl ScaleOutSpec {
     pub fn aggregates_rows(&self) -> bool {
         !self.group_by.is_empty() || !self.aggregates.is_empty()
     }
+
+    pub fn quack_auth(&self) -> QuackAuth {
+        QuackAuth { token: self.token.clone(), disable_ssl: self.disable_ssl }
+    }
+}
+
+/// What every call to a Quack server carries: the token, and whether it
+/// speaks plain HTTP.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuackAuth {
+    pub token: Option<String>,
+    pub disable_ssl: bool,
 }
 
 /// The Quack address of each server a node lists. An entry is `host:port`,
@@ -272,10 +284,11 @@ fn partial_name(i: usize, part: &str) -> String {
     quote_ident(&format!("__duckle_part{i}{part}"))
 }
 
-/// What one server runs over its share of the files.
-pub fn share_sql(spec: &ScaleOutSpec, files: &[String], columns: &[(String, String)]) -> String {
-    let mut select: Vec<String> = spec.group_by.iter().map(|c| quote_ident(c)).collect();
-    for (i, a) in spec.aggregates.iter().enumerate() {
+/// The group columns and the partial aggregates one server computes over its
+/// share. Multi-server mode builds its shares from the same terms.
+pub(crate) fn partial_terms(group_by: &[String], aggregates: &[SplitAggregate]) -> Vec<String> {
+    let mut select: Vec<String> = group_by.iter().map(|c| quote_ident(c)).collect();
+    for (i, a) in aggregates.iter().enumerate() {
         let arg = a.column.as_deref().map(quote_ident).unwrap_or_else(|| "*".into());
         match a.func {
             SplitFunc::Count => select.push(format!("count({arg}) AS {}", partial_name(i, ""))),
@@ -288,8 +301,13 @@ pub fn share_sql(spec: &ScaleOutSpec, files: &[String], columns: &[(String, Stri
             }
         }
     }
+    select
+}
+
+/// What one server runs over its share of the files.
+pub fn share_sql(spec: &ScaleOutSpec, files: &[String], columns: &[(String, String)]) -> String {
     let projection = if spec.aggregates_rows() {
-        select.join(", ")
+        partial_terms(&spec.group_by, &spec.aggregates).join(", ")
     } else if spec.columns.is_empty() {
         "*".to_string()
     } else {
@@ -329,8 +347,14 @@ pub fn final_sql(spec: &ScaleOutSpec, parts: usize) -> String {
     if !spec.aggregates_rows() {
         return format!("SELECT * FROM {from}");
     }
-    let mut select: Vec<String> = spec.group_by.iter().map(|c| quote_ident(c)).collect();
-    for (i, a) in spec.aggregates.iter().enumerate() {
+    combine_sql(&spec.group_by, &spec.aggregates, &from)
+}
+
+/// The node's aggregates, combined from the partials [`partial_terms`] gave,
+/// over `from`: the shares' results, unioned.
+pub(crate) fn combine_sql(group_by: &[String], aggregates: &[SplitAggregate], from: &str) -> String {
+    let mut select: Vec<String> = group_by.iter().map(|c| quote_ident(c)).collect();
+    for (i, a) in aggregates.iter().enumerate() {
         let alias = quote_ident(&a.alias);
         let p = partial_name(i, "");
         select.push(match a.func {
@@ -347,8 +371,8 @@ pub fn final_sql(spec: &ScaleOutSpec, parts: usize) -> String {
         });
     }
     let mut sql = format!("SELECT {} FROM {from}", select.join(", "));
-    if !spec.group_by.is_empty() {
-        let keys = spec.group_by.iter().map(|c| quote_ident(c)).collect::<Vec<_>>().join(", ");
+    if !group_by.is_empty() {
+        let keys = group_by.iter().map(|c| quote_ident(c)).collect::<Vec<_>>().join(", ");
         sql.push_str(&format!(" GROUP BY {keys}"));
     }
     sql

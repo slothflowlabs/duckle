@@ -140,6 +140,55 @@ trust. On Linux with an NVIDIA GPU it loads Sirius the way a run does (`--gpu`).
 What it does not do: move rows between servers. A join of two large inputs, a window over the
 whole table, a distinct count: those need a shuffle, which is DuckDB Scales' work.
 
+## Built: multi-server mode
+
+The Scale-out Scan is one node someone has to choose. Multi-server mode is a switch
+for the whole run (`DUCKLE_EXECUTION=multi`, Settings, `duckle-runner --execution`,
+MCP `run_pipeline`): after the pipeline compiles, every part of it that DuckDB
+servers can run is sent to them, split, and the rest runs here as before.
+
+| # | Measured 2026-12-02 (DuckDB 2.0.0, one server, through `quack_query`) | Result |
+|---|---|---|
+| E9 | Statements other than a SELECT | `COPY ... TO` runs on the server and returns its count (`RETURN_STATS` works); `ATTACH` runs and stays for every later call; two statements in one call run, the last one's result comes back |
+| E10 | `CREATE TEMPORARY SECRET` through one call, then `duckdb_secrets()` through another | Listed: a temporary secret lives for the server, not for the client that made it |
+
+What that decided:
+
+- **No secret is sent to a server** (E10). Each server reads files and opens databases
+  with credentials of its own: an S3 secret in its `--init`, `PGPASSWORD` or
+  `MYSQL_PWD`, `~/.pgpass`. A database is attached on each server without its
+  password, `IF NOT EXISTS`, under a name hashed from its connection string.
+- **Fragments, found after compiling** (`plan/multi.rs`). A fragment starts at a source
+  the servers read themselves: a `read_*` call over a glob, split by file, or a
+  Postgres, MySQL or SQLite table, split into ranges of its `splitColumn`. It takes in
+  the single-consumer steps after it that work row by row (a listed component whose
+  stage is one plain view over its input: one SELECT, no OVER, its input named once,
+  no other node named) and ends at an aggregate whose functions combine from
+  partials, at a file sink the servers write (E9), or with the rows coming back.
+- **Kept only when it shrinks or writes.** A fragment with no filter, projection,
+  aggregate or sink stays here: rows sent back cost more than rows read here (E7).
+- **Only the source's stage changes.** Its runtime tries the servers. If they cannot
+  take it (none answers, they do not see this machine's files at a local path, or
+  cannot open the database), it reads the source here and the run carries on as on a
+  single server. If they can, the nodes it covered are reported without running, and
+  the last one's relation is made here to count and preview. A full run that finds a
+  fragment is compiled again without the live views a single batched session keeps
+  (#76, #87), because a source with a runtime makes the run go stage by stage.
+- **Ranges cover every key once.** The first range takes everything below its end
+  and the last everything from its start, NULL keys included, so a row added after
+  the bounds were read, or a row with no key, lands in exactly one share.
+- **A server-written sink is a folder of parts.** As many parts as servers listed, so
+  their names hold from run to run and Overwrite replaces them by name. Duckle has no
+  way to delete in object storage, so a run that would leave parts it does not
+  replace fails and names them; Append names its parts by the run.
+
+What it does not do: split a Delta, Iceberg or DuckLake table (a server reading raw
+data files would miss the deletes kept beside them), move rows between servers for a
+join, or run the connectors Duckle reads itself (APIs, streaming, warehouses) anywhere
+but here. Tests: `tests/multi.rs` against real servers, every answer compared with a
+single-server run; three guards (NULL keys, stale parts, CSV types) each broken on
+purpose and caught.
+
 ## DuckDB Scales, through Athena
 
 DuckDB Scales (announced 2026-12-01) runs one DuckDB query over many machines: a coordinator

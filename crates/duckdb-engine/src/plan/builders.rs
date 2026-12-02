@@ -6357,6 +6357,47 @@ fn push_advanced_conn_opts(parts: &mut Vec<String>, props: &JsonValue, extension
     }
 }
 
+/// A raw connection string the user supplied instead of host and port fields.
+pub(crate) fn raw_connstr(props: &JsonValue) -> Option<String> {
+    string_prop(props, "connString")
+        .or_else(|| string_prop(props, "connectionString"))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// The `key=value` connection string built from the host, port, database and
+/// user fields; empty without a host. `with_password: false` leaves the
+/// password out, for a server that holds it itself (multi-server mode).
+pub(crate) fn db_dsn(props: &JsonValue, extension: &str, default_port: u64, with_password: bool) -> String {
+    let host = string_prop(props, "host").unwrap_or_default();
+    if host.is_empty() {
+        return String::new();
+    }
+    let port = props
+        .get("port")
+        .and_then(|v| v.as_u64())
+        .filter(|p| *p > 0)
+        .unwrap_or(default_port);
+    let db_key = if extension == "postgres" { "dbname" } else { "database" };
+    let mut parts = vec![format!("host={}", conn_kv_quote(&host)), format!("port={}", port)];
+    if let Some(db) = string_prop(props, "database").filter(|s| !s.is_empty()) {
+        parts.push(format!("{}={}", db_key, conn_kv_quote(&db)));
+    }
+    if let Some(u) = string_prop(props, "user")
+        .or_else(|| string_prop(props, "username"))
+        .filter(|s| !s.is_empty())
+    {
+        parts.push(format!("user={}", conn_kv_quote(&u)));
+    }
+    if with_password {
+        if let Some(p) = string_prop(props, "password").filter(|s| !s.is_empty()) {
+            parts.push(format!("password={}", conn_kv_quote(&p)));
+        }
+    }
+    push_advanced_conn_opts(&mut parts, props, extension);
+    parts.join(" ")
+}
+
 pub(crate) fn db_attach(props: &JsonValue, extension: &str, default_port: u64, read_only: bool) -> String {
     // Advanced override: a raw connection string the user supplies directly
     // (issue #157). When present it replaces the host/port/user/password we
@@ -6364,38 +6405,14 @@ pub(crate) fn db_attach(props: &JsonValue, extension: &str, default_port: u64, r
     // string or a mysql://... / postgresql://... URL and encode any special
     // characters themselves. The duckle_src / duckle_dst alias is still ours,
     // so downstream plan stages resolve the same way.
-    let connstr = if let Some(c) = string_prop(props, "connString")
-        .or_else(|| string_prop(props, "connectionString"))
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-    {
+    let connstr = if let Some(c) = raw_connstr(props) {
         c
     } else {
-        let host = string_prop(props, "host").unwrap_or_default();
-        if host.is_empty() {
+        let dsn = db_dsn(props, extension, default_port, true);
+        if dsn.is_empty() {
             return String::new();
         }
-        let port = props
-            .get("port")
-            .and_then(|v| v.as_u64())
-            .filter(|p| *p > 0)
-            .unwrap_or(default_port);
-        let db_key = if extension == "postgres" { "dbname" } else { "database" };
-        let mut parts = vec![format!("host={}", conn_kv_quote(&host)), format!("port={}", port)];
-        if let Some(db) = string_prop(props, "database").filter(|s| !s.is_empty()) {
-            parts.push(format!("{}={}", db_key, conn_kv_quote(&db)));
-        }
-        if let Some(u) = string_prop(props, "user")
-            .or_else(|| string_prop(props, "username"))
-            .filter(|s| !s.is_empty())
-        {
-            parts.push(format!("user={}", conn_kv_quote(&u)));
-        }
-        if let Some(p) = string_prop(props, "password").filter(|s| !s.is_empty()) {
-            parts.push(format!("password={}", conn_kv_quote(&p)));
-        }
-        push_advanced_conn_opts(&mut parts, props, extension);
-        parts.join(" ")
+        dsn
     };
     // `read_only` from the call site means "this is a source" (aliased
     // duckle_src) vs "sink" (duckle_dst). The READ_ONLY *attach option* is

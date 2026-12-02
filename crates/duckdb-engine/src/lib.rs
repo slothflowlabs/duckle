@@ -103,6 +103,7 @@ mod chroma;
 mod pulsar;
 mod pinecone;
 mod grpc;
+mod multi;
 mod orc;
 mod scaleout;
 mod sqs;
@@ -269,6 +270,12 @@ pub struct DuckdbEngine {
     /// run executes on, so a called child inherits it and arms no second one:
     /// the limit is on the run that was started.
     deadline: Option<Arc<Deadline>>,
+    /// Multi-server mode for this engine's runs, when set by its caller:
+    /// `Some(None)` single server, `Some(Some(_))` these servers. `None` reads
+    /// the environment (`DUCKLE_EXECUTION`), which is how Settings and the
+    /// runner set it; a caller running several pipelines at once sets it here
+    /// instead, where one run cannot change another's.
+    execution: Option<Option<plan::multi::MultiConfig>>,
 }
 
 /// A run's time limit, and whether it has been hit.
@@ -472,6 +479,7 @@ impl DuckdbEngine {
             probing: false,
             webhook_acks: None,
             deadline: None,
+            execution: None,
         }
     }
 
@@ -543,6 +551,13 @@ impl DuckdbEngine {
                 artifact,
             }));
         }
+    }
+
+    /// Run single server (`None`) or across these Quack servers, whatever the
+    /// environment says. See [`plan::multi`].
+    pub fn with_execution(mut self, config: Option<plan::multi::MultiConfig>) -> Self {
+        self.execution = Some(config);
+        self
     }
 
     pub fn with_run_id(mut self, run_id: impl Into<String>) -> Self {
@@ -630,6 +645,7 @@ impl DuckdbEngine {
             probing: false,
             webhook_acks: None,
             deadline: None,
+            execution: None,
         }
     }
 
@@ -655,6 +671,7 @@ impl DuckdbEngine {
             probing: true,
             webhook_acks: None,
             deadline: None,
+            execution: None,
         }
     }
 
@@ -1848,6 +1865,53 @@ impl DuckdbEngine {
         if let Err(e) = crate::subflow::refuse_unfed_inputs(doc, &compiled.stages) {
             return RunResult::failed(total_start, e.to_string());
         }
+        // Multi-server mode: the fragments the Quack servers can run, decided
+        // after compiling, as #305's bindings are, so the compiler stays a pure
+        // function of the document. Never for a probe: a sample read stays
+        // here, as GPU acceleration does.
+        let mut multi_notes: Vec<String> = Vec::new();
+        let multi_config = match (self.probing, &self.execution) {
+            (true, _) => None,
+            (false, Some(set)) => set.clone(),
+            (false, None) => match plan::multi::config_from_env() {
+                Ok(c) => c,
+                Err(e) => return RunResult::failed(total_start, e.to_string()),
+            },
+        };
+        if let Some(config) = &multi_config {
+            let mut planned = plan::multi::plan(&compiled.stages, doc, config);
+            // A fragment's source gets a runtime, so the run goes stage by
+            // stage; a full run compiled for one batched session is compiled
+            // again without the live views that only that session keeps.
+            if !planned.fragments.is_empty() && target.is_none() {
+                compiled = match plan::compile_per_stage(doc) {
+                    Ok(c) => c,
+                    Err(e) => return RunResult::failed(total_start, e.to_string()),
+                };
+                plan::apply_output_bindings(&mut compiled.stages, &self.output_bindings);
+                plan::drop_stages(&mut compiled.stages, &self.skip_nodes);
+                planned = plan::multi::plan(&compiled.stages, doc, config);
+            }
+            // A server keeps what it is sent, so a fragment whose SQL holds a
+            // secret value (a secret context variable in a filter, say) runs here.
+            planned.fragments.retain(|(_, spec)| {
+                let leaks = crate::util::holds_secret(&spec.sent_sql(), &redact_secrets);
+                if leaks {
+                    planned.notes.push(format!(
+                        "{}: read here: its SQL holds a secret value, and no server is sent one",
+                        spec.source_id
+                    ));
+                }
+                !leaks
+            });
+            multi_notes.push(format!(
+                "multi-server mode: {} fragment(s) for {} server(s)",
+                planned.fragments.len(),
+                config.servers.len()
+            ));
+            multi_notes.extend(planned.notes.iter().map(|n| format!("multi-server: {n}")));
+            plan::multi::apply(&mut compiled.stages, planned);
+        }
         let compiled = compiled;
 
         // #406: a position an earlier run reached but could not record goes in
@@ -1935,6 +1999,9 @@ impl DuckdbEngine {
         on_event(PipelineEvent::Started {
             total_stages: compiled.stages.len() as u32,
         });
+        for message in multi_notes {
+            on_event(PipelineEvent::Log { node_id: String::new(), level: "info".into(), message });
+        }
 
         // Temp on-disk DB for this run. The atomic counter guarantees a
         // unique path even when several runs start in the same process at
@@ -2237,6 +2304,11 @@ impl DuckdbEngine {
         // Sinks an upstream source has already written. Only ever filled in
         // after a confirmed write.
         let mut satisfied_sinks: std::collections::HashSet<String> = Default::default();
+        // Multi-server mode: the nodes a fragment's servers ran, reported
+        // without running here, and the sources whose own relation was never
+        // made here because the servers read them.
+        let mut on_servers: std::collections::HashMap<String, multi::OnServers> = Default::default();
+        let mut read_on_servers: std::collections::HashSet<String> = Default::default();
 
         // Built from compiled.stages, never from the doc: compile_partial has
         // already dropped the sinks downstream of a partial run's target, so a
@@ -2288,6 +2360,57 @@ impl DuckdbEngine {
                     error: None,
                     sql: None,
                 });
+                continue;
+            }
+            // A node a fragment's servers ran: reported, not run. The last one
+            // has a relation of its own here, counted and previewed as usual.
+            if let Some(done) = on_servers.get(&stage.node_id).cloned() {
+                let kind_label = match stage.kind {
+                    StageKind::Sink => "sink",
+                    StageKind::View => "view",
+                };
+                on_event(PipelineEvent::StageStarted {
+                    node_id: stage.node_id.clone(),
+                    label: stage.label.clone(),
+                    kind: kind_label.into(),
+                });
+                let (rows, view_preview) = if done.relation {
+                    self.count_and_preview(
+                        &db_path,
+                        &stage.node_id,
+                        true,
+                        counts_need_every_column,
+                        self.preview_limit(&stage.node_id, target),
+                    )
+                } else {
+                    (done.rows, None)
+                };
+                nodes.insert(
+                    stage.node_id.clone(),
+                    NodeRunStatus {
+                        status: "ok".into(),
+                        kind: Some(kind_label.into()),
+                        component: Some(stage.component_id.clone()),
+                        note: Some(done.note.clone()),
+                        rows,
+                        duration_ms: Some(0),
+                        error: None,
+                        category: None,
+                        sql: None,
+                    },
+                );
+                on_event(PipelineEvent::StageFinished {
+                    node_id: stage.node_id.clone(),
+                    kind: kind_label.into(),
+                    status: "ok".into(),
+                    rows,
+                    duration_ms: 0,
+                    error: None,
+                    sql: None,
+                });
+                if let Some(p) = view_preview {
+                    preview.push(p);
+                }
                 continue;
             }
             let kind_label = match stage.kind {
@@ -2969,6 +3092,15 @@ impl DuckdbEngine {
                     Some(RuntimeSpec::QvdSink(spec)) => self.run_qvd_sink(&db_path, spec),
                     Some(RuntimeSpec::OrcSource(spec)) => self.run_orc_source(&db_path, spec),
                     Some(RuntimeSpec::ScaleOutSource(spec)) => self.run_scaleout_source(&db_path, spec),
+                    Some(RuntimeSpec::Distributed(spec)) => {
+                        self.run_distributed(&db_path, spec, &sql).map(|done| {
+                            if !done.covered.is_empty() {
+                                read_on_servers.insert(stage.node_id.clone());
+                            }
+                            on_servers.extend(done.covered);
+                            done.note
+                        })
+                    }
                     Some(RuntimeSpec::OrcSink(spec)) => self.run_orc_sink(&db_path, spec),
                     Some(RuntimeSpec::SqsSource(spec)) => {
                         self.run_sqs_source(&db_path, spec, queue_peek, &mut sqs_received)
@@ -3293,6 +3425,7 @@ impl DuckdbEngine {
                             None,
                         ),
                         StageKind::View if stage.no_output_relation => (None, None),
+                        StageKind::View if read_on_servers.contains(&stage.node_id) => (None, None),
                         // A view whose rows a self-counting sink is about to
                         // write skips its own COUNT(*) and keeps its preview;
                         // the figure arrives when that sink reports.
@@ -8164,6 +8297,9 @@ pub fn effective_resource_limits() -> std::collections::BTreeMap<String, String>
         ("DUCKLE_READ_AHEAD_DEPTH", "readAheadDepth"),
         // GPU acceleration as asked for: a GPU sums floats in another order.
         ("DUCKLE_GPU", "gpu"),
+        // Multi-server mode and where it ran; never the token.
+        ("DUCKLE_EXECUTION", "execution"),
+        ("DUCKLE_QUACK_SERVERS", "quackServers"),
     ] {
         if let Some(v) = std::env::var(env).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
             out.insert(key.to_string(), v);

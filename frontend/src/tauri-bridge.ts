@@ -1616,6 +1616,47 @@ export async function settingsSetPower(workspace: string, cfg: Omit<PowerConfig,
 }
 
 /**
+ * Multi-server mode: `single` runs on this machine; `multi` splits what DuckDB
+ * servers can run across the Quack servers listed. The token itself is never
+ * read back, only whether one is saved.
+ */
+export type MultiServerConfig = {
+    execution: 'single' | 'multi';
+    servers: string | null;
+    hasToken: boolean;
+    plainHttp: boolean;
+};
+
+/** Read this workspace's multi-server settings. */
+export async function settingsGetMulti(workspace: string): Promise<MultiServerConfig> {
+    const empty: MultiServerConfig = { execution: 'single', servers: null, hasToken: false, plainHttp: false };
+    if (!workspace || isWebBackend()) return empty;
+    try {
+        return (await invoke<MultiServerConfig>('settings_get_multi', { workspace })) ?? empty;
+    } catch {
+        return empty;
+    }
+}
+
+/**
+ * Persist and immediately apply multi-server mode. `token`: null keeps the
+ * saved one, an empty string removes it. Rejects multi with no server.
+ */
+export async function settingsSetMulti(
+    workspace: string,
+    cfg: { execution: 'single' | 'multi'; servers: string | null; token: string | null; plainHttp: boolean },
+): Promise<void> {
+    refuseMachineSettingOnWeb('multi-server');
+    await invoke('settings_set_multi', {
+        workspace,
+        execution: cfg.execution,
+        servers: cfg.servers,
+        token: cfg.token,
+        plainHttp: cfg.plainHttp,
+    });
+}
+
+/**
  * Whether runs on this machine can use the GPU, and why not when they cannot.
  * `state` is `ready` when NVIDIA Sirius loaded and took over execution,
  * `unavailable` when something stops it (`reason` says what), and `off` when

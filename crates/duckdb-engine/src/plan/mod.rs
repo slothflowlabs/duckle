@@ -996,6 +996,9 @@ pub enum RuntimeSpec {
     OrcSource(OrcSourceSpec),
     /// src.scaleout: one scan split across Quack servers.
     ScaleOutSource(scaleout::ScaleOutSpec),
+    /// Multi-server mode: this source and the steps after it the servers can
+    /// run, split across them; the source alone here when they cannot.
+    Distributed(Box<multi::DistSpec>),
     OrcSink(OrcSinkSpec),
     SqsSource(SqsSourceSpec),
     SqsSink(SqsSinkSpec),
@@ -1437,6 +1440,13 @@ pub fn reads_incremental(component_id: &str) -> bool {
 
 pub fn compile(pipeline: &PipelineDoc) -> Result<CompiledPipeline, EngineError> {
     compile_impl(pipeline, true)
+}
+
+/// For a run that executes stage by stage whatever the pipeline looks like:
+/// multi-server mode gives a source a runtime of its own, and a live VIEW over
+/// another source's ATTACH would not survive into the next stage's process.
+pub fn compile_per_stage(pipeline: &PipelineDoc) -> Result<CompiledPipeline, EngineError> {
+    compile_impl(pipeline, false)
 }
 
 /// `allow_view_upgrade=false` is used by partial ("Run from here") runs: those
@@ -9139,6 +9149,7 @@ fn build_stage(
 
 mod builders;
 pub mod generate;
+pub mod multi;
 pub mod scaleout;
 // #306: the chunk layer constrains a source by rewriting its read, and it must
 // use the SAME two functions the compiler does. A second opinion about what a

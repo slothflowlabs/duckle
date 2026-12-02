@@ -103,7 +103,9 @@ pub fn list_tools() -> Value {
                 "duckdb": { "type": "string", "description": "Path to the DuckDB CLI. Defaults to DUCKLE_DUCKDB_BIN or 'duckdb' on PATH." },
                 "workspace": { "type": "string", "description": "Workspace root for run logs + child-job resolution." },
                 "target": { "type": "string", "description": "Node id to stop at. Only this node and what feeds it run, so nothing downstream executes and no sink past it writes. Its rows come back in 'preview'." },
-                "gpu": { "type": "string", "enum": ["auto", "on", "off"], "description": "GPU acceleration through NVIDIA Sirius for this run, on Linux with an NVIDIA GPU: auto uses it wherever it loads, on fails the run without it, off never loads it. Defaults to the server's DUCKLE_GPU, which defaults to auto." }
+                "gpu": { "type": "string", "enum": ["auto", "on", "off"], "description": "GPU acceleration through NVIDIA Sirius for this run, on Linux with an NVIDIA GPU: auto uses it wherever it loads, on fails the run without it, off never loads it. Defaults to the server's DUCKLE_GPU, which defaults to auto." },
+                "execution": { "type": "string", "enum": ["single", "multi"], "description": "single (the default) runs on this machine. multi splits what DuckDB servers can run across the Quack servers in quackServers (or DUCKLE_QUACK_SERVERS): file sources by file, Postgres/MySQL/SQLite sources by their splitColumn, the row-by-row steps and combinable aggregates after them, and a file sink as one part per server; the rest runs here, and the run log says which is which. The token comes from DUCKLE_QUACK_TOKEN." },
+                "quackServers": { "type": "string", "description": "host:port of each Quack server for execution multi, comma separated (start one with duckle-runner quack-serve)." }
             }})),
         tool("run_tests",
             "Run the workspace's pipeline tests and return each case's result. A test asserts the rows out of one node against a fixture, so this catches a transform that compiles and computes the wrong thing - which validate_pipeline cannot. Runs every *.test.json under the workspace's tests/ directory, or just the files named. Needs a DuckDB binary.",
@@ -1358,6 +1360,14 @@ fn t_run_pipeline(args: &Value) -> Result<Value, String> {
         duckle_duckdb_engine::gpu::parse_mode(mode)?;
     }
     duckle_duckdb_engine::launch_env::set_or_restore("DUCKLE_GPU", arg_str(args, "gpu"));
+    // Multi-server mode for this call only, the same way.
+    if let Some(mode) = arg_str(args, "execution") {
+        if !matches!(mode.trim(), "single" | "multi") {
+            return Err(format!("execution takes single or multi, not '{mode}'"));
+        }
+    }
+    duckle_duckdb_engine::launch_env::set_or_restore("DUCKLE_EXECUTION", arg_str(args, "execution"));
+    duckle_duckdb_engine::launch_env::set_or_restore("DUCKLE_QUACK_SERVERS", arg_str(args, "quackServers"));
 
     // Prepared after the workspace is set, so every tier sees the same
     // environment the run itself will see.

@@ -303,6 +303,12 @@ pub(crate) fn secret_context_values(workspace: &std::path::Path) -> Vec<String> 
     out
 }
 
+/// Whether `text` holds any of these secret values. Multi-server mode keeps a
+/// fragment off the servers when it does: a server keeps what it is sent.
+pub(crate) fn holds_secret(text: &str, secrets: &[Secret]) -> bool {
+    secrets.iter().any(|s| s.value.len() >= 3 && text.contains(s.value.as_str()))
+}
+
 pub(crate) fn collect_secrets(doc: &PipelineDoc, workspace: Option<&std::path::Path>) -> Vec<Secret> {
     let mut out: Vec<Secret> = Vec::new();
     // Values that are secret because of where they CAME FROM, not because of

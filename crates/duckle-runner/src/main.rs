@@ -133,6 +133,20 @@ OPTIONS:
                          an NVIDIA GPU. auto (the default) uses it wherever it
                          loads, on fails a run that cannot have it, off never
                          loads it. Sets DUCKLE_GPU; `gpu` shows what a run finds.
+    --execution <single|multi>
+                         single (the default) runs on this machine. multi
+                         splits what DuckDB servers can run (files by file,
+                         Postgres / MySQL / SQLite tables by a node's Split
+                         column, the row-by-row steps and aggregates after
+                         them, file sinks as one part per server) across the
+                         Quack servers in --quack-servers; the rest runs here.
+                         Sets DUCKLE_EXECUTION. The token is read from
+                         DUCKLE_QUACK_TOKEN, never from the command line.
+    --quack-servers <list>
+                         host:port of each server, comma separated (start one
+                         with `quack-serve`). Sets DUCKLE_QUACK_SERVERS.
+    --quack-plain-http   The servers speak plain HTTP (--no-tls), on a private
+                         network. Sets DUCKLE_QUACK_PLAIN_HTTP.
     --no-cache           Ignore any reused stage output for this run (see
                          `cache`). Nothing is read from or written to it, so a
                          run taken to check the cache does not overwrite it.
@@ -281,6 +295,18 @@ fn parse_args() -> Result<Args, String> {
                 duckle_duckdb_engine::gpu::parse_mode(&mode)?;
                 std::env::set_var("DUCKLE_GPU", mode.trim());
             }
+            // Multi-server mode for this run, checked here so a typo fails
+            // before anything runs rather than as the run starts.
+            "--execution" => {
+                let mode = take("--execution")?;
+                let mode = mode.trim().to_ascii_lowercase();
+                if !matches!(mode.as_str(), "single" | "multi") {
+                    return Err(format!("--execution takes single or multi, not '{mode}'"));
+                }
+                std::env::set_var("DUCKLE_EXECUTION", mode);
+            }
+            "--quack-servers" => std::env::set_var("DUCKLE_QUACK_SERVERS", take("--quack-servers")?),
+            "--quack-plain-http" => std::env::set_var("DUCKLE_QUACK_PLAIN_HTTP", "1"),
             "--no-cache" => std::env::set_var("DUCKLE_NO_CACHE", "1"),
             "--name" => name = Some(take("--name")?),
             "--target" => target = Some(take("--target")?),

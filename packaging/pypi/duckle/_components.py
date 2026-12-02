@@ -851,7 +851,7 @@ COMPONENTS = {
     'src.cockroach': {
         'kind': 'source',
         'summary': 'Read from CockroachDB via the DuckDB postgres extension',
-        'params': ['connectionRef', 'host', 'port', 'database', 'username', 'password', 'sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'connectTimeout', 'options', 'connParams', 'mode', 'schemaName', 'tableName', 'sql', 'pushdown', 'readOnly', 'connString'],
+        'params': ['connectionRef', 'host', 'port', 'database', 'username', 'password', 'sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'connectTimeout', 'options', 'connParams', 'mode', 'schemaName', 'tableName', 'sql', 'pushdown', 'readOnly', 'connString', 'splitColumn'],
     },
     'src.couchdb': {
         'kind': 'source',
@@ -1111,7 +1111,7 @@ COMPONENTS = {
     'src.mariadb': {
         'kind': 'source',
         'summary': 'Read from MariaDB via the DuckDB mysql extension',
-        'params': ['connectionRef', 'host', 'port', 'database', 'username', 'password', 'mode', 'schemaName', 'tableName', 'sql', 'pushdown', 'readOnly', 'connString'],
+        'params': ['connectionRef', 'host', 'port', 'database', 'username', 'password', 'mode', 'schemaName', 'tableName', 'sql', 'pushdown', 'readOnly', 'connString', 'splitColumn'],
     },
     'src.milvus': {
         'kind': 'source',
@@ -1156,7 +1156,7 @@ COMPONENTS = {
     'src.mysql': {
         'kind': 'source',
         'summary': 'Read from MySQL via the DuckDB mysql extension',
-        'params': ['connectionRef', 'host', 'port', 'database', 'username', 'password', 'mode', 'schemaName', 'tableName', 'sql', 'pushdown', 'readOnly', 'connString'],
+        'params': ['connectionRef', 'host', 'port', 'database', 'username', 'password', 'mode', 'schemaName', 'tableName', 'sql', 'pushdown', 'readOnly', 'connString', 'splitColumn'],
     },
     'src.mysql.cdc': {
         'kind': 'source',
@@ -1231,7 +1231,7 @@ COMPONENTS = {
     'src.postgres': {
         'kind': 'source',
         'summary': 'Read from PostgreSQL via the DuckDB postgres extension',
-        'params': ['connectionRef', 'host', 'port', 'database', 'username', 'password', 'sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'connectTimeout', 'options', 'connParams', 'mode', 'schemaName', 'tableName', 'sql', 'pushdown', 'readOnly', 'connString'],
+        'params': ['connectionRef', 'host', 'port', 'database', 'username', 'password', 'sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'connectTimeout', 'options', 'connParams', 'mode', 'schemaName', 'tableName', 'sql', 'pushdown', 'readOnly', 'connString', 'splitColumn'],
     },
     'src.postgres.cdc': {
         'kind': 'source',
@@ -1396,7 +1396,7 @@ COMPONENTS = {
     'src.sqlite': {
         'kind': 'source',
         'summary': 'Read SQLite tables',
-        'params': ['database', 'mode', 'tableName', 'sql'],
+        'params': ['database', 'mode', 'tableName', 'sql', 'splitColumn'],
     },
     'src.sqlserver': {
         'kind': 'source',

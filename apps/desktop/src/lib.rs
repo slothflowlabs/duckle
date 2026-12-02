@@ -309,6 +309,8 @@ pub fn run() {
             app_settings::settings_set_allow_unsigned,
             app_settings::settings_get_power,
             app_settings::settings_set_power,
+            app_settings::settings_get_multi,
+            app_settings::settings_set_multi,
             gpu_status,
             swarm::swarm_status,
             swarm::swarm_run,

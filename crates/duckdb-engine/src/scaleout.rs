@@ -15,23 +15,23 @@
 
 use crate::orc::temp_beside;
 use crate::*;
-use plan::scaleout::{self, ScaleOutSpec};
+use plan::scaleout::{self, QuackAuth, ScaleOutSpec};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 /// A path for SQL that quotes it itself: forward slashes, quotes left alone.
-fn plain_path(p: &Path) -> String {
+pub(crate) fn plain_path(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
 }
 
 /// Share `i`'s DuckDB file, beside the run database (see `part_alias`).
-fn part_file(db: &Path, i: usize, node: &str) -> PathBuf {
+pub(crate) fn part_file(db: &Path, i: usize, node: &str) -> PathBuf {
     let parquet = temp_beside(db, &format!("scaleout{i}"), node);
     parquet.with_extension("duckdb")
 }
 
 /// A DuckDB file and the write-ahead log beside it.
-fn remove_db_file(p: &Path) {
+pub(crate) fn remove_db_file(p: &Path) {
     let _ = std::fs::remove_file(p);
     let mut wal = p.as_os_str().to_owned();
     wal.push(".wal");
@@ -39,24 +39,25 @@ fn remove_db_file(p: &Path) {
 }
 
 /// The `quack_query` options every call to a server carries.
-fn auth(spec: &ScaleOutSpec) -> String {
+fn auth(a: &QuackAuth) -> String {
     let mut s = String::new();
-    if let Some(t) = &spec.token {
+    if let Some(t) = &a.token {
         s.push_str(&format!(", token := '{}'", sql_escape(t)));
     }
-    if spec.disable_ssl {
+    if a.disable_ssl {
         s.push_str(", disable_ssl := true");
     }
     s
 }
 
-fn remote(spec: &ScaleOutSpec, server: &str, sql: &str) -> String {
-    format!("quack_query('{}', '{}'{})", sql_escape(server), sql_escape(sql), auth(spec))
+/// `sql` run on `server`, as a table function.
+pub(crate) fn remote(a: &QuackAuth, server: &str, sql: &str) -> String {
+    format!("quack_query('{}', '{}'{})", sql_escape(server), sql_escape(sql), auth(a))
 }
 
 /// The first non-empty line of an error, which is where DuckDB says what went
 /// wrong; the rest is the statement it was running.
-fn first_line(s: &str) -> &str {
+pub(crate) fn first_line(s: &str) -> &str {
     s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("")
 }
 
@@ -72,7 +73,7 @@ fn release_line(version: &str) -> &str {
 
 /// What is wrong when a server answers on another release line than this
 /// engine. A patch apart is the same line.
-fn release_mismatch(server: &str, mine: &str, theirs: &str) -> Option<String> {
+pub(crate) fn release_mismatch(server: &str, mine: &str, theirs: &str) -> Option<String> {
     (release_line(mine) != release_line(theirs)).then(|| {
         format!(
             "{server} runs DuckDB {theirs} and this engine {mine}; Quack needs one release line on \
@@ -83,8 +84,8 @@ fn release_mismatch(server: &str, mine: &str, theirs: &str) -> Option<String> {
 
 /// An error with the token taken out: DuckDB can echo a statement, and the
 /// token is in every statement that reaches a server.
-fn redacted(e: EngineError, spec: &ScaleOutSpec) -> EngineError {
-    let Some(token) = spec.token.as_deref().filter(|t| !t.is_empty()) else {
+pub(crate) fn redacted(e: EngineError, a: &QuackAuth) -> EngineError {
+    let Some(token) = a.token.as_deref().filter(|t| !t.is_empty()) else {
         return e;
     };
     let clean = |s: String| s.replace(token, "***");
@@ -113,7 +114,7 @@ struct Listing {
 
 impl DuckdbEngine {
     pub(crate) fn run_scaleout_source(&self, db: &Path, spec: &ScaleOutSpec) -> Result<String, EngineError> {
-        self.scaleout(db, spec).map_err(|e| redacted(e, spec))
+        self.scaleout(db, spec).map_err(|e| redacted(e, &spec.quack_auth()))
     }
 
     fn scaleout(&self, db: &Path, spec: &ScaleOutSpec) -> Result<String, EngineError> {
@@ -133,7 +134,7 @@ impl DuckdbEngine {
         } else {
             spec.servers.clone()
         };
-        let local = self.scaleout_versions(spec, &servers)?;
+        let local = self.quack_versions(&spec.quack_auth(), &servers, "src.scaleout")?;
         let listing = self.scaleout_listing(spec, &servers[0])?;
         let files: &[String] = if self.probing { &listing.files[..1] } else { &listing.files };
         let shares = scaleout::deal(files, servers.len());
@@ -184,12 +185,12 @@ impl DuckdbEngine {
     }
 
     /// Every server answers, on this DuckDB's release line, before any work is
-    /// sent. Returns this DuckDB's version.
-    fn scaleout_versions(&self, spec: &ScaleOutSpec, servers: &[String]) -> Result<String, EngineError> {
+    /// sent. Returns this DuckDB's version. `what` names the caller in the error.
+    pub(crate) fn quack_versions(&self, a: &QuackAuth, servers: &[String], what: &str) -> Result<String, EngineError> {
         let answers = self.on_each(servers, |engine, server| {
             let sql = format!(
                 "SELECT version() AS local, v AS remote FROM {};",
-                remote(spec, server, "SELECT version() AS v")
+                remote(a, server, "SELECT version() AS v")
             );
             let rows = engine.run_rows(None, &sql)?;
             let get = |k: &str| {
@@ -214,7 +215,7 @@ impl DuckdbEngine {
             }
         }
         if !problems.is_empty() {
-            return Err(EngineError::Query(format!("src.scaleout: {}", problems.join("; "))));
+            return Err(EngineError::Query(format!("{what}: {}", problems.join("; "))));
         }
         Ok(local)
     }
@@ -225,7 +226,7 @@ impl DuckdbEngine {
         let glob = format!("SELECT file FROM glob('{}')", sql_escape(&spec.path));
         let mut sql = format!(
             "SELECT list(file ORDER BY file) AS files FROM {};",
-            remote(spec, server, &glob)
+            remote(&spec.quack_auth(), server, &glob)
         );
         let sniff = spec.format.sniffs_types() && !scaleout::types_given(spec);
         if sniff {
@@ -236,7 +237,7 @@ impl DuckdbEngine {
             let describe = format!("DESCRIBE SELECT * FROM {reader}");
             sql.push_str(&format!(
                 "SELECT column_name, column_type FROM {};",
-                remote(spec, server, &describe)
+                remote(&spec.quack_auth(), server, &describe)
             ));
         }
         let out = self.run(None, &sql, true)?;
@@ -296,7 +297,7 @@ impl DuckdbEngine {
                     "ATTACH '{}' AS duckle_share; CREATE TABLE duckle_share.share AS SELECT * FROM {}; \
                      DETACH duckle_share;",
                     sql_escape(&plain_path(&partials[i])),
-                    remote(spec, server, &share)
+                    remote(&spec.quack_auth(), server, &share)
                 );
                 let started = Instant::now();
                 match engine.run(None, &keep, false) {
@@ -320,7 +321,7 @@ impl DuckdbEngine {
 
     /// `f` for each item at once, each on its own clone of this engine (they
     /// share the cancel flag), in the items' order.
-    fn on_each<I: Sync, T: Send>(&self, items: &[I], f: impl Fn(&DuckdbEngine, &I) -> T + Sync) -> Vec<T> {
+    pub(crate) fn on_each<I: Sync, T: Send>(&self, items: &[I], f: impl Fn(&DuckdbEngine, &I) -> T + Sync) -> Vec<T> {
         let engines: Vec<DuckdbEngine> = items.iter().map(|_| self.clone()).collect();
         let f = &f;
         std::thread::scope(|scope| {
@@ -361,7 +362,7 @@ mod tests {
         .unwrap();
         let e = redacted(
             EngineError::Query("Binder Error near quack_query('quack:a:9494', 'x', token := 's3cr3t-tok')".into()),
-            &spec,
+            &spec.quack_auth(),
         );
         assert!(!format!("{e}").contains("s3cr3t-tok"), "{e}");
         assert!(format!("{e}").contains("token := '***'"), "{e}");

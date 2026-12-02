@@ -5448,6 +5448,18 @@
                 "secret": true
               }
             ]
+          },
+          {
+            "label": "Multi-server",
+            "fields": [
+              {
+                "key": "splitColumn",
+                "label": "Split column (multi-server)",
+                "kind": "text",
+                "placeholder": "id",
+                "description": "Multi-server mode only. A whole-number column, ideally an indexed key, to split this read into ranges, one per Quack server. Each server opens the database with its own password (PGPASSWORD or MYSQL_PWD where quack-serve starts, ~/.pgpass, or a secret its --init creates); none is sent from here. Leave empty to read it on this machine."
+              }
+            ]
           }
         ],
         "ports": {
@@ -5822,6 +5834,18 @@
                 "secret": true
               }
             ]
+          },
+          {
+            "label": "Multi-server",
+            "fields": [
+              {
+                "key": "splitColumn",
+                "label": "Split column (multi-server)",
+                "kind": "text",
+                "placeholder": "id",
+                "description": "Multi-server mode only. A whole-number column, ideally an indexed key, to split this read into ranges, one per Quack server. Each server opens the database with its own password (PGPASSWORD or MYSQL_PWD where quack-serve starts, ~/.pgpass, or a secret its --init creates); none is sent from here. Leave empty to read it on this machine."
+              }
+            ]
           }
         ],
         "ports": {
@@ -5966,6 +5990,18 @@
                 "placeholder": "mysql://user:p%40ss@host:3306/db  or  host=... dbname=... user=... password=...",
                 "description": "Optional. When set, this exact string is used for the ATTACH and the host/port/user/password above are ignored. Use it to encode special characters yourself or supply a full connection URL.",
                 "secret": true
+              }
+            ]
+          },
+          {
+            "label": "Multi-server",
+            "fields": [
+              {
+                "key": "splitColumn",
+                "label": "Split column (multi-server)",
+                "kind": "text",
+                "placeholder": "id",
+                "description": "Multi-server mode only. A whole-number column, ideally an indexed key, to split this read into ranges, one per Quack server. Each server opens the database with its own password (PGPASSWORD or MYSQL_PWD where quack-serve starts, ~/.pgpass, or a secret its --init creates); none is sent from here. Leave empty to read it on this machine."
               }
             ]
           }
@@ -6688,6 +6724,18 @@
                 "kind": "expression",
                 "rows": 5,
                 "placeholder": "SELECT * FROM users WHERE created_at > ?"
+              }
+            ]
+          },
+          {
+            "label": "Multi-server",
+            "fields": [
+              {
+                "key": "splitColumn",
+                "label": "Split column (multi-server)",
+                "kind": "text",
+                "placeholder": "id",
+                "description": "Multi-server mode only. A whole-number column, ideally an indexed key, to split this table into ranges, one per Quack server. The servers must reach this same file (a share mounted at the same path). Leave empty to read it on this machine."
               }
             ]
           }
@@ -7456,6 +7504,18 @@
                 "placeholder": "mysql://user:p%40ss@host:3306/db  or  host=... dbname=... user=... password=...",
                 "description": "Optional. When set, this exact string is used for the ATTACH and the host/port/user/password above are ignored. Use it to encode special characters yourself or supply a full connection URL.",
                 "secret": true
+              }
+            ]
+          },
+          {
+            "label": "Multi-server",
+            "fields": [
+              {
+                "key": "splitColumn",
+                "label": "Split column (multi-server)",
+                "kind": "text",
+                "placeholder": "id",
+                "description": "Multi-server mode only. A whole-number column, ideally an indexed key, to split this read into ranges, one per Quack server. Each server opens the database with its own password (PGPASSWORD or MYSQL_PWD where quack-serve starts, ~/.pgpass, or a secret its --init creates); none is sent from here. Leave empty to read it on this machine."
               }
             ]
           }

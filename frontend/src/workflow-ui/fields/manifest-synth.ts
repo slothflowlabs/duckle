@@ -4529,9 +4529,20 @@ function synthDbSource(comp: ComponentDef): ComponentManifest {
         placeholder: "mysql://user:p%40ss@host:3306/db  or  host=... dbname=... user=... password=...",
         description: 'Optional. When set, this exact string is used for the ATTACH and the host/port/user/password above are ignored. Use it to encode special characters yourself or supply a full connection URL.',
     };
+    // Multi-server mode splits these reads into ranges of a key column, one
+    // per Quack server (plan/multi.rs, RANGE_SOURCES).
+    const splitField: Field = {
+        key: 'splitColumn',
+        label: 'Split column (multi-server)',
+        kind: 'text',
+        placeholder: 'id',
+        description: 'Multi-server mode only. A whole-number column, ideally an indexed key, to split this read into ranges, one per Quack server. Each server opens the database with its own password (PGPASSWORD or MYSQL_PWD where quack-serve starts, ~/.pgpass, or a secret its --init creates); none is sent from here. Leave empty to read it on this machine.',
+    };
+    const splits = ['src.postgres', 'src.cockroach', 'src.mysql', 'src.mariadb'].includes(comp.id);
     return base(comp, [
         { label: 'Connection', fields: dbConnectionFields(comp.id) },
         { label: 'Query', fields: attachBacked ? [...dbReadFields(), pushdownField, readOnlyField, connStringField] : dbReadFields() },
+        ...(splits ? [{ label: 'Multi-server', fields: [splitField] }] : []),
     ]);
 }
 

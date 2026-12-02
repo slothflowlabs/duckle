@@ -54,6 +54,18 @@ struct AppSettings {
     /// GPU acceleration through NVIDIA Sirius: `on` or `off`. None is the
     /// default, auto. Applied as DUCKLE_GPU.
     gpu: Option<String>,
+    /// Multi-server mode: `multi` runs what DuckDB servers can across the
+    /// Quack servers below. None is single server. Applied as DUCKLE_EXECUTION.
+    execution: Option<String>,
+    /// The Quack servers, `host:port` each, separated by commas or new lines.
+    /// Applied as DUCKLE_QUACK_SERVERS.
+    quack_servers: Option<String>,
+    /// The servers' token, encrypted with the workspace key. Applied,
+    /// decrypted, as DUCKLE_QUACK_TOKEN.
+    quack_token: Option<String>,
+    /// The servers speak plain HTTP (a private network). Applied as
+    /// DUCKLE_QUACK_PLAIN_HTTP.
+    quack_plain_http: Option<bool>,
 }
 
 /// The power-mode settings returned to the UI. camelCase for JS.
@@ -119,6 +131,87 @@ pub fn apply_for_workspace(workspace: &str) {
     // #143: opt-in unsigned-extension loading for this workspace.
     apply_allow_unsigned(s.allow_unsigned_extensions == Some(true));
     apply_power(&s);
+    apply_multi(Path::new(workspace), &s);
+}
+
+/// Publish multi-server mode as the env vars the engine reads. Unset goes back
+/// to what the app was launched with, as the power settings do.
+fn apply_multi(workspace: &Path, s: &AppSettings) {
+    use duckle_duckdb_engine::launch_env::set_or_restore;
+    use duckle_duckdb_engine::plan::multi::{EXECUTION_ENV, PLAIN_HTTP_ENV, SERVERS_ENV, TOKEN_ENV};
+    let multi = s.execution.as_deref() == Some("multi");
+    set_or_restore(EXECUTION_ENV, multi.then_some("multi"));
+    set_or_restore(SERVERS_ENV, s.quack_servers.as_deref().filter(|v| !v.trim().is_empty()));
+    let token = s.quack_token.as_deref().and_then(|blob| {
+        let key = crate::secrets::workspace_key(workspace, false).ok()?;
+        crate::secrets::decrypt_value(&key, &quack_token_aad(), blob).ok()
+    });
+    set_or_restore(TOKEN_ENV, token.as_deref());
+    set_or_restore(PLAIN_HTTP_ENV, (s.quack_plain_http == Some(true)).then_some("1"));
+}
+
+fn quack_token_aad() -> Vec<u8> {
+    duckle_secrets::aad_for("settings", "quack_token")
+}
+
+/// Multi-server mode as the Settings UI shows it. The token itself never goes
+/// back to the UI: only whether one is saved.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MultiServerConfig {
+    pub execution: String,
+    pub servers: Option<String>,
+    pub has_token: bool,
+    pub plain_http: bool,
+}
+
+#[tauri::command]
+pub fn settings_get_multi(workspace: String) -> MultiServerConfig {
+    if workspace.is_empty() {
+        return MultiServerConfig { execution: "single".into(), ..Default::default() };
+    }
+    let s = load(Path::new(&workspace));
+    MultiServerConfig {
+        execution: if s.execution.as_deref() == Some("multi") { "multi" } else { "single" }.into(),
+        servers: s.quack_servers.filter(|v| !v.trim().is_empty()),
+        has_token: s.quack_token.is_some(),
+        plain_http: s.quack_plain_http == Some(true),
+    }
+}
+
+/// Save and apply multi-server mode. `token`: None keeps the saved one, an
+/// empty string removes it.
+#[tauri::command]
+pub fn settings_set_multi(
+    workspace: String,
+    execution: String,
+    servers: Option<String>,
+    token: Option<String>,
+    plain_http: bool,
+) -> Result<(), String> {
+    if workspace.is_empty() {
+        return Err("no workspace is open".into());
+    }
+    let servers = servers.map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    // The engine's own check, so the Settings dialog refuses what a run would.
+    duckle_duckdb_engine::plan::multi::config_from(Some(&execution), servers.as_deref(), None, None)
+        .map_err(|e| e.to_string())?;
+    let ws = Path::new(&workspace);
+    let mut s = load(ws);
+    s.execution = (execution.trim() == "multi").then(|| "multi".to_string());
+    s.quack_servers = servers;
+    s.quack_plain_http = plain_http.then_some(true);
+    match token.as_deref().map(str::trim) {
+        None => {}
+        Some("") => s.quack_token = None,
+        Some(t) => {
+            let key = crate::secrets::workspace_key(ws, true)?;
+            s.quack_token = Some(crate::secrets::encrypt_value(&key, &quack_token_aad(), t)?);
+        }
+    }
+    store(ws, &s)?;
+    apply_multi(ws, &s);
+    Ok(())
 }
 
 fn apply_memory_limit(mb: Option<u32>) {
@@ -412,5 +505,41 @@ mod tests {
         let plain = tempfile::tempdir().unwrap();
         apply_for_workspace(plain.path().to_str().unwrap());
         assert_eq!(std::env::var_os("DUCKLE_GPU"), before, "a workspace that never set it");
+    }
+
+    /// Multi-server mode is applied as the engine reads it, its token is kept
+    /// encrypted and never read back, and a workspace that never set it does
+    /// not inherit the last one's servers.
+    #[test]
+    fn multi_server_is_saved_applied_with_its_token_encrypted() {
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let ws = tempfile::tempdir().unwrap();
+        let w = ws.path().to_str().unwrap().to_string();
+        let before = std::env::var_os("DUCKLE_QUACK_TOKEN");
+        let exec_before = std::env::var_os("DUCKLE_EXECUTION");
+
+        let none = settings_set_multi(w.clone(), "multi".into(), None, None, false).unwrap_err();
+        assert!(none.contains("at least one Quack server"), "{none}");
+
+        settings_set_multi(w.clone(), "multi".into(), Some("w1:9494\nw2".into()), Some("s3cr3t-quack".into()), true)
+            .unwrap();
+        let got = settings_get_multi(w.clone());
+        assert_eq!(got.execution, "multi");
+        assert!(got.has_token && got.plain_http);
+        assert_eq!(std::env::var("DUCKLE_EXECUTION").as_deref(), Ok("multi"));
+        assert_eq!(std::env::var("DUCKLE_QUACK_TOKEN").as_deref(), Ok("s3cr3t-quack"), "applied decrypted");
+        let saved = std::fs::read_to_string(settings_path(ws.path())).unwrap();
+        assert!(!saved.contains("s3cr3t-quack"), "the token is not stored in the clear: {saved}");
+
+        // An empty box keeps the token; an empty string removes it.
+        settings_set_multi(w.clone(), "single".into(), Some("w1".into()), None, false).unwrap();
+        assert!(settings_get_multi(w.clone()).has_token);
+        assert_eq!(std::env::var_os("DUCKLE_EXECUTION"), exec_before, "single goes back to the launch value");
+        settings_set_multi(w.clone(), "single".into(), None, Some(String::new()), false).unwrap();
+        assert!(!settings_get_multi(w.clone()).has_token);
+
+        let plain = tempfile::tempdir().unwrap();
+        apply_for_workspace(plain.path().to_str().unwrap());
+        assert_eq!(std::env::var_os("DUCKLE_QUACK_TOKEN"), before, "a workspace that never set it");
     }
 }

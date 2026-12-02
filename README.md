@@ -461,6 +461,7 @@ Accounts, sessions and keys live in `.duckle/console.db`. An existing `console-u
 - **More machines.** `duckle-runner work` drains a queued batch from as many workers as you start, on as many hosts as you like, each claiming its items under a lock so nothing runs twice. The hosts need shared storage whose locks work: a worker tests that when it starts and refuses to run where they do not, and `work --check` runs just that test.
 - **More than one `serve`.** Several `serve` processes can share a workspace. Each works out for itself that a schedule is due and the first to claim the occurrence runs it, so measured with two replicas every occurrence ran once, with the work split between them. Only one pumps publications to their subscribers at a time, and a run started through one can be followed and cancelled through the other. Keep them on one host for now: the console's accounts are SQLite in WAL mode, which is not safe across machines on network storage, so add hosts with `duckle-runner work`. When a replica dies its locks go with it, the others carry on, and within about a minute they mark what it was doing as interrupted. [docs/design/horizontal-scaling.md](docs/design/horizontal-scaling.md) has the measurements and what is left.
 - **One scan over many machines.** The **Scale-out Scan** source (`src.scaleout`) splits a scan of Parquet, CSV or JSON files across several DuckDB servers over the Quack protocol. Each server reads its share of the files, filters it and pre-aggregates it (sum, count, min, max, avg); the run combines the shares, and a share whose server fails moves to the next server. The servers read the files themselves, from object storage or a path mounted on each, with their own credentials, and must run the same DuckDB release as Duckle. Each share is fetched by its own process, at the same time: one query naming every server runs them one after another, because DuckDB contacts a Quack server while it is still planning the query. Measured on one 20-core machine with three local servers of 4 threads each: an aggregate over 120M rows of Parquet took **0.63 s** against **0.88 s** for one 4-thread DuckDB, and over 60M rows of CSV **1.34 s** against **2.18 s**. On one machine the servers share its cores; on separate machines each brings its own. It pays when the servers shrink the data: sending back 10% of the rows as they are took 0.93 s against 0.58 s read locally. A run also has a fixed cost of about half a second (checking each server's DuckDB release, listing the files, finishing), so a scan that one machine finishes in a second or two is faster on one machine. Start a server on each machine with `DUCKLE_QUACK_TOKEN=<token> duckle-runner quack-serve --listen 0.0.0.0:9494 --no-tls` on a private network (or `--tls-cert`/`--tls-key` with a certificate the clients trust); it runs this Duckle's DuckDB, so the release lines match, `--init` runs SQL first (a `CREATE SECRET` for the bucket, say), and on Linux with an NVIDIA GPU it loads Sirius the way a run does (`--gpu`), so each share runs on the GPU where Sirius supports the query.
+- **One pipeline over many machines.** Switch a run to **Multi-server** and every source DuckDB servers can read (files and object storage by file, Postgres, MySQL and SQLite tables by a key column) is split across them, with the steps after it that work row by row, the aggregates that combine from partials, and a file sink written as one part per server. Everything else runs here, and the run's log says which is which. See [Multi-server mode](#multi-server-mode).
 - **Bigger than any box.** Turn on **pushdown** and the query runs verbatim inside Postgres, Oracle, SQL Server or Snowflake. The warehouse does the scan; Duckle keeps the scheduling, lineage, data quality and alerting.
 - **Past what one engine scans: DuckDB Scales.** DuckDB Scales (announced 2026-12-01) runs one DuckDB query over many machines, joins included, and is to be open source in the first half of 2027. Today it runs inside Amazon Athena, whose DuckDB engine is in preview: the **Amazon Athena (DuckDB)** source sends a query in DuckDB's SQL to it and reads the result once, and **Run in Athena** runs an `INSERT` or `CREATE TABLE AS` there, over Iceberg tables in the Glue Data Catalog, so the data never leaves AWS. Both go through AWS's `athena` DuckDB extension, which Duckle installs from AWS's extension repository on first use (DuckDB 2.0.1 or later). The AWS account has to be enabled for Athena's DuckDB engine, and the workgroup has to keep query results. Checked here as far as an account allows: the extension loads and the request reaches Athena, which refused the test keys.
 
@@ -470,6 +471,58 @@ Measured, rather than asserted:
 - **Oracle extract at 65.0s**, against 68.6s for python-oracledb with pyarrow on the same machine ([details](#whats-new-in-v061))
 
 What Duckle splits across machines itself is a scan that shrinks the data: filters, and aggregates that combine from partial results. It does not move rows between servers for a distributed join. When you need that, push the work down into the system that has it, Athena's DuckDB engine included, and let Duckle orchestrate around it.
+
+### Multi-server mode
+
+A switch for the whole run. **Single server (optimised)**, the default, runs
+everything on this machine. **Multi-server** sends what DuckDB servers can run
+to the Quack servers you list, split across them, and runs the rest here.
+
+Set it in Settings (Multi-server), with `duckle-runner --execution multi
+--quack-servers w1:9494,w2:9494`, with MCP `run_pipeline` (`execution`,
+`quackServers`), or with `DUCKLE_EXECUTION=multi` and `DUCKLE_QUACK_SERVERS`.
+The token is read from `DUCKLE_QUACK_TOKEN` (Settings keeps it encrypted), and
+`DUCKLE_QUACK_PLAIN_HTTP=1` is for servers started with `--no-tls` on a private
+network. Start a server on each machine with `duckle-runner quack-serve`: it
+runs this Duckle's DuckDB, so the release lines match.
+
+| Source | Split across the servers | Then, on the servers |
+|---|---|---|
+| Parquet, CSV, TSV, JSON and JSON Lines files, on disk or in S3, GCS, Azure Blob, MinIO, R2 or B2, named by a glob pattern | By file: file *i* to server *i mod n*, in name order. CSV and JSON are read with the types the whole pattern gives, not each server's sniff | The row-by-row steps after the source (Filter, Project, Rename, Cast, Add Column, Python Expression, the string, number, date, JSON, text and array functions), then an Aggregate whose functions combine from partials (count, sum, min, max, avg), or a Parquet, CSV or JSON sink |
+| A Postgres, CockroachDB, MySQL, MariaDB or SQLite table (or a Postgres or MySQL query) | By ranges of the node's **Split column**, a whole-number key read for its bounds here. Rows with no key go to the last range | The same |
+
+- **Sinks.** A Parquet, CSV or JSON sink after the servers' steps is written by
+  every server as its own part, so the rows never come back: the sink's path
+  becomes a folder of `part-0.parquet`, `part-1.parquet` and so on, one per
+  server. Overwrite replaces those parts by name. A run that would leave older
+  parts it does not replace, after the server list shrank, fails and names
+  them, because Duckle cannot delete files in object storage; Append adds parts
+  named by the run, and Error if exists refuses a folder that holds anything.
+- **What runs here.** Joins, sorts, windows, distinct, limits and anything else
+  that needs every row in one place; the API, streaming, SaaS, NoSQL, warehouse
+  and vector connectors, which Duckle reads itself; and a source whose rows
+  nothing after it shrinks, because sending every row back costs more than
+  reading it here (10% of 120M Parquet rows back from three servers took 0.93 s
+  against 0.58 s read locally). The run's log names every source it read here,
+  and why.
+- **No credential leaves this machine.** Quack keeps what a client sets, a
+  temporary secret included, for every later client of that server, so none is
+  sent. Each server reads files and opens databases with its own credentials:
+  an S3 secret in its `--init`, `PGPASSWORD` or `MYSQL_PWD` in the environment it
+  starts from, or `~/.pgpass`. A server that cannot open the database, or does
+  not see this machine's files at a local path, means that source is read here.
+- **Failures.** Every server is asked for its DuckDB release first; one that
+  does not answer on this engine's release line is left out and named. A share
+  whose server fails moves to the next server. With no server answering, the
+  sources are read here, as on a single server.
+- **Cost.** Checking the servers and listing the files adds about half a second
+  to a run, so a pipeline one machine finishes in a second or two is faster on
+  Single server. The splitting is the Scale-out Scan's, measured in
+  [docs/design/horizontal-scaling.md](docs/design/horizontal-scaling.md) (E6 to
+  E8): on one machine the servers share its cores, and on separate machines
+  each brings its own.
+- Not split yet: Delta, Iceberg and DuckLake tables, whose deletes live beside
+  their data files, so a server reading raw files would bring back deleted rows.
 
 ## Server deployment (Build Pipeline)
 
@@ -2427,6 +2480,9 @@ most specific winning. Two more have no flag and need DuckDB 2.0:
 DuckDB reads object storage on and how far ahead it reads. `--gpu
 auto|on|off` (`DUCKLE_GPU`) chooses GPU acceleration for the run; see
 [GPU acceleration (NVIDIA Sirius)](#gpu-acceleration-nvidia-sirius).
+`--execution single|multi` (`DUCKLE_EXECUTION`), with `--quack-servers`,
+splits what DuckDB servers can run across them; see
+[Multi-server mode](#multi-server-mode).
 
 ### Poll a remote source without downloading it (`src.changed`)
 
@@ -4892,10 +4948,10 @@ gh release edit vX.Y.Z --draft=false --latest
 
 ## What's new in v0.9.2
 
-**One scan split across several DuckDB servers** over the Quack protocol,
-**DuckDB Scales through Amazon Athena**, upsert keys that hold a NULL (#414),
-and REST page-number paging that stops at the API's page count (#412). Read
-*Before you upgrade* first.
+**Multi-server mode**: one switch splits what DuckDB servers can run of any
+pipeline across Quack servers. Also **DuckDB Scales through Amazon Athena**,
+upsert keys that hold a NULL (#414), and REST page-number paging that stops at
+the API's page count (#412). Read *Before you upgrade* first.
 
 - **Before you upgrade.** An upsert into SQL Server, Oracle, Snowflake or
   Databricks, and the merge mode of the DuckDB, SQLite, MotherDuck and
@@ -4909,6 +4965,18 @@ and REST page-number paging that stops at the API's page count (#412). Read
   and `%` the way Python does (#411, thanks to @jayhemnani9910): `int(3.7)`
   is 3, not 4, and `-7 % 3` is 2, not -1, so a pipeline that relied on the
   old numbers writes different ones.
+- **Multi-server mode.** A switch for the run: Single server (optimised),
+  the default, or Multi-server, in Settings, `duckle-runner --execution
+  multi --quack-servers ...`, MCP `run_pipeline` or `DUCKLE_EXECUTION`. In
+  Multi-server, every source DuckDB servers can read is split across them:
+  Parquet, CSV and JSON files on disk or in object storage by file, and
+  Postgres, CockroachDB, MySQL, MariaDB and SQLite tables by ranges of a new
+  **Split column** field. The row-by-row steps after the source run there
+  too, then an aggregate that combines from partials or a file sink each
+  server writes its own part of. Joins, sorts, windows and the API,
+  streaming and warehouse connectors run here, and the run's log says which
+  is which. No credential is sent: each server uses its own. See
+  [Multi-server mode](#multi-server-mode).
 - **One scan over many machines (Scale-out Scan).** A new source,
   `src.scaleout`, splits a scan of Parquet, CSV or JSON files across several
   DuckDB servers over the Quack protocol. Each server filters its share and

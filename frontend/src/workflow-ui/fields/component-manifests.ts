@@ -266,6 +266,19 @@ export const MANIFESTS: Record<string, ComponentManifest> = {
                     },
                 ],
             },
+            {
+                label: 'Multi-server',
+                fields: [
+                    {
+                        key: 'splitColumn',
+                        label: 'Split column (multi-server)',
+                        kind: 'text',
+                        placeholder: 'id',
+                        description:
+                            'Multi-server mode only. A whole-number column, ideally an indexed key, to split this table into ranges, one per Quack server. The servers must reach this same file (a share mounted at the same path). Leave empty to read it on this machine.',
+                    },
+                ],
+            },
         ],
     },
 

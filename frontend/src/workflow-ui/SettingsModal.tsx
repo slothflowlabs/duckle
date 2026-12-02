@@ -12,6 +12,8 @@ import {
     settingsGetAllowUnsigned,
     settingsGetPower,
     settingsSetPower,
+    settingsGetMulti,
+    settingsSetMulti,
     settingsSetAllowUnsigned,
     settingsGetContextFile,
     settingsSetContextFile,
@@ -116,6 +118,14 @@ export function SettingsModal({
             .catch(e => setGpuState({ mode: gpu, state: 'unavailable', reason: String(e), backend: null, cudaVersion: null }))
             .finally(() => setGpuChecking(false));
     };
+    // Multi-server mode. Not offered by the web editor: the server's operator
+    // sets it with --execution or DUCKLE_EXECUTION. The token is never read
+    // back; an empty box keeps the saved one.
+    const [execution, setExecution] = useState<'single' | 'multi'>('single');
+    const [quackServers, setQuackServers] = useState('');
+    const [quackToken, setQuackToken] = useState('');
+    const [quackHasToken, setQuackHasToken] = useState(false);
+    const [quackPlain, setQuackPlain] = useState(false);
     // Global context file: a key/value file auto-merged into the global context.
     const [contextFile, setContextFile] = useState('');
     // Local UI pref: show/hide the top-bar Dives button.
@@ -148,8 +158,9 @@ export function SettingsModal({
             settingsGetContextFile(workspace),
             settingsGetAllowUnsigned(workspace),
             settingsGetPower(workspace),
+            settingsGetMulti(workspace),
         ])
-            .then(([p, ai, mem, ic, unsigned, power]) => {
+            .then(([p, ai, mem, ic, unsigned, power, multi]) => {
                 if (!alive) return;
                 setProxy(p ?? '');
                 setAiBaseUrl(ai.baseUrl ?? '');
@@ -162,6 +173,10 @@ export function SettingsModal({
                 setSpillDir(power.spillDir ?? '');
                 setCpuCount(power.cpuCount || 1);
                 setGpu(power.gpu ?? 'auto');
+                setExecution(multi.execution);
+                setQuackServers(multi.servers ?? '');
+                setQuackHasToken(multi.hasToken);
+                setQuackPlain(multi.plainHttp);
                 setLoaded(true);
                 checkGpu(false);
             })
@@ -197,6 +212,18 @@ export function SettingsModal({
                 spillDir: spillDir.trim() || null,
                 gpu: gpu === 'auto' ? null : gpu,
             });
+            if (!isWebBackend()) {
+                await settingsSetMulti(workspace, {
+                    execution,
+                    servers: quackServers.trim() || null,
+                    token: quackToken.trim() ? quackToken.trim() : null,
+                    plainHttp: quackPlain,
+                });
+                if (quackToken.trim()) {
+                    setQuackHasToken(true);
+                    setQuackToken('');
+                }
+            }
             await settingsSetAllowUnsigned(workspace, allowUnsigned);
             await settingsSetContextFile(workspace, contextFile.trim() || null);
             checkGpu(false);
@@ -399,8 +426,8 @@ export function SettingsModal({
                         <p style={help}>
                             Throughput settings for this workspace. Independent pipelines scale well
                             across cores, so running several at once is the lever that pays; splitting a
-                            single pipeline across processes was measured slower and is deliberately not
-                            offered.
+                            single pipeline across processes on one machine was measured slower. To split
+                            one pipeline across machines, see Multi-server.
                         </p>
                         <label htmlFor="settings-max-runs" style={{ fontSize: '0.9231rem', opacity: 0.8 }}>
                             Pipelines at once
@@ -483,6 +510,87 @@ export function SettingsModal({
                                 </p>
                             </>
                         ) : null}
+                    </Section>
+
+                    <Section expanded={expanded} onToggle={toggleSection} id="multi" title="Multi-server">
+                        {isWebBackend() ? (
+                            <p style={help}>
+                                Set on the server: start <code>duckle-runner serve</code> with{' '}
+                                <code>--execution multi --quack-servers host:port,...</code> (or{' '}
+                                <code>DUCKLE_EXECUTION</code> and <code>DUCKLE_QUACK_SERVERS</code>), with the
+                                token in <code>DUCKLE_QUACK_TOKEN</code>.
+                            </p>
+                        ) : (
+                            <>
+                                <label htmlFor="settings-execution" style={{ fontSize: '0.9231rem', opacity: 0.8 }}>
+                                    Execution
+                                </label>
+                                <select
+                                    id="settings-execution"
+                                    value={execution}
+                                    onChange={e => setExecution(e.target.value as 'single' | 'multi')}
+                                    disabled={!loaded || !workspace}
+                                    style={aiInput}
+                                >
+                                    <option value="single">Single server (optimised): everything on this machine</option>
+                                    <option value="multi">Multi-server: split what DuckDB servers can run across them</option>
+                                </select>
+                                <p style={help}>
+                                    Multi-server sends what DuckDB servers can run to the Quack servers below:
+                                    file sources split by file (Parquet, CSV, JSON, on disk or in S3, GCS or
+                                    Azure), Postgres, MySQL and SQLite sources split by their Split column, the
+                                    row-by-row steps after them, aggregates that combine from partials (sum,
+                                    count, min, max, avg), and a file sink written as one part per server. Joins,
+                                    sorts and windows, and the API, streaming and warehouse connectors, run here.
+                                    A run&apos;s log says which is which, and a source the servers cannot read (they
+                                    do not see this machine&apos;s files, or cannot open the database) is read
+                                    here. It pays on big inputs: each run costs about half a second more.
+                                </p>
+                                <label htmlFor="settings-quack-servers" style={{ fontSize: '0.9231rem', opacity: 0.8 }}>
+                                    Quack servers
+                                </label>
+                                <textarea
+                                    id="settings-quack-servers"
+                                    value={quackServers}
+                                    onChange={e => setQuackServers(e.target.value)}
+                                    placeholder={'one host:port per line, e.g.\nworker1:9494\nworker2:9494'}
+                                    rows={3}
+                                    disabled={!loaded || !workspace}
+                                    style={aiInput}
+                                />
+                                <label htmlFor="settings-quack-token" style={{ fontSize: '0.9231rem', opacity: 0.8 }}>
+                                    Token
+                                </label>
+                                <input
+                                    id="settings-quack-token"
+                                    type="password"
+                                    autoComplete="off"
+                                    value={quackToken}
+                                    onChange={e => setQuackToken(e.target.value)}
+                                    placeholder={quackHasToken ? 'saved (type to replace)' : 'the token the servers were started with'}
+                                    disabled={!loaded || !workspace}
+                                    style={aiInput}
+                                />
+                                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={quackPlain}
+                                        onChange={e => setQuackPlain(e.target.checked)}
+                                        disabled={!loaded || !workspace}
+                                    />
+                                    Plain HTTP (servers started with --no-tls, on a private network)
+                                </label>
+                                <p style={help}>
+                                    Start a server on each machine with{' '}
+                                    <code>duckle-runner quack-serve --listen 0.0.0.0:9494</code> and the token
+                                    in <code>DUCKLE_QUACK_TOKEN</code>; it runs this Duckle&apos;s DuckDB, so the
+                                    versions match. No password leaves this machine: each server reads files and
+                                    opens databases with its own credentials (an S3 secret or a database password
+                                    in its <code>--init</code>, <code>PGPASSWORD</code>, <code>MYSQL_PWD</code>).
+                                    The token is saved encrypted.
+                                </p>
+                            </>
+                        )}
                     </Section>
 
                     <Section expanded={expanded} onToggle={toggleSection} id="unsigned" title="Unsigned extensions">
