@@ -50,6 +50,7 @@ https://github.com/user-attachments/assets/8bfac3fa-3f91-4b43-b5d8-a526716c8ef1
 
 - [Where Duckle runs](#where-duckle-runs)
 - [What is Duckle?](#what-is-duckle)
+- [What's new in v0.9.2](#whats-new-in-v092)
 - [What's new in v0.9.1](#whats-new-in-v091)
 - [What's new in v0.9.0](#whats-new-in-v090)
 - [What's new in v0.8.0](#whats-new-in-v080)
@@ -216,7 +217,7 @@ That's a real, native ETL pipeline built and run in under a minute. CSV is just 
 
 ## Download / Install
 
-Pick the binary for your OS from the [latest release](https://github.com/slothflowlabs/duckle/releases/tag/v0.9.1):
+Pick the binary for your OS from the [latest release](https://github.com/slothflowlabs/duckle/releases/tag/v0.9.2):
 
 | OS | Asset | How to run |
 |---|---|---|
@@ -4886,6 +4887,65 @@ git push origin main vX.Y.Z
 # GitHub gets the binaries uploaded; un-draft + mark Latest with:
 gh release edit vX.Y.Z --draft=false --latest
 ```
+
+---
+
+## What's new in v0.9.2
+
+**One scan split across several DuckDB servers** over the Quack protocol,
+**DuckDB Scales through Amazon Athena**, upsert keys that hold a NULL (#414),
+and REST page-number paging that stops at the API's page count (#412). Read
+*Before you upgrade* first.
+
+- **Before you upgrade.** An upsert into SQL Server, Oracle, Snowflake or
+  Databricks, and the merge mode of the DuckDB, SQLite, MotherDuck and
+  DuckLake sinks, now match a NULL in a key column to the same NULL in the
+  table (#414). Such a row used to be inserted again on every run. Rows that
+  earlier runs inserted twice stay in the table and the next run updates
+  every copy, so delete the extras once by hand. In the merge mode, two input
+  rows with the same NULL key are now refused like any other pair, and the
+  error names the key (`id=NULL`), where both used to be inserted;
+  deduplicate before the sink. The Python Expression node computes `int()`
+  and `%` the way Python does (#411, thanks to @jayhemnani9910): `int(3.7)`
+  is 3, not 4, and `-7 % 3` is 2, not -1, so a pipeline that relied on the
+  old numbers writes different ones.
+- **One scan over many machines (Scale-out Scan).** A new source,
+  `src.scaleout`, splits a scan of Parquet, CSV or JSON files across several
+  DuckDB servers over the Quack protocol. Each server filters its share and
+  pre-aggregates it (sum, count, min, max, avg), the run combines the shares,
+  and a share whose server fails moves to the next server. An aggregate that
+  does not combine from partial results is refused when the pipeline
+  compiles. Measured on one 20-core machine with three local servers of 4
+  threads each: 120M rows of Parquet aggregated in **0.63 s** against
+  **0.88 s** on one 4-thread DuckDB, and 60M rows of CSV in **1.34 s**
+  against **2.18 s**. It pays when the servers shrink the data, and a run
+  costs about half a second more, so a scan one machine finishes in a second
+  or two stays faster there. See [Scaling it](#scaling-it).
+- **`duckle-runner quack-serve`** starts such a server on this Duckle's own
+  DuckDB, so the release lines match, and stops with the runner. It takes its
+  token from `DUCKLE_QUACK_TOKEN`, runs `--init` SQL first (a `CREATE SECRET`
+  for the bucket, say) and stops if that fails, and serves other machines
+  only once you choose `--no-tls` or `--tls-cert`/`--tls-key`. On Linux with
+  an NVIDIA GPU it loads Sirius the way a run does.
+- **DuckDB Scales, through Amazon Athena.** DuckDB Scales runs one DuckDB
+  query over many machines; today it runs inside Amazon Athena's DuckDB
+  engine, an AWS preview. The **Amazon Athena (DuckDB)** source (`src.athena`)
+  sends a query in DuckDB's SQL there and reads the result once per run, as
+  Athena bills each query. **Run in Athena** (`snk.athena.execute`) runs one
+  statement there, an `INSERT` or `CREATE TABLE AS` between Iceberg tables,
+  say, so the data stays in AWS. Both use AWS's `athena` DuckDB extension,
+  which Duckle installs from AWS's extension repository on first use, and
+  sign in with access keys or the run's AWS identity; a workspace's allowed
+  domains hold them to `athena.<region>.amazonaws.com`. Checked as far as an
+  account allows: the extension loads and the request reaches Athena, which
+  refused the test keys.
+- **REST paging (#412).** A Total-pages JSON pointer (such as
+  `/pagination/total_pages`) ends page-number paging on the last page, where
+  it asked for one page past it. With nothing else to stop on, a page that
+  comes back the same as the one before fails there, naming the page
+  parameter, instead of repeating until Max pages. **Read only the first N
+  pages** keeps the first pages on purpose, on any paging style.
+- **Also fixed.** `curve25519-dalek` moves to 5.1.0 (RUSTSEC-2026-0620).
 
 ---
 
