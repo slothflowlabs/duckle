@@ -151,6 +151,63 @@ pub fn url_passwords(text: &str) -> Vec<&str> {
     out
 }
 
+/// The passwords written into connection strings in `text`: `Password=` or `Pwd=` in a
+/// SQL Server or ODBC string (`Server=db;User Id=etl;Password=PW;`), `password=` in a
+/// libpq one (`host=db password=PW dbname=shop`).
+///
+/// #417: an Inline SQL `ATTACH` carries one, and neither the key rule nor the URL rule
+/// sees it: the property is `sql`, and the string is not a URL. DuckDB quotes the
+/// failing line in a parser error, so a password substituted there from `${ENV:...}`
+/// reached the run's error whole. The key is a whole word followed by `=`; the value
+/// runs to `;`, a quote, a space, `&`, `)` or `}`, or is read whole between ODBC's
+/// `{ }`. A value that opens with a quote is a comparison in SQL (`WHERE password =
+/// 'x'`), not a connection string, and one written as `${...}` is a reference, not
+/// the secret.
+pub fn conn_string_passwords(text: &str) -> Vec<&str> {
+    // ASCII lowercasing keeps every byte where it was, so its offsets index `text`.
+    let lower = text.to_ascii_lowercase();
+    let bytes = text.as_bytes();
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some((at, len)) = ["password", "pwd"]
+        .iter()
+        .filter_map(|k| lower[from..].find(k).map(|i| (from + i, k.len())))
+        .min_by_key(|(i, _)| *i)
+    {
+        from = at + len;
+        // A whole word: `user_password` and `pwd_hash` are not keys.
+        if at > 0 && word(bytes[at - 1]) {
+            continue;
+        }
+        let mut i = at + len;
+        while bytes.get(i) == Some(&b' ') {
+            i += 1;
+        }
+        if bytes.get(i) != Some(&b'=') {
+            continue;
+        }
+        i += 1;
+        while bytes.get(i) == Some(&b' ') {
+            i += 1;
+        }
+        let rest = &text[i..];
+        let value = match rest.strip_prefix('{') {
+            Some(inner) => inner.find('}').map_or(inner, |e| &inner[..e]),
+            None => {
+                let end = rest
+                    .find(|c: char| matches!(c, ';' | '\'' | '"' | '&' | ')' | '}') || c.is_whitespace())
+                    .unwrap_or(rest.len());
+                &rest[..end]
+            }
+        };
+        if !value.is_empty() && !value.starts_with("${") {
+            out.push(value);
+        }
+    }
+    out
+}
+
 /// Every secret-keyed property in a pipeline whose value is a literal rather than a
 /// placeholder, named as `node label / property key`.
 ///
@@ -187,8 +244,9 @@ pub fn literal_secrets(doc: &serde_json::Value) -> Vec<String> {
             let text = text.trim();
             if !is_secret_prop_key(key) {
                 // A login written into a URL is a credential under any key: a MongoDB or
-                // ADBC `uri`, whose key also names a dataset path elsewhere.
-                if !url_passwords(text).is_empty() {
+                // ADBC `uri`, whose key also names a dataset path elsewhere. So is one in
+                // a connection string, as an Inline SQL `ATTACH` carries (#417).
+                if !url_passwords(text).is_empty() || !conn_string_passwords(text).is_empty() {
                     out.push(format!("{label} / {key}"));
                 }
                 continue;
@@ -203,7 +261,8 @@ pub fn literal_secrets(doc: &serde_json::Value) -> Vec<String> {
         // A key-value field names its credential in each pair, not in the property key.
         for (prop, name, value) in named_pairs(properties) {
             if is_typed_pair_secret(&name, &value)
-                || (!is_secret_pair_name(&name) && !url_passwords(&value).is_empty())
+                || (!is_secret_pair_name(&name)
+                    && (!url_passwords(&value).is_empty() || !conn_string_passwords(&value).is_empty()))
             {
                 out.push(format!("{label} / {prop}.{name}"));
             }
@@ -323,9 +382,10 @@ pub(crate) fn collect_secrets(doc: &PipelineDoc, workspace: Option<&std::path::P
             for (key, val) in props {
                 if !is_secret_prop_key(key) {
                     // Only the password of a URL, so an error still says which host it
-                    // could not reach: mongodb://app:${DUCKLE_URI_PASSWORD}@db.
+                    // could not reach: mongodb://app:${DUCKLE_URI_PASSWORD}@db. And of a
+                    // connection string, as an Inline SQL `ATTACH` carries (#417).
                     if let Some(s) = val.as_str() {
-                        for password in url_passwords(s) {
+                        for password in url_passwords(s).into_iter().chain(conn_string_passwords(s)) {
                             out.push(Secret {
                                 value: password.to_string(),
                                 placeholder: secret_placeholder(&format!("{key}Password")),
@@ -358,7 +418,7 @@ pub(crate) fn collect_secrets(doc: &PipelineDoc, workspace: Option<&std::path::P
                         value,
                     });
                 } else if !is_secret_pair_name(&name) {
-                    for password in url_passwords(&value) {
+                    for password in url_passwords(&value).into_iter().chain(conn_string_passwords(&value)) {
                         out.push(Secret {
                             value: password.to_string(),
                             placeholder: secret_placeholder(&format!("{name}Password")),
@@ -1924,6 +1984,61 @@ mod tests {
         ] {
             assert!(super::url_passwords(none).is_empty(), "{none} carries no password");
         }
+    }
+
+    /// #417: a connection string carries its password as `Password=` or `Pwd=`, which
+    /// neither the key rule nor the URL rule could see.
+    #[test]
+    fn passwords_in_connection_strings_are_found() {
+        use super::conn_string_passwords as find;
+        assert_eq!(
+            find("ATTACH 'Server=db,1433;Database=shop;User Id=etl;Password=S3cret-417' AS r (TYPE mssql)"),
+            vec!["S3cret-417"]
+        );
+        assert_eq!(find("Server=db;PWD=a1b2;Database=x"), vec!["a1b2"]);
+        assert_eq!(find("host=db user=etl password=pw2 dbname=shop"), vec!["pw2"]);
+        assert_eq!(find("Driver={ODBC Driver 18};Pwd={br@ce;pw};Server=x"), vec!["br@ce;pw"]);
+        for none in [
+            "Server=db;Password=${ENV:MSSQL_PW};Database=x",
+            "SELECT * FROM users WHERE password = 'x'",
+            "SELECT user_password=1, pwd_hash FROM t",
+            "Server=db;Password=;Database=x",
+        ] {
+            assert!(find(none).is_empty(), "{none} carries no password: {:?}", find(none));
+        }
+    }
+
+    /// And a run writes the statement down, but not the password. DuckDB quotes the
+    /// failing line in a parser error, so it was in the run's error whole.
+    #[test]
+    fn a_password_in_a_connection_string_is_scrubbed_from_run_output() {
+        let doc: crate::PipelineDoc = serde_json::from_value(serde_json::json!({
+            "nodes": [{ "id": "s", "position": { "x": 0, "y": 0 }, "data": { "label": "Load",
+                "componentId": "code.sql", "properties": { "pureSql": true,
+                "sql": "ATTACH 'Server=db;User Id=etl;Password=S3cret-417' AS r (TYPE mssql);" } } }],
+            "edges": []
+        }))
+        .unwrap();
+        let said = super::redact_secret_values(
+            "Parser Error: syntax error at or near \"(\" LINE 1: ...User Id=etl;Password=S3cret-417' AS r (TYPE mssql);",
+            &super::collect_secrets(&doc, None),
+        );
+        assert!(!said.contains("S3cret-417"), "{said}");
+        assert!(said.contains("Password=${DUCKLE_SQL_PASSWORD}'"), "{said}");
+    }
+
+    /// Deploy refuses a typed one the way it refuses a typed password; a reference passes.
+    #[test]
+    fn a_password_in_a_connection_string_is_refused_at_deploy() {
+        let doc = |sql: &str| {
+            serde_json::json!({ "nodes": [{ "id": "s", "data": { "label": "Load",
+                "properties": { "pureSql": true, "sql": sql } } }] })
+        };
+        assert_eq!(
+            literal_secrets(&doc("ATTACH 'Server=db;Password=S3cret-417' AS r (TYPE mssql);")),
+            vec!["Load / sql".to_string()]
+        );
+        assert!(literal_secrets(&doc("ATTACH 'Server=db;Password=${ENV:MSSQL_PW}' AS r (TYPE mssql);")).is_empty());
     }
 
     /// Deploy refuses it the way it refuses a typed password, under whatever key.
