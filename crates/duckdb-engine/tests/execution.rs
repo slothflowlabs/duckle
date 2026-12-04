@@ -11316,6 +11316,40 @@ fn page_number_doc(port: u16, paging: Value, out: &str) -> PipelineDoc {
     )
 }
 
+/// A page of `count` rows from `first` on, each padded to about 4.5 KB, with
+/// the API's page count, for [`page_number_doc`].
+fn big_page_reply(first: u32, count: u32, total_pages: u32) -> String {
+    let pad = "x".repeat(4500);
+    let rows: Vec<String> = (first..first + count)
+        .map(|i| format!(r#"{{"id":{i},"pad":"{pad}"}}"#))
+        .collect();
+    http_reply(
+        "200 OK",
+        "",
+        &format!(r#"{{"data":[{}],"pagination":{{"total_pages":{total_pages}}}}}"#, rows.join(",")),
+    )
+}
+
+/// #416: a page over 10 MB failed with "response too big for into_string",
+/// ureq's own cap on reading a body into a string, so an API whose pages carry
+/// 200 large records each could not be read at all. Each page here is about
+/// 12.6 MB.
+#[test]
+fn src_rest_reads_pages_bigger_than_10_mb() {
+    let engine = engine_or_skip!();
+    let (port, rx) = serve_script(vec![big_page_reply(1, 2800, 2), big_page_reply(2801, 2800, 2)]);
+    assert!(big_page_reply(1, 2800, 2).len() > 12 * 1024 * 1024);
+    let tmp = tempfile::tempdir().unwrap();
+    let out = out_path(tmp.path(), "items.jsonl");
+    let r = engine.execute_pipeline(&page_number_doc(port, json!({ "totalPagesPath": "/pagination/total_pages" }), &out));
+    let sent: Vec<String> = rx.try_iter().collect();
+    assert_eq!(r.status, "ok", "{:?}", r.error);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    let written = std::fs::read_to_string(&out).unwrap();
+    assert_eq!(written.lines().count(), 5600, "every row of both pages");
+    assert!(written.lines().last().unwrap().contains(r#""id":5600"#), "the last row of page 2");
+}
+
 /// #412: page numbers stopped only on an empty page, so an API that gives its
 /// page count was asked for one page past it, and Max pages set to that count
 /// failed a run that had read every page. A total-pages pointer ends the walk on

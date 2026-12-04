@@ -17062,6 +17062,8 @@ impl DuckdbEngine {
             (Some(view), Some(_)) => ParentStream::spill(&self.bin, db, view, &spec.node_id)?,
             _ => ParentStream::single(),
         };
+        // One request's walk is the whole run: no upstream rows fan it out.
+        let one_walk = !(spec.from_view.is_some() && spec.url_template.is_some());
         // The mark is substituted before the parent-row pass, so an upstream
         // column of the same name would be shadowed without a word. Refuse
         // rather than pick one silently.
@@ -17090,16 +17092,19 @@ impl DuckdbEngine {
         //
         // Extracted so the fan-out can be driven either sequentially (which is
         // byte for byte what this node did before) or by a bounded pool. It
-        // returns that parent's rows and the pages it walked; it accumulates
-        // nothing across parents, which is what lets the caller write results
-        // out as they finish instead of holding the whole child dataset.
+        // hands each page's rows to `sink` as the page is read (#416) and
+        // returns how many rows and pages it walked; it accumulates nothing,
+        // which is what lets the caller write results out as they arrive
+        // instead of holding the whole dataset.
         // #256: one session for the node, shared by every parent's walk and every
         // worker, so the pace and the cookies are the node's, not one thread's.
         let session = std::sync::Mutex::new(crate::http_walk::HttpWalk::new(&spec.pacing));
         // What the first page said about the records pointer, for the node's note.
         let records_heads_up: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-        let fetch_parent = |parent: &JsonValue| -> Result<(Vec<JsonValue>, u64), EngineError> {
-            let mut out: Vec<JsonValue> = Vec::new();
+        let fetch_parent = |parent: &JsonValue,
+                            sink: &mut dyn FnMut(Vec<JsonValue>) -> Result<(), EngineError>|
+         -> Result<(usize, u64), EngineError> {
+            let mut rows_read = 0_usize;
             self.check_cancelled()?;
             let mut url = match &spec.url_template {
                 Some(t) => render_url_template(t, parent)?,
@@ -17262,7 +17267,7 @@ impl DuckdbEngine {
                 // by returning a Null response from this branch.
                 // Read once. The hash has to be of the bytes that were actually
                 // parsed, and a second read would describe a second response.
-                let page_body = response_raw.into_string().map_err(|e| {
+                let page_body = read_body_text(response_raw, REST_PAGE_LIMIT).map_err(|e| {
                     EngineError::Query(format!("REST response read: {}", e))
                 })?;
                 let page_sha256 = {
@@ -17452,7 +17457,8 @@ impl DuckdbEngine {
                     }
                     _ => rows,
                 };
-                out.extend(rows);
+                rows_read += rows.len();
+                sink(rows)?;
                 parent_pages += 1;
                 // Determine whether another page exists (and set up the next
                 // request URL as a side effect). Done BEFORE the page-cap
@@ -17624,9 +17630,9 @@ impl DuckdbEngine {
                 }
             }
             if truncated {
-                return Err(pagination_capped_err("rest", out.len(), spec.max_pages));
+                return Err(pagination_capped_err("rest", rows_read, spec.max_pages));
             }
-            Ok((out, parent_pages))
+            Ok((rows_read, parent_pages))
         };
 
         // #257 + #252: remember each parent as its walk finishes.
@@ -17695,7 +17701,13 @@ impl DuckdbEngine {
                     return Ok((done.as_array().cloned().unwrap_or_default(), 0, true));
                 }
             }
-            let (rows, pages) = fetch_parent(parent)?;
+            // A parent's rows are kept until its walk ends, so a parent that fails
+            // part way leaves none of its rows behind, and the store records it whole.
+            let mut rows = Vec::new();
+            let (_, pages) = fetch_parent(parent, &mut |page| {
+                rows.extend(page);
+                Ok(())
+            })?;
             // Recorded HERE, as this parent finishes, not when the stage does.
             // That is the whole guarantee: a failure on the next parent keeps
             // every one already fetched.
@@ -17729,7 +17741,26 @@ impl DuckdbEngine {
         // The highest value seen in the incremental field, across every parent.
         let mut next_mark: Option<String> = None;
 
-        if spec.concurrency <= 1 {
+        // #416: the run's only walk writes each page as it is read. Holding every
+        // page until the last made the whole response the memory floor: 17 pages
+        // of 23 MB were one 400 MB pile, as parsed values several times that. Only
+        // when nothing needs the walk whole: no store records it, and a failure
+        // fails the run rather than skipping the parent, so the rows already
+        // written never outlive a failed walk.
+        let stream_pages = one_walk && store.is_none() && reject_policy == "fail";
+        if stream_pages {
+            while let Some(parent) = parents.next()? {
+                let (_, walked) = fetch_parent(&parent, &mut |rows| {
+                    for r in &rows {
+                        advance_mark(&mut next_mark, spec.incremental_field.as_deref(), r);
+                        writer.write_row(r)?;
+                        written += 1;
+                    }
+                    Ok(())
+                })?;
+                pages += walked;
+            }
+        } else if spec.concurrency <= 1 {
             while let Some(parent) = parents.next()? {
                 match walk(&parent) {
                     Ok((rows, walked, from_store)) => {
@@ -21477,6 +21508,31 @@ fn rest_located_rows(response: &JsonValue, response_path: &str) -> Vec<JsonValue
         Some(v @ JsonValue::Object(_)) => vec![v.clone()],
         _ => Vec::new(),
     }
+}
+
+/// The most of one REST page that is read: 1 GiB.
+const REST_PAGE_LIMIT: u64 = 1 << 30;
+
+/// #416: a response body as text, read whole up to `limit` bytes.
+///
+/// ureq's `into_string` stops at 10 MB, which an API page of a few hundred
+/// large records passes, so such an API could not be read at all. This reads
+/// the way `into_string` does without ureq's charset feature (UTF-8, invalid
+/// sequences replaced), and past `limit` says what the limit is.
+fn read_body_text(resp: ureq::Response, limit: u64) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    resp.into_reader().take(limit + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > limit {
+        return Err(std::io::Error::other(format!(
+            "the response is over {} MB, the most of one page that is read; ask the API for smaller pages",
+            limit / (1024 * 1024)
+        )));
+    }
+    Ok(match String::from_utf8(buf) {
+        Ok(text) => text,
+        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+    })
 }
 
 /// #365: the JSON documents in a server-sent-events body, one per event.

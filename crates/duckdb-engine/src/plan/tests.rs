@@ -3034,6 +3034,28 @@
     }
 
     #[test]
+    fn json_object_cap_grows_to_a_file_bigger_than_100_mb() {
+        // #416: one document holding a whole API export ({"data": [...]}) is one
+        // JSON object, and DuckDB reads an object whole, so a 400 MB export failed
+        // on the 100 MB cap however it was read. An object cannot be bigger than
+        // the file it is in, so the cap is the file's size when that is bigger.
+        let dir = tempfile::tempdir().unwrap();
+        let big = dir.path().join("export.json");
+        std::fs::File::create(&big).unwrap().set_len(120 * 1024 * 1024).unwrap();
+        let p = big.to_string_lossy().replace('\\', "/");
+        let sql = build_json_source(&serde_json::json!({ "path": p, "recordsPath": "data" }));
+        assert!(sql.contains("maximum_object_size=125829120"), "the file's size: {sql}");
+        // A smaller file, or a path that is not one file, keeps the 100 MB cap.
+        let small = dir.path().join("small.json");
+        std::fs::write(&small, b"[{\"a\":1}]").unwrap();
+        let p = small.to_string_lossy().replace('\\', "/");
+        let sql = build_json_source(&serde_json::json!({ "path": p }));
+        assert!(sql.contains("maximum_object_size=104857600"), "{sql}");
+        let sql = build_json_source(&serde_json::json!({ "path": "exports/*.json" }));
+        assert!(sql.contains("maximum_object_size=104857600"), "{sql}");
+    }
+
+    #[test]
     fn json_ignore_errors_and_format() {
         // #101: skip malformed records instead of aborting + wire the Format dropdown.
         let sql = build_json_source(&serde_json::json!({

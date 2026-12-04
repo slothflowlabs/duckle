@@ -5835,18 +5835,34 @@ fn bom_json_array_format(path: &str, props: &JsonValue) -> Option<&'static str> 
     (*first == b'[').then_some("array")
 }
 
+/// #416: DuckDB's cap on one JSON object for the file at `path`: 100 MB, or the
+/// file's own size when that is bigger. A document holding a whole API export
+/// (`{"data": [...]}`) is one object, and DuckDB reads an object whole, so a
+/// 400 MB export failed on the 100 MB cap however it was read. An object cannot
+/// be bigger than the file it is in. DuckDB takes a UINTEGER, so 4 GB is as far
+/// as it goes; a path that is not one file (a glob, a URL) keeps 100 MB.
+fn json_max_object_size(path: &str) -> u64 {
+    const FLOOR: u64 = 100 * 1024 * 1024;
+    let size = std::fs::metadata(path)
+        .ok()
+        .filter(|m| m.is_file())
+        .map_or(0, |m| m.len());
+    size.clamp(FLOOR, u64::from(u32::MAX))
+}
+
 pub(crate) fn build_json_source(props: &JsonValue) -> String {
     let path = string_prop(props, "path").unwrap_or_default();
     let mut extra = json_read_extra_args(props);
     if let Some(fmt) = bom_json_array_format(&path, props) {
         extra.push_str(&format!(", format='{}'", fmt));
     }
+    let read_args = format!("maximum_object_size={}{}", json_max_object_size(&path), extra);
     // recordsPath: a dotted key path to the array of records inside the JSON
     // (e.g. a REST envelope like {"data":[...]} or {"response":{"records":[...]}}).
     // When set, walk to that array and unnest + recursively flatten each record
     // into columns. Without it, read_json_auto handles plain top-level arrays and
-    // newline-delimited JSON as before. The 100 MB object cap keeps large API
-    // responses from tripping DuckDB's 16 MB default.
+    // newline-delimited JSON as before. The object cap keeps large API responses
+    // from tripping DuckDB's 16 MB default: 100 MB, or the file's size (#416).
     let records_path = string_prop(props, "recordsPath")
         .or_else(|| string_prop(props, "recordPath"))
         .filter(|s| !s.trim().is_empty());
@@ -5880,19 +5896,19 @@ pub(crate) fn build_json_source(props: &JsonValue) -> String {
                 // hand back a single struct column named after the expression, which is
                 // not a table anyone can use.
                 return format!(
-                    "SELECT unnest(r) FROM (SELECT unnest({}) AS r FROM read_json_auto('{}', maximum_object_size=104857600{}))",
+                    "SELECT unnest(r) FROM (SELECT unnest({}) AS r FROM read_json_auto('{}', {}))",
                     accessor,
                     sql_escape(&path),
-                    extra
+                    read_args
                 );
             }
             let parents = if keep_parents { ", keep_parent_names := true" } else { "" };
             format!(
-                "SELECT unnest({}, recursive := true{}) FROM read_json_auto('{}', maximum_object_size=104857600{})",
+                "SELECT unnest({}, recursive := true{}) FROM read_json_auto('{}', {})",
                 accessor,
                 parents,
                 sql_escape(&path),
-                extra
+                read_args
             )
         }
         None => {
@@ -5908,9 +5924,9 @@ pub(crate) fn build_json_source(props: &JsonValue) -> String {
                 .unwrap_or(false);
             if !flatten {
                 return format!(
-                    "SELECT * FROM read_json_auto('{}', maximum_object_size=104857600{})",
+                    "SELECT * FROM read_json_auto('{}', {})",
                     sql_escape(&path),
-                    extra
+                    read_args
                 );
             }
             let keep = props
@@ -5919,10 +5935,10 @@ pub(crate) fn build_json_source(props: &JsonValue) -> String {
                 .unwrap_or(false);
             let parents = if keep { ", keep_parent_names := true" } else { "" };
             format!(
-                "SELECT unnest(t, recursive := true{}) FROM read_json_auto('{}', maximum_object_size=104857600{}) t",
+                "SELECT unnest(t, recursive := true{}) FROM read_json_auto('{}', {}) t",
                 parents,
                 sql_escape(&path),
-                extra
+                read_args
             )
         }
     }
