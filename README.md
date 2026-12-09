@@ -299,7 +299,7 @@ from duckle import col
     .run())
 ```
 
-Python expressions compile to vectorized SQL at plan time, so no rows pass through the interpreter. See [the PyPI page](https://pypi.org/project/duckle/) for the full API.
+Python expressions compile to vectorized SQL at plan time, so no rows pass through the interpreter. The [Python guide](docs/python.md) covers the full API.
 
 The same package provides the `duckle` command-line runner for CI, cron, and containers - it bundles the headless runner and the MCP server per platform:
 

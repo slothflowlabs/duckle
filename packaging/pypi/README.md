@@ -6,6 +6,8 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/slothflowlabs/duckle/blob/main/LICENSE)
 [![GitHub](https://img.shields.io/github/stars/slothflowlabs/duckle?style=social)](https://github.com/slothflowlabs/duckle)
 
+**[Python guide and API reference](https://github.com/slothflowlabs/duckle/blob/main/docs/python.md)**: every method, the expression language, workspaces and secrets, and working with the desktop app.
+
 ## Build your first pipeline
 
 Paste this into Claude Code, Cursor, or Codex. The agent does the rest.

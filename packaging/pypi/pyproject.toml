@@ -35,6 +35,7 @@ dependencies = ["duckdb-cli==2.0.1"]
 
 [project.urls]
 Homepage = "https://duckle.org"
+Documentation = "https://github.com/slothflowlabs/duckle/blob/main/docs/python.md"
 Source = "https://github.com/slothflowlabs/duckle"
 Issues = "https://github.com/slothflowlabs/duckle/issues"
 
