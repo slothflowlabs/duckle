@@ -1,7 +1,7 @@
 import { useContext } from 'react';
 import { X } from 'lucide-react';
 import { FieldContext } from './FieldContext';
-import { AGG_FUNCTIONS, type Aggregation, type AggregationFunction, type Field } from './types';
+import { AGG_FUNCTIONS, readAggregation, type Aggregation, type AggregationFunction, type Field } from './types';
 
 
 type Props = {
@@ -12,7 +12,9 @@ type Props = {
 
 export function AggregationsField({ field, value, onChange }: Props) {
     const { upstreamSchema } = useContext(FieldContext);
-    const aggs = value ?? [];
+    // Rows an agent or a hand-written file spelled { function, alias } show what the engine will run,
+    // and any edit writes them back in the form's own keys.
+    const aggs = (value ?? []).map(readAggregation);
     // A field may offer fewer functions (a scale-out scan splits only those
     // that combine from partials), and may take a typed column where there is
     // no upstream to pick from (a source reads its own files).
@@ -110,7 +112,7 @@ export function AggregationsField({ field, value, onChange }: Props) {
                                 {a.column &&
                                 !upstreamSchema.some(c => c.name === a.column) ? (
                                     <option value={a.column}>
-                                        {a.column}  (not in input)
+                                        {a.column}{upstreamSchema.length ? '  (not in input)' : ''}
                                     </option>
                                 ) : null}
                             </select>

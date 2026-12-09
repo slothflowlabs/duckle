@@ -24,6 +24,7 @@ import { validatePipeline } from '../src/validation';
 import { judge as judgeAudit } from './audit-gate.mjs';
 import { deriveNodeSubtitle } from '../src/node-subtitle';
 import { previewColumns, resolveOutputSchema, schemaAfterRun } from '../src/schema-resolve';
+import { readAggregation } from '../src/workflow-ui/fields/types';
 import { placeTip } from '../src/tour-place';
 import { pipelinesUsingConnections } from '../src/connection-usage';
 import { arrange } from '../src/canvas/arrange';
@@ -1167,6 +1168,34 @@ function context(name: string, vars: Record<string, string>): RepoItem {
     check('computed schema: a join still has both sides', joined === '["id","region","amount","manager"]', joined);
     const ran = out(node('r', 'xf.groupby', { groupKeys: ['region'] }, ['region', 'orders']));
     check('computed schema: a schema already on the node is kept', ran === '["region","orders"]', ran);
+
+    // The engine (build_aggregate) reads `function` before `func` and `alias` before `output`, and
+    // `groupBy` beside `groupKeys`: a pipeline an agent or a person wrote may use either spelling.
+    const engineSpelled = {
+        groupBy: ['region'],
+        aggregations: [
+            { column: 'amount', function: 'sum', alias: 'revenue' },
+            { column: 'id', function: 'count', alias: 'orders' },
+            { column: 'amount', function: 'max' },
+        ],
+    };
+    const spelled = out(node('g2', 'xf.groupby', engineSpelled));
+    check('computed schema: Group By reads the engine\'s function/alias/groupBy spellings',
+        spelled === '["region","revenue","orders","max_amount"]', spelled);
+    // An upstream nobody has inspected yet has no columns; the keys still come out, as they do from the engine.
+    const unknown = node('raw', 'src.parquet', {});
+    const blind = JSON.stringify(resolveOutputSchema('g3', [unknown, node('g3', 'xf.groupby', engineSpelled)],
+        [{ id: 'm', source: 'raw', target: 'g3' }]).map(c => c.name));
+    check('computed schema: Group By keeps its keys when the input is not known yet',
+        blind === '["region","revenue","orders","max_amount"]', blind);
+    // The form edits rows through readAggregation: an agent's row shows what the engine runs, and what
+    // the form writes back carries no `alias` to override the edit (the engine reads alias first).
+    const formRow = JSON.stringify(readAggregation({ column: 'amount', function: 'SUM', alias: 'revenue' }));
+    check('Group By form: a { function, alias } row reads as the engine runs it, in the form\'s keys',
+        formRow === '{"column":"amount","func":"sum","output":"revenue"}', formRow);
+    const rows = JSON.stringify(readAggregation({ column: '' }));
+    check('Group By form: an unnamed row count is named as the engine names it',
+        rows === '{"column":"","func":"count","output":"count_all"}', rows);
 }
 
 // ---------------------------------------------------------------------------

@@ -77,7 +77,8 @@ export function ColumnField({ field: _field, value, onChange }: Props) {
                 </option>
             ))}
             {staleValue ? (
-                <option value={staleValue}>{staleValue}  (not in input)</option>
+                // with no input columns known yet, the pick cannot be judged missing
+                <option value={staleValue}>{staleValue}{names.length ? '  (not in input)' : ''}</option>
             ) : null}
         </select>
     );
@@ -132,11 +133,13 @@ export function ColumnsField({ field, value, onChange }: MultiProps) {
                     <span className="field-columns-type">{c.type}</span>
                 </label>
             ))}
+            {/* An input nobody has inspected yet (a source never autodetected) has no columns to judge a
+                pick against: the selection is shown as chosen, not struck out as missing. */}
             {stale.map(name => (
-                <label key={name} className="field-columns-row field-columns-stale">
+                <label key={name} className={upstreamSchema.length ? 'field-columns-row field-columns-stale' : 'field-columns-row'}>
                     <input type="checkbox" checked onChange={() => toggle(name)} />
                     <span className="field-columns-name">{name}</span>
-                    <span className="field-columns-type">not in input</span>
+                    <span className="field-columns-type">{upstreamSchema.length ? 'not in input' : ''}</span>
                 </label>
             ))}
         </div>

@@ -2,7 +2,7 @@ import type { NodeAnalysis, SqlDiagnostic } from './tauri-bridge';
 import type { Edge, Node } from '@xyflow/react';
 import type { Column, DataType, DuckleNodeData } from './pipeline-types';
 import { getManifest } from './workflow-ui/fields/component-manifests';
-import type { Aggregation, GeneratorColumn } from './workflow-ui/fields/types';
+import { readAggregation, type Aggregation, type GeneratorColumn } from './workflow-ui/fields/types';
 
 type KvPair = { key: string; value: string };
 
@@ -379,12 +379,15 @@ function computeNodeSchema(
     }
 
     if (id === 'xf.groupby') {
-        const keys = (props.groupKeys as string[] | undefined) ?? [];
-        const aggs = (props.aggregations as Aggregation[] | undefined) ?? [];
+        // As the engine reads them (build_aggregate): `groupKeys`, else `groupBy`, each an array of names.
+        const names = (v: unknown) => (Array.isArray(v) ? v.filter((k): k is string => typeof k === 'string') : undefined);
+        const keys = names(props.groupKeys) ?? names(props.groupBy) ?? [];
+        const aggs = ((props.aggregations as Aggregation[] | undefined) ?? []).map(readAggregation);
         const up = upstream();
-        const keyCols = up.filter(c => keys.includes(c.name));
+        // Every key comes out, in GROUP BY order, whether or not the input's columns are known yet.
+        const keyCols: Column[] = keys.map(k => up.find(c => c.name === k) ?? { name: k, type: 'string', nullable: true });
         const aggCols: Column[] = aggs.map(a => ({
-            name: a.output || a.func + '_' + a.column,
+            name: a.output,
             type: aggOutputType(a.func, up.find(c => c.name === a.column)),
             nullable: true,
         }));

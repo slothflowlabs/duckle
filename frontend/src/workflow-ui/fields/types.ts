@@ -171,6 +171,19 @@ export type Aggregation = {
     output: string;
 };
 
+/**
+ * An aggregation as the engine reads it (build_aggregate): `function` before `func`, `alias` before
+ * `output`, and with no name `<function>_<column>`, an empty column counting rows as `all`. The form
+ * writes `{ column, func, output }`, but a pipeline an agent or a person wrote may use the other
+ * spellings. The result carries only the form's keys, so an edit made in the form is not overridden
+ * by an `alias` left behind in the file.
+ */
+export function readAggregation(a: Partial<Aggregation> & { function?: string; alias?: string }): Aggregation {
+    const column = (a.column ?? '').trim();
+    const func = (a.function || a.func || (column ? '' : 'count')).toLowerCase() as AggregationFunction;
+    return { column, func, output: a.alias || a.output || `${func}_${(column || '*').split('*').join('all')}` };
+}
+
 // #144: multi-column Cast / Convert. Each row targets one column; the engine's
 // build_cast reads `casts: [{ column, targetType, format? }]`. Type values match
 // the single-column Cast select so downstream schema resolution and the engine's
