@@ -2754,6 +2754,55 @@ fn lineage_of_a_star_names_every_column_not_col1() {
 }
 
 #[test]
+fn lineage_of_a_star_after_a_group_by_names_the_group_by_columns() {
+    // A gate after a Group By selects `*` from it. That star was carried past the
+    // aggregate by name, so the gate and the sink after it traced to every column
+    // of the file the Group By had already reduced: `* <- s.*`. A gate that fails
+    // the run wraps its check in one more subquery.
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let csv = write_file(tmp.path(), "in.csv", "region,amount,order_id\nEU,1.5,1\n");
+    let d = doc(
+        json!([
+            node("s", "src.csv", json!({ "path": csv, "hasHeader": true })),
+            node("f", "xf.filter", json!({ "predicate": "amount > 0" })),
+            node("g", "xf.groupby", json!({
+                "groupKeys": ["region"],
+                "aggregations": [
+                    { "column": "amount", "func": "sum", "output": "revenue" },
+                    { "column": "order_id", "func": "count", "output": "orders" }
+                ]
+            })),
+            node("u", "qa.unique", json!({ "columns": ["region"], "onFail": "fail" })),
+            node("x", "xf.drop", json!({ "columns": ["orders"] })),
+            node("k", "snk.csv", json!({ "path": out_path(tmp.path(), "out.csv") })),
+        ]),
+        json!([
+            main_edge("e1", "s", "f"),
+            main_edge("e2", "f", "g"),
+            main_edge("e3", "g", "u"),
+            main_edge("e4", "u", "x"),
+            main_edge("e5", "x", "k")
+        ]),
+    );
+    let lineage = engine.pipeline_column_lineage(&d).expect("lineage");
+    let at = |n: &str| -> Vec<(String, Vec<(String, String)>)> {
+        lineage[n]
+            .iter()
+            .map(|(name, roots)| (name.clone(), roots.iter().map(|r| (r.node.clone(), r.column.clone())).collect()))
+            .collect()
+    };
+    let col = |name: &str, root: &str| (name.to_string(), vec![("s".to_string(), root.to_string())]);
+    // The gate's star is the Group By's three columns, each traced to what it summarises.
+    assert_eq!(at("u"), vec![col("region", "region"), col("revenue", "amount"), col("orders", "order_id")]);
+    // EXCLUDE leaves a column out of the star, and the sink carries what reaches it.
+    assert_eq!(at("x"), vec![col("region", "region"), col("revenue", "amount")]);
+    assert_eq!(at("k"), at("x"));
+    // A star straight over a source still stands for every column of the file.
+    assert_eq!(at("f"), vec![col("*", "*")]);
+}
+
+#[test]
 fn a_table_stage_is_not_described_as_a_sink() {
     // The column check refused every stage not labelled "view" with the note
     // for a sink, which says it produces no relation. Once the Plan labels a

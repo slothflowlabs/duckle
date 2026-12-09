@@ -1510,6 +1510,16 @@ impl DuckdbEngine {
     }
 
     pub fn column_lineage(&self, sql: &str) -> Result<Vec<lineage::OutputColumn>, EngineError> {
+        self.column_lineage_over(sql, None)
+    }
+
+    /// `column_lineage` for a stage reading one input whose columns are known
+    /// (`lineage::lineage_over_input`).
+    fn column_lineage_over(
+        &self,
+        sql: &str,
+        input: Option<(&str, &[String])>,
+    ) -> Result<Vec<lineage::OutputColumn>, EngineError> {
         let q = format!("SELECT json_serialize_sql('{}') AS ast", sql_escape(sql));
         let rows = self.run_rows(None, &q)?;
         let ast = rows
@@ -1528,7 +1538,7 @@ impl DuckdbEngine {
                 "lineage: the SQL could not be parsed".into(),
             ));
         }
-        Ok(lineage::lineage_from_serialized_sql(&ast))
+        Ok(lineage::lineage_over_input(&ast, input))
     }
 
     /// Whole-pipeline column lineage: for each stage, trace every output column
@@ -1557,7 +1567,17 @@ impl DuckdbEngine {
             let outputs = if st.component_id.starts_with("src.") {
                 Vec::new()
             } else if let Some(sel) = lineage::select_body(&st.sql) {
-                self.column_lineage(&sel).unwrap_or_default()
+                // Stages are topologically ordered, so a sole upstream is already in
+                // the graph: when its columns are named, a `*` over it is named too.
+                let known: Option<Vec<String>> = match ups.as_slice() {
+                    [u] => graph
+                        .get(u)
+                        .map(|g| g.outputs.iter().map(|o| o.name.clone()).collect::<Vec<_>>())
+                        .filter(|c| !c.is_empty() && !c.iter().any(|n| n == "*")),
+                    _ => None,
+                };
+                let input = ups.first().map(String::as_str).zip(known.as_deref());
+                self.column_lineage_over(&sel, input).unwrap_or_default()
             } else {
                 Vec::new()
             };

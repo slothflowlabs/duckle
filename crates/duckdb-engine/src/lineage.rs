@@ -30,33 +30,122 @@ pub struct OutputColumn {
 /// `json_serialize_sql(<query>)`. Returns an empty vec if the AST has no
 /// SELECT node / select list (e.g. a non-SELECT statement).
 pub fn lineage_from_serialized_sql(ast: &JsonValue) -> Vec<OutputColumn> {
+    lineage_over_input(ast, None)
+}
+
+/// `lineage_from_serialized_sql` for a stage with one input whose columns are
+/// known: `input` is the relation the SQL reads it by and those columns. A `*`
+/// over that input is then named column by column, rather than standing for
+/// whatever the input's own input held.
+pub fn lineage_over_input(ast: &JsonValue, input: Option<(&str, &[String])>) -> Vec<OutputColumn> {
     let node = ast
         .get("statements")
         .and_then(|s| s.as_array())
         .and_then(|a| a.first())
         .and_then(|s| s.get("node"));
     match node {
-        Some(n) => select_node_lineage(n),
+        Some(n) => select_node_lineage(n, input),
         None => Vec::new(),
     }
 }
 
-fn select_node_lineage(node: &JsonValue) -> Vec<OutputColumn> {
+fn select_node_lineage(node: &JsonValue, input: Option<(&str, &[String])>) -> Vec<OutputColumn> {
     let list = match node.get("select_list").and_then(|v| v.as_array()) {
         Some(l) => l,
         None => return Vec::new(),
     };
     list.iter()
         .enumerate()
-        .map(|(i, item)| {
+        .flat_map(|(i, item)| {
+            if let Some(columns) = input.and_then(|input| star_columns(item, node, input)) {
+                return columns;
+            }
             let mut sources = Vec::new();
             collect_column_refs(item, &mut sources);
-            OutputColumn {
+            vec![OutputColumn {
                 name: output_name(item, &sources, i),
                 sources,
-            }
+            }]
         })
         .collect()
+}
+
+/// The columns a `*` stands for, when its FROM is the stage's input or a
+/// subquery over it: EXCLUDE leaves a column out, REPLACE derives it from its
+/// expression. None where the SQL cannot say which columns those are: a
+/// qualified `t.*`, COLUMNS(...), RENAME, or a FROM that is a join, a table
+/// function or another relation.
+fn star_columns(
+    item: &JsonValue,
+    node: &JsonValue,
+    input: (&str, &[String]),
+) -> Option<Vec<OutputColumn>> {
+    let text = |key: &str| item.get(key).and_then(|v| v.as_str()).unwrap_or("");
+    let list = |key: &str| {
+        item.get(key).and_then(|v| v.as_array()).map(Vec::as_slice).unwrap_or_default()
+    };
+    let plain = text("type") == "STAR"
+        && text("relation_name").is_empty()
+        && item.get("columns").and_then(|c| c.as_bool()) != Some(true)
+        && list("rename_list").is_empty()
+        && list("qualified_exclude_list").is_empty();
+    if !plain {
+        return None;
+    }
+    let is = |e: &JsonValue, name: &str| e.as_str().is_some_and(|e| e.eq_ignore_ascii_case(name));
+    let excluded = |name: &str| list("exclude_list").iter().any(|e| is(e, name));
+    let replacement = |name: &str| {
+        let entry = list("replace_list").iter().find(|r| r.get("key").is_some_and(|k| is(k, name)));
+        entry.and_then(|r| r.get("value"))
+    };
+    let columns = from_columns(node.get("from_table")?, input)?;
+    let kept = columns.into_iter().filter(|c| !excluded(&c.name));
+    Some(
+        kept.map(|c| match replacement(&c.name) {
+            Some(expr) => {
+                let mut sources = Vec::new();
+                collect_column_refs(expr, &mut sources);
+                OutputColumn { name: c.name, sources }
+            }
+            None => c,
+        })
+        .collect(),
+    )
+}
+
+/// The columns a FROM supplies, when they are known: the stage's input read by
+/// its own name, or a subquery whose every column has a name of its own.
+fn from_columns(from: &JsonValue, input: (&str, &[String])) -> Option<Vec<OutputColumn>> {
+    let text = |key: &str| from.get(key).and_then(|v| v.as_str()).unwrap_or("");
+    match text("type") {
+        "BASE_TABLE"
+            if text("table_name").eq_ignore_ascii_case(input.0)
+                && text("schema_name").is_empty()
+                && text("catalog_name").is_empty() =>
+        {
+            Some(
+                input
+                    .1
+                    .iter()
+                    .map(|c| OutputColumn {
+                        name: c.clone(),
+                        sources: vec![ColumnSource { table: None, column: c.clone() }],
+                    })
+                    .collect(),
+            )
+        }
+        "SUBQUERY" => {
+            let node = from.get("subquery")?.get("node")?;
+            // An unnamed expression would get a made-up name; DuckDB names it by its text.
+            let named = node.get("select_list")?.as_array()?.iter().all(|i| {
+                matches!(i.get("type").and_then(|t| t.as_str()), Some("STAR" | "COLUMN_REF"))
+                    || !i.get("alias").and_then(|a| a.as_str()).unwrap_or("").is_empty()
+            });
+            let columns = select_node_lineage(node, Some(input));
+            (named && !columns.iter().any(|c| c.name == "*")).then_some(columns)
+        }
+        _ => None,
+    }
 }
 
 /// The name an item projects under: its explicit alias, else (for a bare column
@@ -308,6 +397,73 @@ mod tests {
         g.insert("s".into(), NodeLineage { outputs: vec![], upstreams: vec![] });
         g.insert("t".into(), NodeLineage { outputs: lin, upstreams: vec!["s".into()] });
         assert_eq!(resolve_roots("t", "*", &g), vec![RootColumn { node: "s".into(), column: "*".into() }]);
+    }
+
+    // A STAR item and a FROM as DuckDB 2.0.1's json_serialize_sql writes them.
+    fn star(set: JsonValue) -> JsonValue {
+        let mut s = json!({"type":"STAR","alias":"","relation_name":"","exclude_list":[],"replace_list":[],
+            "columns":false,"expr":null,"qualified_exclude_list":[],"rename_list":[]});
+        for (k, v) in set.as_object().unwrap() {
+            s[k] = v.clone();
+        }
+        s
+    }
+    fn table(name: &str) -> JsonValue {
+        json!({"type":"BASE_TABLE","alias":"","schema_name":"","table_name":name,"catalog_name":""})
+    }
+    fn select(list: JsonValue, from: JsonValue) -> JsonValue {
+        json!({ "statements": [{ "node": { "type":"SELECT_NODE", "select_list": list, "from_table": from } }] })
+    }
+    fn traced(lin: Vec<OutputColumn>) -> Vec<(String, Vec<String>)> {
+        lin.into_iter().map(|o| (o.name, o.sources.into_iter().map(|s| s.column).collect())).collect()
+    }
+
+    #[test]
+    fn a_star_over_a_known_input_is_named_column_by_column() {
+        let cols: Vec<String> = ["region", "revenue", "orders"].map(String::from).to_vec();
+        let input = Some(("g", cols.as_slice()));
+        let pass = |c: &str| (c.to_string(), vec![c.to_string()]);
+        // SELECT * EXCLUDE (orders) FROM "G": identifiers ignore ASCII case.
+        let lin = lineage_over_input(&select(json!([star(json!({"exclude_list":["orders"]}))]), table("G")), input);
+        assert_eq!(traced(lin), vec![pass("region"), pass("revenue")]);
+        // SELECT * REPLACE (revenue / orders AS revenue) FROM g
+        let ratio = json!({"type":"FUNCTION","function_name":"/","children":[
+            {"type":"COLUMN_REF","alias":"","column_names":["revenue"]},
+            {"type":"COLUMN_REF","alias":"","column_names":["orders"]}]});
+        let lin = lineage_over_input(
+            &select(json!([star(json!({"replace_list":[{"key":"revenue","value":ratio}]}))]), table("g")),
+            input,
+        );
+        let revenue = ("revenue".to_string(), vec!["revenue".to_string(), "orders".to_string()]);
+        assert_eq!(traced(lin), vec![pass("region"), revenue, pass("orders")]);
+        // The uniqueness gate: SELECT * EXCLUDE (rn) FROM (SELECT *, row_number() ... AS rn FROM g)
+        let rn = json!({"type":"WINDOW_ROW_NUMBER","alias":"rn","partitions":[
+            {"type":"COLUMN_REF","alias":"","column_names":["region"]}]});
+        let inner = json!({"type":"SUBQUERY","alias":"","subquery":{"node":
+            {"type":"SELECT_NODE","select_list":[star(json!({})), rn],"from_table":table("g")}}});
+        let lin = lineage_over_input(&select(json!([star(json!({"exclude_list":["rn"]}))]), inner), input);
+        assert_eq!(traced(lin), vec![pass("region"), pass("revenue"), pass("orders")]);
+    }
+
+    #[test]
+    fn a_star_the_sql_cannot_list_stays_a_star() {
+        let cols: Vec<String> = vec!["a".into()];
+        let input = Some(("g", cols.as_slice()));
+        let stays = |ast: JsonValue, input: Option<(&str, &[String])>| {
+            assert_eq!(traced(lineage_over_input(&ast, input)), vec![("*".to_string(), vec![])], "{ast}");
+        };
+        stays(select(json!([star(json!({}))]), table("g")), None);
+        stays(select(json!([star(json!({}))]), table("other")), input);
+        stays(select(json!([star(json!({"relation_name":"g"}))]), table("g")), input);
+        let rename = json!({"rename_list":[{"key":{"table":"","column":"a"},"value":"z"}]});
+        stays(select(json!([star(rename)]), table("g")), input);
+        stays(select(json!([star(json!({"columns":true}))]), table("g")), input);
+        let join = json!({"type":"JOIN","left":table("g"),"right":table("h")});
+        stays(select(json!([star(json!({}))]), join), input);
+        // A subquery column with no name of its own is named by DuckDB, not here.
+        let unnamed = json!({"type":"SUBQUERY","alias":"","subquery":{"node":{"type":"SELECT_NODE",
+            "select_list":[{"type":"FUNCTION","alias":"","children":[]}],"from_table":table("g")}}});
+        stays(select(json!([star(json!({}))]), unnamed), input);
     }
 
     #[test]
