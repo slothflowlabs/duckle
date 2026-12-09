@@ -148,7 +148,10 @@ class Pipeline:
                 "targetHandle": "main",
                 "data": {"connectionType": "main"},
             })
-        self._last = node_id
+        if kind != "sink":
+            # A sink has no output port, so the next step reads what the sink
+            # read: .write_csv(a).write_parquet(b) writes the same rows twice.
+            self._last = node_id
         return self
 
     # ------------------------------------------------------------------ sources
@@ -393,7 +396,8 @@ def from_json(path_or_dict, workspace=None):
     p.name = doc.get("name", "pipeline")
     p._nodes = doc.get("nodes", [])
     p._edges = doc.get("edges", [])
+    steps = [n["id"] for n in p._nodes if n.get("type") != "sink"]
+    p._last = steps[-1] if steps else None
     if p._nodes:
-        p._last = p._nodes[-1]["id"]
-        p._x = max((n.get("position", {}).get("x", 0) for n in p._nodes), default=0) + 220
+        p._x =max((n.get("position", {}).get("x", 0) for n in p._nodes), default=0) + 220
     return p

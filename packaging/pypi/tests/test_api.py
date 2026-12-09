@@ -192,6 +192,37 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(duckle.Pipeline(workspace="/tmp/ws").workspace, "/tmp/ws")
 
 
+class SinkChainTests(unittest.TestCase):
+    """What a step after a sink reads.
+
+    No sink has an output port, so a step wired to one read a relation that is
+    never created: `.write_csv(a).write_parquet(b)` passed validate() and then
+    failed the run with "Table with name csv_2 does not exist". A sink now
+    leaves the chain where it was, so the next step reads what the sink read.
+    """
+
+    @staticmethod
+    def source_of(pipeline, node_id):
+        edges = [e for e in pipeline.to_dict()["edges"] if e["target"] == node_id]
+        return [e["source"] for e in edges]
+
+    def test_a_second_sink_writes_the_rows_the_first_one_did(self):
+        p = duckle.read_csv("in.csv").write_csv("a.csv").write_parquet("b.parquet")
+        self.assertEqual(self.source_of(p, "csv_2"), ["csv"])
+        self.assertEqual(self.source_of(p, "parquet"), ["csv"])
+
+    def test_a_step_after_a_sink_reads_the_rows_before_it(self):
+        p = (duckle.read_csv("in.csv").write_csv("raw.csv")
+             .where("a > 1").write_csv("kept.csv"))
+        self.assertEqual(self.source_of(p, "filter"), ["csv"])
+        self.assertEqual(self.source_of(p, "csv_3"), ["filter"])
+
+    def test_from_json_continues_from_the_last_step_that_is_not_a_sink(self):
+        doc = duckle.read_csv("in.csv").where("a > 1").write_csv("out.csv").to_dict()
+        p = duckle.from_json(doc).write_parquet("more.parquet")
+        self.assertEqual(self.source_of(p, "parquet"), ["filter"])
+
+
 class ColumnNameTests(unittest.TestCase):
     """How `col` spells a column, so the engine's compiler reads it back as one.
 
