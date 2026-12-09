@@ -144,6 +144,8 @@ jobs:
             unsigned/Duckle-windows-x64.exe
             unsigned/Duckle-windows-arm64.exe
           retention-days: 1
+          # A re-run of this job uploads it again.
+          overwrite: true
 
       - name: Submit signing request
         uses: signpath/github-action-submit-signing-request@v3
@@ -193,6 +195,8 @@ jobs:
             out/Duckle-windows-x64.exe
             out/Duckle-windows-arm64.exe
           retention-days: 3
+          # A re-run of this job uploads it again.
+          overwrite: true
 
   # Windows reads the signatures the way a user's machine will. A test-signed
   # exe chains to SignPath's test root, which no machine trusts, so a test run

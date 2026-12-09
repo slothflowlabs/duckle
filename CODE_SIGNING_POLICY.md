@@ -24,7 +24,8 @@ Duckle has no telemetry and no analytics. This program will not transfer any inf
 Everything else happens because you asked for it:
 
 - Updating from the app downloads the new release and its `SHA256SUMS.txt` from GitHub.
-- Installing an engine downloads it: DuckDB from DuckDB's GitHub releases (checked against a SHA-256 the app carries), and, for dbt, uv from its GitHub releases.
+- Installing an engine downloads it from its publisher: DuckDB, llama.cpp, and uv (for dbt) from their GitHub releases, and the local assistant's model from Hugging Face.
+- Building a pipeline for Linux on Windows or macOS downloads DuckDB for Linux from DuckDB's GitHub releases.
 - A pipeline that needs a DuckDB extension downloads it from DuckDB's extension repository the first time.
 - A workspace with a git remote shows that remote's CI status in the top bar, read from GitHub or GitLab.
 - A pipeline, connection or setting reaches the systems it names: your databases, APIs, cloud storage, AI providers and servers.

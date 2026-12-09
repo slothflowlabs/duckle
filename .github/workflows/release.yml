@@ -410,7 +410,9 @@ jobs:
         with:
           name: unsigned-${{ matrix.asset }}
           path: _release/${{ matrix.asset }}
-          retention-days: 1
+          # Long enough to re-run a signing that waited too long for approval.
+          retention-days: 7
+          overwrite: true
 
   # Publish a software bill of materials with the release, so a deployment can
   # answer "does this version contain <crate>?" against the artifact it actually
@@ -483,7 +485,8 @@ jobs:
     # sums always match the published binaries even after a partial re-roll. Skip
     # on cancellation, and when signing was switched on and failed (not approved
     # in time, say): sums over the unsigned exes would let the draft look
-    # finished. Approve, then re-run the failed jobs, which runs this again.
+    # finished. Re-run the failed jobs and approve the NEW request it submits
+    # (approving the old one changes nothing); that runs this again.
     if: ${{ !cancelled() && needs.sign-windows.result != 'failure' }}
     runs-on: ubuntu-latest
     permissions:

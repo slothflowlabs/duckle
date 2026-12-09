@@ -225,7 +225,7 @@ Pick the binary for your OS from the [latest release](https://github.com/slothfl
 | **macOS** (Apple Silicon) | `Duckle-macos-arm64` | `chmod +x Duckle-macos-arm64 && ./Duckle-macos-arm64`. Right-click -> Open the first time to bypass Gatekeeper. |
 | **Linux** (x86_64) | `Duckle-linux-x64` | `chmod +x Duckle-linux-x64 && ./Duckle-linux-x64`. Requires WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian / Ubuntu) and a desktop session, X11 or Wayland with or without XWayland. On a server with no display, `./Duckle-linux-x64 serve` runs the scheduler and web console without a window. |
 
-**[Code signing policy](CODE_SIGNING_POLICY.md):** free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). The Windows downloads are signed from the first release after SignPath Foundation's certificate is issued; the policy says what is signed, who approves it, and what Duckle sends over the network.
+**[Code signing policy](CODE_SIGNING_POLICY.md):** Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). The Windows downloads are signed from the first release after SignPath Foundation's certificate is issued; the policy says what is signed, who approves it, and what Duckle sends over the network.
 
 The single-file binary above is all you need for **Build Pipeline** too: the headless runner is embedded into the app at build time, and exporting a pipeline produces ONE self-contained executable (the engine, the DuckDB CLI, any needed extensions, and the resolved pipeline are all inside that one file). Copy that single file to your server and run or schedule it - no separate runner download required.
 
