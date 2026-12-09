@@ -1390,9 +1390,12 @@ async fn seed_sample_workspace(app: tauri::AppHandle, workspace: String) -> Resu
     // blocks seeding (which would leave the new workspace on the blank default).
     let duckdb = resolve_duckdb_bin(&dir);
     let ws = std::path::PathBuf::from(&workspace);
-    tokio::task::spawn_blocking(move || samples::seed(&ws, &duckdb))
-        .await
-        .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || {
+        let bundled_mcp = || stage_mcp(&dir).ok().map(|(mcp, _runner)| mcp);
+        samples::seed_new_workspace(&ws, &duckdb, bundled_mcp, &samples::home_vars())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // ---- Legacy job import -------------------------------------------------

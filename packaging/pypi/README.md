@@ -116,7 +116,7 @@ Note: `validate` does not yet catch every missing required property, so a clean 
 
 <img src="https://raw.githubusercontent.com/slothflowlabs/duckle/main/docs/assets/pypi-demo-agent.svg" alt="Terminal: adding duckle as an MCP server via uvx, then an agent discovering Salesforce connectors, reading a component schema, creating a pipeline that compiles, and running it" width="660"/>
 
-The same package is an MCP server, so an AI agent gets a governed way to work with data instead of a shell. Point Claude Code, Claude Desktop or Cursor at it:
+The same package is an MCP server, so an AI agent gets a governed way to work with data instead of a shell. Point Claude Code, Claude Desktop, Cursor or GitHub Copilot at it:
 
 ```json
 { "mcpServers": { "duckle": { "command": "uvx", "args": ["duckle", "mcp"] } } }
@@ -129,6 +129,10 @@ claude mcp add duckle -- uvx duckle mcp
 ```
 
 That is the whole setup. No pip install, no PATH, no engine to configure: uv fetches the package and the DuckDB engine into a throwaway environment and the server finds it there. If you did `pip install duckle`, `"command": "duckle"`, `"args": ["mcp"]` works the same way.
+
+In GitHub Copilot CLI it is `copilot mcp add duckle -- uvx duckle mcp`, and the [MCP guide](https://github.com/slothflowlabs/duckle/blob/main/docs/current/mcp.md#github-copilot) covers VS Code and the Copilot cloud agent. `uvx duckle quickstart` also leaves a `.mcp.json` in its folder, so Copilot or Claude Code opened there finds the server with nothing to set up.
+
+<!-- mcp-name: io.github.slothflowlabs/duckle -->
 
 **19 tools**, including `list_components`, `get_component_schema`, `create_pipeline`, `validate_pipeline`, `run_pipeline`, `pipeline_lineage`, `trust_report` and `schema_drift`.
 

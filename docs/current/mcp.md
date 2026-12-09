@@ -70,6 +70,112 @@ Add to the client's `mcpServers` config:
 }
 ```
 
+### GitHub Copilot
+
+These start the server from PyPI with [uv](https://docs.astral.sh/uv/), which
+fetches Duckle and the DuckDB engine the first time. There is nothing else to
+install.
+
+**VS Code:**
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://insiders.vscode.dev/redirect/mcp/install?name=duckle&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22duckle%22%2C%22mcp%22%5D%7D)
+Opened on a Duckle workspace, Copilot also reads the workspace's own
+`.mcp.json` ([below](#a-workspaces-own-mcpjson)).
+
+**Copilot CLI:**
+
+```bash
+copilot mcp add duckle -- uvx duckle mcp
+```
+
+Started inside a Duckle workspace, the CLI also reads its `.mcp.json`.
+
+**Copilot cloud agent** (assign an issue to Copilot and it works in your
+repository): its environment has no uv by default, so add
+`.github/workflows/copilot-setup-steps.yml`. Copilot runs it before each
+session, and only a job named `copilot-setup-steps`:
+
+```yaml
+name: Copilot Setup Steps
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/copilot-setup-steps.yml]
+  pull_request:
+    paths: [.github/workflows/copilot-setup-steps.yml]
+jobs:
+  copilot-setup-steps:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uvx duckle --version   # fetch Duckle and DuckDB before the session starts
+```
+
+Then open the repository's **Settings**, and under "Code, planning, and
+automation" click **Copilot**, then **MCP servers**. Paste this into **MCP
+configuration** and click **Save MCP configuration**:
+
+```json
+{
+  "mcpServers": {
+    "duckle": {
+      "type": "local",
+      "command": "uvx",
+      "args": ["duckle", "mcp"],
+      "tools": [
+        "list_components", "get_component_schema", "list_workspace_files", "inspect_source",
+        "list_pipelines", "read_pipeline", "create_pipeline", "update_pipeline",
+        "validate_pipeline", "pipeline_lineage"
+      ]
+    }
+  }
+}
+```
+
+GitHub recommends naming the tools rather than allowing `"*"`. This list lets
+the agent find components and data, write pipelines and compile-check them; it
+does not run them, build artifacts or save connections. Add `run_pipeline` to
+let it run pipelines in its sandbox.
+
+**Visual Studio, JetBrains IDEs, Xcode and Eclipse:** add a local (stdio)
+server in Copilot's MCP settings, with the command `uvx` and the arguments
+`duckle mcp`.
+
+### A workspace's own .mcp.json
+
+A workspace the desktop app creates gets a `.mcp.json` at its root, naming the
+server the app bundles. A folder `duckle quickstart` sets up gets one that
+starts `uvx duckle mcp`. An agent opened on the folder (Copilot in VS Code,
+Copilot CLI, Claude Code) finds Duckle with nothing to configure; Claude Code
+asks before it starts a server a folder brings. The desktop app's file, on
+Windows:
+
+```json
+{
+  "mcpServers": {
+    "duckle": {
+      "type": "stdio",
+      "command": "${APPDATA}\\io.duckle.app\\engines\\mcp\\duckle-mcp.exe",
+      "args": [],
+      "env": {
+        "DUCKLE_WORKSPACE": ".",
+        "DUCKLE_DUCKDB_BIN": "${APPDATA}\\io.duckle.app\\engines\\duckdb\\duckdb.exe"
+      }
+    }
+  }
+}
+```
+
+- A path inside your home folder is written as `${APPDATA}`, `${USERPROFILE}`
+  or `${HOME}`, which these clients expand, so the file names no account. It
+  holds no secrets.
+- `DUCKLE_WORKSPACE` is `.`: the server works in the folder the agent was
+  opened in.
+- A folder that already has a `.mcp.json` keeps it: Duckle never replaces it.
+  To opt out, delete the file or its `duckle` entry.
+
 ---
 
 ## 3. Tools

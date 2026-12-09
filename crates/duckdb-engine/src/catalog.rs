@@ -946,7 +946,8 @@ const NOT_PIPELINES: [&str; 8] =
 /// this walk returns, and with these in it, saving a schedule or writing an
 /// owner made the catalog report itself out of date. Nothing about the graph
 /// had changed. Named here so both agree on what a pipeline file is.
-const NOT_PIPELINE_FILES: [&str; 7] = [
+/// `.mcp.json` is the config a new workspace gives the agents opened on it.
+const NOT_PIPELINE_FILES: [&str; 8] = [
     "owners.json",
     "alerts.json",
     "schedules.json",
@@ -954,6 +955,7 @@ const NOT_PIPELINE_FILES: [&str; 7] = [
     "duckle.json",
     "repository.json",
     "catalog.json",
+    ".mcp.json",
 ];
 
 /// Every candidate pipeline file in the workspace.
@@ -1589,7 +1591,7 @@ mod tests {
         let built = build_and_save(ws).unwrap();
         assert!(!is_stale(ws, &built));
 
-        for name in ["owners.json", "alerts.json", "schedules.json", "repository.json"] {
+        for name in ["owners.json", "alerts.json", "schedules.json", "repository.json", ".mcp.json"] {
             std::fs::write(ws.join(name), r#"{"written":"just now"}"#).unwrap();
             assert!(!is_stale(ws, &built), "writing {name} made the graph report itself stale");
         }

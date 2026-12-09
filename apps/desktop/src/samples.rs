@@ -8,7 +8,7 @@
 //! DuckDB / file-only; nothing needs a live database.
 
 use include_dir::{include_dir, Dir};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 // Embedded at compile time from the repo's examples/starter-workspace dir:
 // pipelines/<id>.pipeline.json, gen_samples.sql, repository.json, duckle.json.
@@ -116,6 +116,90 @@ fn generate_sample_data(ws: &Path, duckdb_bin: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// [`seed`] a new workspace, then give it a `.mcp.json` naming the app's
+/// bundled MCP server, so an agent opened on the folder finds it.
+/// `bundled_mcp` stages that server and returns its path; it is called only
+/// when the workspace was actually seeded, and None (a build without the
+/// server) skips the file. The file is best effort and never fails the seed.
+pub fn seed_new_workspace(
+    ws: &Path,
+    duckdb_bin: &Path,
+    bundled_mcp: impl FnOnce() -> Option<PathBuf>,
+    homes: &[(&str, PathBuf)],
+) -> Result<bool, String> {
+    let seeded = seed(ws, duckdb_bin)?;
+    if seeded {
+        if let Some(mcp) = bundled_mcp() {
+            let _ = write_mcp_config(ws, &mcp, duckdb_bin, homes);
+        }
+    }
+    Ok(seeded)
+}
+
+/// The environment variables holding this user's home folders, which the
+/// readers of `.mcp.json` expand as `${NAME}`.
+pub fn home_vars() -> Vec<(&'static str, PathBuf)> {
+    let names: &[&'static str] = if cfg!(windows) { &["APPDATA", "USERPROFILE"] } else { &["HOME"] };
+    names
+        .iter()
+        .filter_map(|name| {
+            std::env::var_os(name)
+                .filter(|v| !v.is_empty())
+                .map(|v| (*name, PathBuf::from(v)))
+        })
+        .collect()
+}
+
+/// `path` with the home folder that holds it written as `${NAME}`, so a file
+/// naming it carries no account name and still resolves for whoever opens the
+/// workspace next. The closest such folder is used; a path under none of them
+/// is written as it is.
+fn portable_path(path: &Path, homes: &[(&str, PathBuf)]) -> String {
+    homes
+        .iter()
+        .filter_map(|(name, home)| path.strip_prefix(home).ok().map(|rest| (*name, home, rest)))
+        .max_by_key(|(_, home, _)| home.components().count())
+        .map(|(name, _, rest)| format!("${{{name}}}{}{}", std::path::MAIN_SEPARATOR, rest.display()))
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+/// Give a new workspace a `.mcp.json`, so an agent opened on the folder (VS
+/// Code's Copilot, Copilot CLI, Claude Code) finds the app's own MCP server.
+/// A folder that already has one keeps it: that file is the user's own.
+/// Returns whether it wrote.
+pub fn write_mcp_config(ws: &Path, mcp: &Path, duckdb: &Path, homes: &[(&str, PathBuf)]) -> Result<bool, String> {
+    let config = serde_json::json!({
+        "mcpServers": {
+            "duckle": {
+                "type": "stdio",
+                "command": portable_path(mcp, homes),
+                // Claude Desktop drops an entry that has no args.
+                "args": [],
+                "env": {
+                    // Relative: the server runs in the folder the agent was
+                    // opened in, wherever the workspace is checked out.
+                    "DUCKLE_WORKSPACE": ".",
+                    "DUCKLE_DUCKDB_BIN": portable_path(duckdb, homes)
+                }
+            }
+        }
+    });
+    let text = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())? + "\n";
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(ws.join(".mcp.json"))
+    {
+        Ok(mut file) => {
+            use std::io::Write as _;
+            file.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+            Ok(true)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,5 +286,108 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    fn under(base: &Path, parts: &[&str]) -> PathBuf {
+        parts.iter().fold(base.to_path_buf(), |p, part| p.join(part))
+    }
+
+    fn fresh_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("duckle-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    // A new workspace gets a .mcp.json, so an agent opened on the folder (VS
+    // Code's Copilot, Copilot CLI, Claude Code) finds the app's own MCP server.
+    // Workspaces get committed, so the file must not carry the account name:
+    // the home folder is written as the variable that holds it, which those
+    // readers expand.
+    #[test]
+    fn a_new_workspace_gets_an_mcp_config_without_the_home_folder_in_it() {
+        let ws = fresh_dir("mcp-config");
+        let home = PathBuf::from(if cfg!(windows) { r"C:\Users\Some One\AppData\Roaming" } else { "/home/someone" });
+        let mcp = under(&home, &["io.duckle.app", "engines", "mcp", "duckle-mcp.exe"]);
+        let duckdb = under(&home, &["io.duckle.app", "engines", "duckdb", "duckdb.exe"]);
+
+        assert!(write_mcp_config(&ws, &mcp, &duckdb, &[("APPDATA", home.clone())]).unwrap());
+
+        let text = std::fs::read_to_string(ws.join(".mcp.json")).unwrap();
+        assert!(!text.contains("Some One") && !text.contains("someone"), "the home folder leaked: {text}");
+        let config: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let server = &config["mcpServers"]["duckle"];
+        let sep = std::path::MAIN_SEPARATOR;
+        assert_eq!(server["command"], format!("${{APPDATA}}{sep}io.duckle.app{sep}engines{sep}mcp{sep}duckle-mcp.exe"));
+        assert_eq!(
+            server["env"]["DUCKLE_DUCKDB_BIN"],
+            format!("${{APPDATA}}{sep}io.duckle.app{sep}engines{sep}duckdb{sep}duckdb.exe")
+        );
+        // Relative, so it is the folder the agent was opened in, wherever the
+        // workspace is checked out.
+        assert_eq!(server["env"]["DUCKLE_WORKSPACE"], ".");
+        // Claude Desktop drops an entry that has no args.
+        assert_eq!(server["args"], serde_json::json!([]));
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn the_workspaces_own_mcp_config_is_never_replaced() {
+        let ws = fresh_dir("mcp-config-kept");
+        let mine = "{\"mcpServers\": {\"other\": {\"command\": \"other-server\"}}}\n";
+        std::fs::write(ws.join(".mcp.json"), mine).unwrap();
+        let home = std::env::temp_dir();
+
+        let wrote = write_mcp_config(&ws, &home.join("duckle-mcp"), &home.join("duckdb"), &[("HOME", home.clone())]);
+
+        assert!(!wrote.unwrap());
+        assert_eq!(std::fs::read_to_string(ws.join(".mcp.json")).unwrap(), mine);
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn a_seeded_workspace_gets_the_bundled_servers_mcp_config() {
+        let ws = fresh_dir("seed-mcp");
+        let home = std::env::temp_dir();
+        let mcp = home.join("duckle-mcp");
+
+        let seeded = seed_new_workspace(&ws, &ws.join("no-such-duckdb"), || Some(mcp.clone()), &[("HOME", home.clone())]);
+
+        assert!(seeded.unwrap());
+        let config: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(ws.join(".mcp.json")).expect(".mcp.json written")).unwrap();
+        assert_eq!(config["mcpServers"]["duckle"]["command"], format!("${{HOME}}{}duckle-mcp", std::path::MAIN_SEPARATOR));
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    // Opening an existing workspace writes nothing into it, and does not
+    // stage the server either: staging rewrites a binary an agent may have
+    // running.
+    #[test]
+    fn an_existing_workspace_gets_no_mcp_config_and_stages_nothing() {
+        let ws = fresh_dir("seed-mcp-existing");
+        std::fs::write(ws.join("duckle.json"), "{}").unwrap();
+
+        let seeded = seed_new_workspace(&ws, &ws.join("no-such-duckdb"), || panic!("staged for an existing workspace"), &[]);
+
+        assert!(!seeded.unwrap());
+        assert!(!ws.join(".mcp.json").exists());
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    // On Windows APPDATA lies inside USERPROFILE. The closest one names the
+    // path, so it stays right where the roaming folder is redirected; a path
+    // under none of them is written as it is.
+    #[test]
+    fn the_closest_home_names_the_path_and_any_other_path_is_kept() {
+        let outer = PathBuf::from(if cfg!(windows) { r"C:\Users\Some One" } else { "/home/someone" });
+        let inner = under(&outer, &["AppData", "Roaming"]);
+        let homes = [("USERPROFILE", outer.clone()), ("APPDATA", inner.clone())];
+        let sep = std::path::MAIN_SEPARATOR;
+
+        assert_eq!(portable_path(&under(&inner, &["io.duckle.app", "duckle-mcp.exe"]), &homes), format!("${{APPDATA}}{sep}io.duckle.app{sep}duckle-mcp.exe"));
+        assert_eq!(portable_path(&under(&outer, &["tools", "duckdb.exe"]), &homes), format!("${{USERPROFILE}}{sep}tools{sep}duckdb.exe"));
+        let elsewhere = PathBuf::from(if cfg!(windows) { r"D:\tools\duckdb.exe" } else { "/opt/duckdb" });
+        assert_eq!(portable_path(&elsewhere, &homes), elsewhere.display().to_string());
     }
 }

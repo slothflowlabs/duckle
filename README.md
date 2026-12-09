@@ -4528,6 +4528,10 @@ For Claude Desktop, Cursor, or any other client, the same thing as config:
 
 `uvx duckle mcp` works because the package and the command are both named `duckle`, so there is no `--from` to remember. If you would rather install it, `pip install duckle` puts `duckle` on PATH and the same `duckle mcp` command applies.
 
+For **GitHub Copilot** in VS Code: [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://insiders.vscode.dev/redirect/mcp/install?name=duckle&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22duckle%22%2C%22mcp%22%5D%7D) In Copilot CLI, `copilot mcp add duckle -- uvx duckle mcp`. The [MCP guide](docs/current/mcp.md#github-copilot) also sets it up for the Copilot cloud agent, Visual Studio and JetBrains.
+
+A workspace the desktop app creates, and a folder `uvx duckle quickstart` makes, carries a `.mcp.json` naming Duckle's server, so Copilot in VS Code, Copilot CLI and Claude Code opened there find it with nothing to set up. A `.mcp.json` already in the folder is never replaced.
+
 Then ask the agent something like *"use duckle to list the available components"*. It can discover a real connector rather than guess one, compile-check a pipeline with `validate_pipeline` **before anything executes**, run it, and hand back column-level lineage. What it produces is the same JSON the canvas opens, so you can see what it built.
 
 ### Connect in one click

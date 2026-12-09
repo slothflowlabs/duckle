@@ -1237,6 +1237,41 @@ fn run_mcp() -> ExitCode {
     }
 }
 
+/// The `.mcp.json` a quickstart folder gets, so an agent opened there (VS
+/// Code's Copilot, Copilot CLI, Claude Code) finds Duckle's MCP server. It
+/// starts the server the way the docs give it, from PyPI through uvx, and
+/// points it at the folder it is started in rather than naming a path on
+/// this machine.
+fn quickstart_mcp_config() -> serde_json::Value {
+    serde_json::json!({
+        "mcpServers": {
+            "duckle": {
+                "type": "stdio",
+                "command": "uvx",
+                "args": ["duckle", "mcp"],
+                "env": { "DUCKLE_WORKSPACE": "." }
+            }
+        }
+    })
+}
+
+/// Write `config` as `<dir>/.mcp.json`, unless the folder already has one:
+/// that file is the user's own and is never replaced, not even by --force.
+/// Returns whether it wrote.
+fn write_mcp_config(dir: &Path, config: &serde_json::Value) -> std::io::Result<bool> {
+    use std::io::Write as _;
+    let text = serde_json::to_string_pretty(config).unwrap_or_default() + "\n";
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dir.join(".mcp.json"))
+    {
+        Ok(mut file) => file.write_all(text.as_bytes()).map(|_| true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// `quickstart` - scaffold a working pipeline, run it, and show the rows.
 ///
 /// Deliberately goes all the way to a result. The comparable onboarding
@@ -1326,6 +1361,11 @@ fn run_quickstart() -> ExitCode {
         return ExitCode::from(2);
     }
     println!("  created  {}", pipeline.display());
+    match write_mcp_config(Path::new("."), &quickstart_mcp_config()) {
+        Ok(true) => println!("  created  .mcp.json  (Duckle's MCP server, for Copilot, Claude Code and other agents)"),
+        Ok(false) => {}
+        Err(e) => eprintln!("duckle quickstart: .mcp.json not written: {e}"),
+    }
 
     // Run it by re-invoking this same executable, so what happens here is
     // exactly what the user gets when they run the command themselves.

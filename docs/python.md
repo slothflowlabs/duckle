@@ -298,6 +298,8 @@ The package is also an MCP server, so an agent can discover components, create a
 
 With the package installed, `"command": "duckle-mcp"` with no arguments works the same way.
 
+`duckle quickstart` also leaves a `.mcp.json` in its folder, so Copilot in VS Code, Copilot CLI and Claude Code opened there find the server. The [MCP guide](current/mcp.md#github-copilot) sets it up for GitHub Copilot, the cloud agent included.
+
 ## API reference
 
 ### Starting a pipeline

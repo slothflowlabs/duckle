@@ -1541,8 +1541,9 @@ fn t_list_workspace_files(args: &Value) -> Result<Value, String> {
                 }
                 continue;
             }
-            // The workspace's own description, not data.
-            if depth == 0 && matches!(name.as_str(), "duckle.json" | "repository.json" | "workspace.json") {
+            // The workspace's own description, and its config for the agents
+            // opened on it: not data.
+            if depth == 0 && matches!(name.as_str(), "duckle.json" | "repository.json" | "workspace.json" | ".mcp.json") {
                 continue;
             }
             let Some(format) = data_extension(&name) else { continue };
@@ -3359,6 +3360,20 @@ mod workspace_data_tools {
         let one = t_list_workspace_files(&json!({ "workspace": ws.to_string_lossy(), "limit": 1 })).unwrap();
         assert_eq!(one["count"], json!(1));
         assert_eq!(one["truncated"], json!(true));
+        let _ = std::fs::remove_dir_all(ws);
+    }
+
+    // A new workspace carries a .mcp.json for the agents opened on it. It
+    // describes the workspace, so it is not offered as data to build on.
+    #[test]
+    fn the_workspaces_mcp_config_is_not_listed_as_data() {
+        let ws = workspace();
+        std::fs::write(ws.join(".mcp.json"), "{\"mcpServers\": {}}").unwrap();
+
+        let out = t_list_workspace_files(&json!({ "workspace": ws.to_string_lossy() })).unwrap();
+
+        let paths: Vec<&str> = out["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+        assert_eq!(paths, ["data/orders.csv", "data/raw/events.jsonl.gz"], "{out}");
         let _ = std::fs::remove_dir_all(ws);
     }
 
