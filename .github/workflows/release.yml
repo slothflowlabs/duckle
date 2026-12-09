@@ -401,6 +401,17 @@ jobs:
           asset="${{ matrix.asset }}"
           gh release upload "$REL_TAG" "_release/$asset" --clobber
 
+      # The exe SignPath signs, kept as this run's own artifact, so the signing
+      # request shows the binary was built from source in this run (a SignPath
+      # Foundation condition). Only while signing is switched on.
+      - name: Keep the Windows exe for signing
+        if: ${{ runner.os == 'Windows' && vars.SIGNPATH_RELEASE_SIGNING == 'on' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-${{ matrix.asset }}
+          path: _release/${{ matrix.asset }}
+          retention-days: 1
+
   # Publish a software bill of materials with the release, so a deployment can
   # answer "does this version contain <crate>?" against the artifact it actually
   # installed, rather than against whatever the repository looks like today.
@@ -433,22 +444,47 @@ jobs:
           REL_TAG: ${{ github.event.inputs.release_tag || github.ref_name }}
         run: gh release upload "$REL_TAG" duckle-sbom.cdx.json --clobber
 
+  # Authenticode-sign the two Windows exes through SignPath, in this run, and
+  # replace the draft's with the signed ones before `checksums` takes sums and
+  # provenance over them. Off until the repository variable
+  # SIGNPATH_RELEASE_SIGNING is `on`, which waits for SignPath Foundation's
+  # release certificate: the test certificate's signature shows an untrusted
+  # publisher, worse for a user than none. One request per release, which waits
+  # for a person to approve it in SignPath.
+  sign-windows:
+    needs: [prepare-release, build]
+    if: ${{ vars.SIGNPATH_RELEASE_SIGNING == 'on' && needs.build.result == 'success' }}
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/sign-windows.yml
+    with:
+      release_tag: ${{ github.event.inputs.release_tag || github.ref_name }}
+      source: run
+      signing_policy: release-signing
+      publish: true
+    secrets: inherit
+
   # Publish SHA256SUMS.txt covering the 6 binaries so the in-app self-updater
   # can verify a downloaded build before swapping it in. Uploads are per-matrix
   # job, so checksums must be a separate job that pulls the finished assets back.
   checksums:
     name: Publish SHA256SUMS
     # capability-registry is named explicitly rather than relied on to finish
-    # first: it uploads an asset (#313) and SHA256SUMS must cover it.
-    needs: [build, capability-registry]
+    # first: it uploads an asset (#313) and SHA256SUMS must cover it. So is
+    # sign-windows: the sums must be of the SIGNED exes, or the updater would
+    # refuse every one.
+    needs: [build, capability-registry, sign-windows]
     # Run even when a build leg failed (issue #156). The successful legs still
     # re-upload their binaries via --clobber, so if this job is skipped the
     # published SHA256SUMS.txt keeps stale checksums for the changed binaries and
     # the in-app self-updater aborts every update with a checksum mismatch. It
     # re-downloads whatever is actually on the release and checksums that, so the
     # sums always match the published binaries even after a partial re-roll. Skip
-    # only on cancellation.
-    if: ${{ !cancelled() }}
+    # on cancellation, and when signing was switched on and failed (not approved
+    # in time, say): sums over the unsigned exes would let the draft look
+    # finished. Approve, then re-run the failed jobs, which runs this again.
+    if: ${{ !cancelled() && needs.sign-windows.result != 'failure' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

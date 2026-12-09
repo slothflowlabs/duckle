@@ -1,41 +1,42 @@
-# Authenticode-sign the Windows release assets through SignPath.
+# Authenticode-sign the two Windows release exes through SignPath.
 #
-# Deliberately NOT wired into `release` yet. The SignPath Foundation release
-# certificate is still CSR PENDING: the key lives in their HSM and the CA has
-# not issued the certificate, which is SignPath's side of the process, not ours.
-# The TEST certificate that is valid today is not publicly trusted, and a
-# test-signed exe presents a signature from an untrusted publisher - worse for a
-# user than an unsigned one. So this runs only when asked, and only replaces
-# release assets when explicitly told to.
+# Two ways in:
+#   - release.yml calls it (`source: run`) after its build matrix, once the
+#     repository variable SIGNPATH_RELEASE_SIGNING is `on`. The exes come from
+#     THIS run's build jobs, so the signing request shows SignPath that the
+#     binaries were built from source in the same run (a SignPath Foundation
+#     condition), and the signed exes replace the draft's before `checksums`
+#     takes SHA256SUMS.txt and the provenance attestation over them.
+#   - Run by hand (workflow_dispatch) on an existing release, to prove the
+#     setup with the TEST certificate: token, project, policy, artifact
+#     configuration, and signed bytes coming back. `publish` stays OFF for a
+#     test certificate: a test-signed exe presents an untrusted publisher,
+#     which is worse for a user than no signature.
 #
-# What it does prove, before the real certificate exists: the trusted build
-# system link, the artifact configuration, the API token, the artifact hand-off
-# and signed bytes coming back.
+# ONE REQUEST PER RELEASE. Both exes travel to SignPath in one zip (the
+# artifact upload's own archive) and come back in one, so a release needs one
+# approval. The zip exists only between this workflow and SignPath: what is
+# published is the two plain exes. The project's artifact configuration
+# matches it (a zip root, the two exes by name, product name and version locked
+# to the build's):
 #
-# WHEN THE RELEASE CERTIFICATE GOES VALID:
-#   1. call this from release.yml between `build` and `checksums`:
-#        sign-windows:
-#          needs: build
-#          uses: ./.github/workflows/sign-windows.yml
-#          with: { release_tag: "${{ needs.prepare-release.outputs.tag }}" }
-#          secrets: inherit
-#   2. add `sign-windows` to the `checksums` job's `needs`. SHA256SUMS.txt must
-#      cover the SIGNED bytes: the self-updater verifies the download against
-#      it, so sums taken before signing would reject every signed asset.
-#   3. note that `checksums` has `if: ${{ !cancelled() }}`, which runs even when
-#      a dependency FAILED - decide whether a failed signing should still
-#      publish sums, and tighten that condition if not.
+#   <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+#     <parameters>
+#       <parameter name="version" required="true" />
+#     </parameters>
+#     <zip-file>
+#       <pe-file-set product-name="Duckle" product-version="${version}" file-version="${version}">
+#         <include path="Duckle-windows-x64.exe" />
+#         <include path="Duckle-windows-arm64.exe" />
+#         <for-each>
+#           <authenticode-sign />
+#         </for-each>
+#       </pe-file-set>
+#     </zip-file>
+#   </artifact-configuration>
 #
-# ONE EXE PER SIGNING REQUEST, and nothing is ever zipped. The SignPath project's
-# artifact configuration is typed as a bare Portable Executable, which is exactly
-# what a release asset is, so the exe is handed over as-is: `upload-artifact`
-# gets `archive: false` and the matrix runs one request per architecture. That
-# input permits a single file only, which is why this is a matrix rather than one
-# request for both. No archive wrapper is introduced anywhere - not on the wire,
-# and not in a release.
-#
-# Publishing is a SEPARATE job that needs the whole matrix, so a release never
-# ends up with one architecture signed and the other not.
+# The release-signing policy needs a person to approve each request, so the
+# request waits up to five hours for one.
 #
 # Signing the outer exe does NOT sign the embedded sidecars: duckle-runner.exe,
 # duckle-mcp.exe, duckle-lance.exe and duckle-delta.exe are staged into apps/desktop/bin/ and
@@ -49,14 +50,14 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag whose Windows assets to sign'
+        description: 'Release tag whose Windows exes to sign'
         required: true
       signing_policy:
         description: 'SignPath signing policy slug'
         required: false
         default: 'test-signing'
       publish:
-        description: 'Replace the release assets with the signed ones (leave OFF for a test certificate)'
+        description: 'Replace the release exes with the signed ones (leave OFF for a test certificate)'
         type: boolean
         required: false
         default: false
@@ -65,6 +66,12 @@ on:
       release_tag:
         required: true
         type: string
+      # `run`: the exes this run's build jobs kept as artifacts. `release`: the
+      # exes already on the release.
+      source:
+        required: false
+        type: string
+        default: 'release'
       signing_policy:
         required: false
         type: string
@@ -80,38 +87,63 @@ on:
 jobs:
   sign:
     # Linux on purpose: the signing happens in SignPath's HSM, so nothing here
-    # needs Windows tooling, and this keeps the Node action off the
-    # windows-11-arm runner that the release matrix uses.
+    # needs Windows tooling.
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        asset: [Duckle-windows-x64.exe, Duckle-windows-arm64.exe]
+    # A release request waits for a person to approve it.
+    timeout-minutes: 330
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      REL_TAG: ${{ inputs.release_tag }}
     steps:
-      - name: Download the unsigned asset
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          REL_TAG: ${{ inputs.release_tag }}
-          ASSET: ${{ matrix.asset }}
+      - name: The version the exes carry
+        id: v
+        run: echo "version=${REL_TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Take the exes from this run's build
+        if: ${{ inputs.source == 'run' }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: unsigned-Duckle-windows-*
+          merge-multiple: true
+          path: unsigned
+
+      - name: Take the exes from the release
+        if: ${{ inputs.source != 'run' }}
         run: |
           set -e
           mkdir -p unsigned
-          gh release download "$REL_TAG" --pattern "$ASSET" --dir unsigned
-          # A silent empty download would sail through signing and prove nothing.
-          [ -f "unsigned/$ASSET" ] || { echo "::error::$ASSET is not on $REL_TAG"; exit 1; }
-          sha256sum "unsigned/$ASSET" | tee unsigned.sha256
+          gh release download "$REL_TAG" --pattern 'Duckle-windows-*.exe' --dir unsigned
 
-      # SignPath fetches the artifact from the GitHub API, so it has to be
-      # uploaded first. `archive: false` uploads the exe itself rather than a zip
-      # of it, so SignPath receives a Portable Executable and the project's
-      # artifact configuration has nothing to unwrap.
-      - name: Upload it for SignPath to fetch
+      # Exactly the two the artifact configuration names: a missing one would
+      # fail at SignPath with less to go on, and an extra one has no business
+      # being signed.
+      - name: Check both are here, and record what they were
+        run: |
+          set -e
+          ls -l unsigned
+          have=$(find unsigned -type f | wc -l)
+          [ "$have" -eq 2 ] || { echo "::error::expected the 2 Windows exes, got $have"; exit 1; }
+          for a in Duckle-windows-x64.exe Duckle-windows-arm64.exe; do
+            [ -f "unsigned/$a" ] || { echo "::error::$a is missing"; exit 1; }
+          done
+          (cd unsigned && sha256sum Duckle-windows-x64.exe Duckle-windows-arm64.exe) | tee unsigned.sha256
+
+      # SignPath fetches the artifact from the GitHub API, so it is uploaded
+      # first. The upload's own zip is the envelope: both exes at its root, as
+      # the artifact configuration names them.
+      - name: Upload both for SignPath to fetch
         id: unsigned
         uses: actions/upload-artifact@v7
         with:
-          name: duckle-unsigned-${{ matrix.asset }}
-          path: unsigned/${{ matrix.asset }}
-          archive: false
+          name: duckle-windows-unsigned
+          path: |
+            unsigned/Duckle-windows-x64.exe
+            unsigned/Duckle-windows-arm64.exe
+          retention-days: 1
 
       - name: Submit signing request
         uses: signpath/github-action-submit-signing-request@v3
@@ -124,67 +156,126 @@ jobs:
           signing-policy-slug: '${{ inputs.signing_policy }}'
           github-artifact-id: '${{ steps.unsigned.outputs.artifact-id }}'
           wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 18000
           output-artifact-directory: 'signed'
-          # What comes back is a signed exe, not an archive, so there is nothing
-          # to extract and an extraction step could only misread it.
-          skip-decompress: true
+          # The artifact configuration locks product version and file version to this.
+          parameters: |
+            version: ${{ toJSON(steps.v.outputs.version) }}
 
-      - name: Check the bytes actually came back signed
-        env:
-          ASSET: ${{ matrix.asset }}
+      - name: Check both came back, and changed
         run: |
           set -e
-          ls -l signed
-          # Count first: a glob or a loop over an empty directory exits 0, so a
-          # request that returned nothing would otherwise report success.
-          have=$(find signed -type f | wc -l)
-          [ "$have" -eq 1 ] || { echo "::error::expected 1 signed file, got $have"; exit 1; }
-          f=$(find signed -type f)
-          before=$(cut -d' ' -f1 unsigned.sha256)
-          after=$(sha256sum "$f" | cut -d' ' -f1)
-          if [ "$before" = "$after" ]; then
-            echo "::error::$ASSET came back byte-identical, so nothing was signed"
-            exit 1
-          fi
-          echo "ok: $ASSET changed ($before -> $after)"
-          # SignPath names the file it returns; the release asset name is ours.
+          ls -lR signed
           mkdir -p out
-          mv "$f" "out/$ASSET"
+          for a in Duckle-windows-x64.exe Duckle-windows-arm64.exe; do
+            # Count first: a loop over an empty result exits 0, so a request
+            # that returned nothing would otherwise report success.
+            n=$(find signed -type f -name "$a" | wc -l)
+            [ "$n" -eq 1 ] || { echo "::error::expected $a back once, got $n"; exit 1; }
+            f=$(find signed -type f -name "$a")
+            # sha256sum marks a name `*` in binary mode, which some builds use.
+            before=$(awk -v a="$a" '{ n = $2; sub(/^\*/, "", n) } n == a { print $1 }' unsigned.sha256)
+            [ -n "$before" ] || { echo "::error::no recorded hash for $a"; exit 1; }
+            after=$(sha256sum "$f" | cut -d' ' -f1)
+            if [ "$before" = "$after" ]; then
+              echo "::error::$a came back byte-identical, so nothing was signed"
+              exit 1
+            fi
+            echo "ok: $a changed ($before -> $after)"
+            mv "$f" "out/$a"
+          done
 
-      - name: Keep the signed asset as a build artifact
+      - name: Keep the signed exes as a build artifact
         uses: actions/upload-artifact@v7
         with:
-          name: duckle-signed-${{ matrix.asset }}
-          path: out/${{ matrix.asset }}
-          archive: false
+          name: duckle-windows-signed
+          path: |
+            out/Duckle-windows-x64.exe
+            out/Duckle-windows-arm64.exe
+          retention-days: 3
 
-  # Off by default from the dispatch form: a test-signed asset must never reach a
-  # release, because an untrusted publisher signature is worse for a user than no
-  # signature at all. `needs: sign` covers the whole matrix, so a release is never
-  # left with one architecture signed and the other not.
-  publish:
+  # Windows reads the signatures the way a user's machine will. A test-signed
+  # exe chains to SignPath's test root, which no machine trusts, so a test run
+  # checks the signer; a release run needs a valid signature from SignPath
+  # Foundation.
+  verify:
     needs: sign
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: duckle-windows-signed
+          path: signed
+
+      - name: Read the Authenticode signatures
+        shell: pwsh
+        env:
+          POLICY: ${{ inputs.signing_policy }}
+        run: |
+          $fail = $false
+          foreach ($a in 'Duckle-windows-x64.exe', 'Duckle-windows-arm64.exe') {
+            $s = Get-AuthenticodeSignature "signed/$a"
+            $signer = $s.SignerCertificate.Subject
+            $stamp = $s.TimeStamperCertificate.Subject
+            "{0}: status {1}; signer {2}; timestamp {3}" -f $a, $s.Status, $signer, $stamp
+            if (-not $s.SignerCertificate) {
+              "::error::$a carries no signature"; $fail = $true; continue
+            }
+            if ($env:POLICY -eq 'release-signing') {
+              if ($s.Status -ne 'Valid' -or $signer -notlike '*SignPath Foundation*') {
+                "::error::$a is not validly signed by SignPath Foundation"; $fail = $true
+              }
+            } elseif ($signer -notlike "*Test certificate for 'Duckle*") {
+              "::error::$a is not signed by the project's test certificate"; $fail = $true
+            }
+          }
+          if ($fail) { exit 1 }
+
+  # Off by default from the dispatch form: a test-signed exe must never reach a
+  # release. It needs both jobs, so a release never ends up with one exe signed
+  # and the other not, or with a signature Windows would not accept.
+  publish:
+    needs: [sign, verify]
     if: ${{ inputs.publish }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      REL_TAG: ${{ inputs.release_tag }}
     steps:
-      - name: Collect the signed assets
-        uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8
         with:
-          pattern: duckle-signed-*
-          merge-multiple: true
+          name: duckle-windows-signed
           path: signed
 
-      - name: Replace the release assets with the signed ones
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          REL_TAG: ${{ inputs.release_tag }}
+      - name: Replace the release exes with the signed ones
         run: |
           set -e
           have=$(find signed -type f -name '*.exe' | wc -l)
-          [ "$have" -eq 2 ] || { echo "::error::expected 2 signed exe, got $have"; exit 1; }
-          for f in signed/*.exe; do
-            gh release upload "$REL_TAG" "$f" --clobber
+          [ "$have" -eq 2 ] || { echo "::error::expected 2 signed exes, got $have"; exit 1; }
+          for a in Duckle-windows-x64.exe Duckle-windows-arm64.exe; do
+            gh release upload "$REL_TAG" "signed/$a" --clobber
           done
+
+      # The in-app updater checks a download against SHA256SUMS.txt, so sums
+      # taken over the unsigned exes would refuse every signed one. Within a
+      # release run, `checksums` takes them afresh after this; run by hand on a
+      # release that already has sums, they are corrected here.
+      - name: Bring SHA256SUMS.txt up to date, if the release has one
+        run: |
+          set -e
+          if ! gh release download "$REL_TAG" --pattern SHA256SUMS.txt --dir sums 2>/dev/null; then
+            echo "no SHA256SUMS.txt on $REL_TAG yet; the release run's checksums job writes it"
+            exit 0
+          fi
+          for a in Duckle-windows-x64.exe Duckle-windows-arm64.exe; do
+            h=$(sha256sum "signed/$a" | cut -d' ' -f1)
+            awk -v a="$a" -v h="$h" '{ n = $2; sub(/^\*/, "", n) } n == a { print h "  " a; next } { print }' sums/SHA256SUMS.txt > sums/next
+            mv sums/next sums/SHA256SUMS.txt
+          done
+          cat sums/SHA256SUMS.txt
+          gh release upload "$REL_TAG" sums/SHA256SUMS.txt --clobber
