@@ -18,6 +18,7 @@ import unittest
 from unittest import mock
 
 import duckle
+from duckle import col
 
 
 def props_of(pipeline, index=-1):
@@ -189,6 +190,36 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_explicit_workspace_wins(self):
         self.assertEqual(duckle.Pipeline(workspace="/tmp/ws").workspace, "/tmp/ws")
+
+
+class ColumnNameTests(unittest.TestCase):
+    """How `col` spells a column, so the engine's compiler reads it back as one.
+
+    The compiler takes a bare identifier or a backtick-quoted name. A name with
+    a space used to be written bare, so `col["order id"] > 1` became
+    `(order id > 1)` and the filter failed to compile with "expected ')'".
+    """
+
+    def test_an_identifier_stays_bare(self):
+        self.assertEqual(str(col.amount), "amount")
+        self.assertEqual(str(col["amount"]), "amount")
+
+    def test_any_other_name_is_backticked(self):
+        self.assertEqual(str(col["order id"]), "`order id`")
+        self.assertEqual(str(col["2024"]), "`2024`")
+        self.assertEqual(str(col["café"]), "`café`")
+
+    def test_a_word_the_language_reserves_is_backticked(self):
+        for word in ("None", "True", "in", "lambda"):
+            with self.subTest(word=word):
+                self.assertEqual(str(col[word]), "`{}`".format(word))
+
+    def test_a_backtick_in_a_name_is_doubled(self):
+        self.assertEqual(str(col["a`b"]), "`a``b`")
+
+    def test_a_quoted_name_reaches_the_filter_intact(self):
+        pipeline = duckle.read_csv("in.csv").where(col["order id"] > 1)
+        self.assertEqual(props_of(pipeline)["predicate"]["expr"], "(`order id` > 1)")
 
 
 if __name__ == "__main__":

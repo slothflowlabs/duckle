@@ -24,12 +24,32 @@ Note the operator spellings. Python cannot overload `and` / `or` / `not`, so
 must parenthesise each side. If that reads badly, write a string instead - it
 compiles to exactly the same SQL.
 
+A column whose name is not an identifier, such as "order id", is written
+`col["order id"]`, or in a string with backticks, the way pandas' query()
+quotes one: "`order id` > 1".
+
 Nothing here evaluates data. An expression is a small tree that renders to a
 Python-expression string, which the engine compiles to vectorized SQL at plan
 time.
 """
 
+import keyword
+import re
+
 __all__ = ["Expr", "col", "lit", "when"]
+
+# A name the engine's compiler reads as a column without quoting. Anything
+# else, and any Python keyword, is backtick-quoted, which it always reads as a
+# column.
+_BARE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+
+
+def _column(name):
+    """Spell a column name so the compiler reads it back as that column."""
+    name = str(name)
+    if _BARE.match(name) and not keyword.iskeyword(name):
+        return name
+    return "`" + name.replace("`", "``") + "`"
 
 
 def _render(value):
@@ -171,10 +191,10 @@ class _ColFactory:
     def __getattr__(self, name):
         if name.startswith("__"):
             raise AttributeError(name)
-        return Expr(name)
+        return Expr(_column(name))
 
     def __getitem__(self, name):
-        return Expr(str(name))
+        return Expr(_column(name))
 
 
 col = _ColFactory()

@@ -24,6 +24,8 @@ use std::fmt::Write as _;
 #[derive(Debug, Clone, PartialEq)]
 enum Tok {
     Name(String),
+    /// A backtick-quoted name: always a column, whatever it spells.
+    QuotedName(String),
     Num(String),
     Str(String),
     FString(String),
@@ -146,6 +148,37 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, CompileError> {
                 return err("unterminated string literal");
             }
             out.push(Tok::Str(s));
+            i = j;
+            continue;
+        }
+        if c == '`' {
+            // A column whose name is not an identifier - `order id`,
+            // `2024 sales`, `None` - quoted the way pandas' query() quotes
+            // one. A backtick inside the name is written twice.
+            let mut j = i + 1;
+            let mut s = String::new();
+            let mut closed = false;
+            while j < b.len() {
+                if b[j] == '`' {
+                    if j + 1 < b.len() && b[j + 1] == '`' {
+                        s.push('`');
+                        j += 2;
+                        continue;
+                    }
+                    closed = true;
+                    j += 1;
+                    break;
+                }
+                s.push(b[j]);
+                j += 1;
+            }
+            if !closed {
+                return err("unterminated `quoted` column name");
+            }
+            if s.is_empty() {
+                return err("empty `` column name");
+            }
+            out.push(Tok::QuotedName(s));
             i = j;
             continue;
         }
@@ -455,6 +488,7 @@ impl Parser {
             Tok::Num(n) => Ok(Ast::Num(n)),
             Tok::Str(s) => Ok(Ast::Str(s)),
             Tok::FString(s) => self.parse_fstring(&s),
+            Tok::QuotedName(n) => Ok(Ast::Col(n)),
             Tok::Name(n) => match n.as_str() {
                 "True" => Ok(Ast::Bool(true)),
                 "False" => Ok(Ast::Bool(false)),
@@ -911,6 +945,29 @@ mod tests {
     #[test]
     fn column_names_are_quoted_so_keywords_and_spaces_survive() {
         assert_eq!(ok("select + 1"), r#"("select" + 1)"#);
+    }
+
+    #[test]
+    fn a_backticked_name_is_a_column_whatever_it_holds() {
+        // A header like "order id" cannot be written as a bare name, so it is
+        // quoted the way pandas' query() quotes one.
+        assert_eq!(ok("`order id` > 1"), r#"("order id" > 1)"#);
+        assert_eq!(ok("`2024 sales` * 2"), r#"("2024 sales" * 2)"#);
+        assert_eq!(ok("`first name`.upper()"), r#"upper("first name")"#);
+        assert_eq!(ok("f'{`first name`}!'"), r#"concat("first name", '!')"#);
+        // A quoted word is a column, never the literal or keyword it spells.
+        assert_eq!(ok("`None` is None"), r#"("None" IS NULL)"#);
+        assert_eq!(ok("`lambda` + 1"), r#"("lambda" + 1)"#);
+        // A backtick inside the name is written twice; a double quote inside
+        // it is escaped for SQL like any other column name.
+        assert_eq!(ok("`say ``hi```"), r#""say `hi`""#);
+        assert_eq!(ok(r#"`a"b` == 1"#), r#"("a""b" = 1)"#);
+    }
+
+    #[test]
+    fn an_unclosed_or_empty_backtick_is_refused_by_name() {
+        assert!(bad("`order id > 1").contains("unterminated"));
+        assert!(bad("`` > 1").contains("empty"));
     }
 
     #[test]
