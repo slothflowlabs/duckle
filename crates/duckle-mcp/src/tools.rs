@@ -1052,6 +1052,7 @@ fn t_create_pipeline(args: &Value) -> Result<Value, String> {
         .map(String::from)
         .or_else(|| obj.get("id").and_then(|v| v.as_str()).map(String::from))
         .unwrap_or_else(|| gen_id("p"));
+    plain_id(&id)?;
     obj.insert("id".to_string(), json!(id));
     let full = Value::Object(obj);
 
@@ -1211,7 +1212,7 @@ fn t_update_pipeline(args: &Value) -> Result<Value, String> {
     let path: std::path::PathBuf = if let Some(p) = arg_str(args, "path") {
         std::path::PathBuf::from(p)
     } else if let (Some(ws), Some(id)) = (workspace, id) {
-        std::path::Path::new(ws).join("pipelines").join(format!("{id}.json"))
+        std::path::Path::new(ws).join("pipelines").join(format!("{}.json", plain_id(id)?))
     } else {
         return Err("provide 'path', or 'workspace' + 'id'".to_string());
     };
@@ -2304,6 +2305,20 @@ fn gen_id(prefix: &str) -> String {
     format!("{}_{}_{}", prefix, std::process::id(), n)
 }
 
+/// A pipeline id is the stem of the file it is saved as, inside pipelines/.
+/// One that is a path (a separator, `..`, a drive or a root) would put that
+/// file wherever the server can write, so it is refused rather than cleaned:
+/// cleaning would quietly save the pipeline under another id.
+fn plain_id(id: &str) -> Result<&str, String> {
+    let plain = !id.contains(['/', '\\'])
+        && std::path::Path::new(id).file_name() == Some(std::ffi::OsStr::new(id));
+    if plain {
+        Ok(id)
+    } else {
+        Err(format!("id {id:?} is not a plain name: a pipeline is saved as pipelines/<id>.json"))
+    }
+}
+
 fn sanitize_filename(name: &str) -> String {
     let mut out = String::new();
     let mut prev_us = false;
@@ -3238,6 +3253,52 @@ mod secret_masking {
             on_disk.contains("Pw-typed-1"),
             "the real password was replaced: {on_disk}"
         );
+    }
+
+    /// A pipeline's id is the file it is saved as, inside pipelines/. An id
+    /// that is a path would write that file, holding whatever keys the object
+    /// carries, wherever the server can write.
+    #[test]
+    fn an_id_that_is_a_path_is_refused_and_nothing_is_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().join("ws");
+        std::fs::create_dir_all(ws.join("pipelines")).unwrap();
+        let w = ws.to_string_lossy().to_string();
+        let pipeline = json!({ "nodes": [], "edges": [] });
+        // What update_pipeline would read and rewrite through "../victim".
+        let victim = ws.join("victim.json");
+        std::fs::write(&victim, "{\"nodes\": [], \"edges\": []}").unwrap();
+        let absolute = tmp.path().join("abs").to_string_lossy().to_string();
+
+        for id in ["../escaped", "../../escaped", "../victim", "sub/escaped", r"sub\escaped", "..", absolute.as_str()] {
+            let err = t_create_pipeline(&json!({
+                "workspace": w, "name": "x", "id": id, "pipeline": pipeline, "validate": false
+            }))
+            .expect_err(&format!("id {id:?} was written"));
+            assert!(err.contains("plain name"), "{err}");
+
+            let mut own = pipeline.clone();
+            own["id"] = json!(id);
+            let err = t_create_pipeline(&json!({ "workspace": w, "name": "x", "pipeline": own, "validate": false }))
+                .expect_err(&format!("the pipeline's own id {id:?} was written"));
+            assert!(err.contains("plain name"), "{err}");
+
+            let err = t_update_pipeline(&json!({
+                "workspace": w, "id": id, "patch": { "nodes": [], "note": "x" }, "validate": false
+            }))
+            .expect_err(&format!("update through {id:?} was written"));
+            assert!(err.contains("plain name"), "{err}");
+        }
+        assert!(!ws.join("escaped.json").exists() && !tmp.path().join("escaped.json").exists());
+        assert!(!tmp.path().join("abs.json").exists());
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "{\"nodes\": [], \"edges\": []}");
+
+        // A plain id is saved where it always was.
+        t_create_pipeline(&json!({
+            "workspace": w, "name": "x", "id": "orders_daily", "pipeline": pipeline, "validate": false
+        }))
+        .unwrap();
+        assert!(ws.join("pipelines").join("orders_daily.json").exists());
     }
 }
 
