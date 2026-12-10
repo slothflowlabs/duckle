@@ -8,11 +8,11 @@ Duckle is a lightweight desktop app that runs entirely on your local machine. Be
 
 Download the application package for your operating system:
 
-* **Windows**: Run the `Duckle-windows-x64.exe` setup helper. 
-  * *Unsigned App Warning*: Windows SmartScreen may block launch. Click **"More info"** and then select **"Run anyway"**.
-* **macOS**: Extract and open `Duckle-macos-arm64` (for Apple Silicon) or the Intel version.
-  * *Gatekeeper Bypass*: Right-click the app icon in Finder and select **"Open"** to bypass security alerts.
-* **Linux**: Ensure WebKitGTK (`libwebkit2gtk-4.1-0`) is installed on your package manager, then run `chmod +x Duckle-linux-x64 && ./Duckle-linux-x64`.
+* **Windows**: Double-click `Duckle-windows-x64.exe` (`Duckle-windows-arm64.exe` on Arm). It is the app itself, with nothing to install.
+  * *Unsigned App Warning*: Windows SmartScreen may block launch. Click **"More info"** and then select **"Run anyway"**. **Smart App Control** has no "Run anyway": see [Troubleshooting](../../README.md#troubleshooting).
+* **macOS**: In Terminal, run `chmod +x Duckle-macos-arm64 && ./Duckle-macos-arm64` (Apple Silicon; the Intel build is `Duckle-macos-x64`).
+  * *Unsigned App Warning*: the first time, macOS says it could not verify the app. Open **System Settings > Privacy & Security**, scroll down, click **Open Anyway**, then **Open** when the warning comes back. Or clear the download's quarantine flag first: `xattr -d com.apple.quarantine Duckle-macos-arm64`. Right-click > **Open** no longer does this since macOS 15.
+* **Linux**: Ensure WebKitGTK (`libwebkit2gtk-4.1-0`) is installed on your package manager, then run `chmod +x Duckle-linux-x64 && ./Duckle-linux-x64` (`Duckle-linux-arm64` on Arm).
 
 ---
 
