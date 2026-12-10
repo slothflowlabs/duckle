@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Duckle Documentation: open, single-engine DuckDB ETL</title>
+<meta name="description" content="Duckle documentation: getting started, the 446-component reference, integrations, the Duckie AI assistant, scheduling, the MCP server, and server deployment." />
+<meta name="keywords" content="visual ETL tool, DuckDB ETL, open source ETL, ELT tool, code-first ETL, Python ETL, ETL for AI agents, MCP ETL, data pipeline builder, dbt GUI, dbt on DuckDB, DuckLake, Quack DuckDB, no-code data pipeline, Fivetran alternative, Airbyte alternative, Talend alternative, dlt alternative, self-hosted ETL, local-first ETL" />
+<link rel="icon" href="../assets/img/duckle-mark.v4.svg" />
+<!-- v3:head -->
+<link rel="preload" href="../assets/fonts/anybody-wide.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="../assets/fonts/outfit-var.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="stylesheet" href="../assets/css/v3.css" />
+<script>(function(){var d=document.documentElement;d.setAttribute("data-theme","dark");if(!(window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches))d.classList.add("motion")})();</script>
+<!-- /v3:head -->
+<link rel="canonical" href="https://duckle.org/docs/index.html" />
+<meta name="robots" content="index, follow" />
+<meta name="author" content="Duckle" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Duckle" />
+<meta property="og:url" content="https://duckle.org/docs/index.html" />
+<meta property="og:title" content="Duckle Documentation: open, single-engine DuckDB ETL" />
+<meta property="og:description" content="Duckle documentation: getting started, the 446-component reference, integrations, the Duckie AI assistant, scheduling, the MCP server, and server deployment." />
+<meta property="og:image" content="https://duckle.org/assets/img/og-card.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:url" content="https://duckle.org/docs/index.html" />
+<meta name="twitter:title" content="Duckle Documentation: open, single-engine DuckDB ETL" />
+<meta name="twitter:description" content="Duckle documentation: getting started, the 446-component reference, integrations, the Duckie AI assistant, scheduling, the MCP server, and server deployment." />
+<meta name="twitter:image" content="https://duckle.org/assets/img/og-card.png" />
+<meta name="theme-color" content="#07090f" />
+<link rel="apple-touch-icon" href="../assets/img/duckle-mark.v4.svg" />
+<link rel="manifest" href="../site.webmanifest" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Home",
+      "item": "https://duckle.org/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Docs",
+      "item": "https://duckle.org/docs/index.html"
+    }
+  ]
+}
+</script>
+</head>
+<body>
+
+<!-- v3:header -->
+<a class="skip" href="#main">Skip to content</a>
+<div class="loadbar" aria-hidden="true"></div>
+<header class="nav" id="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html" aria-label="Duckle home"><img src="../assets/img/duckle-mark.v4.svg" alt="" width="46" height="46" /><span>Duckle</span></a>
+    <a class="tab js-cloud" href="../index.html#cloud" aria-label="Try Duckle Cloud free for 90 days"><span>Try</span><span>Cloud</span><span>Free</span></a>
+    <button class="burger" id="menuBtn" type="button" aria-label="Open the menu" aria-controls="menu" aria-expanded="false"><i></i><i></i><i></i></button>
+  </div>
+</header>
+<div class="menu" id="menu">
+  <nav class="menu-big" aria-label="Main">
+    <a href="../index.html" style="--i:0">Home</a>
+    <a href="../use-cases.html" style="--i:1">Use cases</a>
+    <a href="../connectors/index.html" style="--i:2">Connectors</a>
+    <a href="../deploy.html" style="--i:3">Deploy</a>
+    <a href="../docs/index.html" style="--i:4">Docs</a>
+    <a href="https://github.com/slothflowlabs/duckle/releases/latest" target="_blank" rel="noopener" style="--i:5">Download</a>
+  </nav>
+  <div class="menu-small"><a href="https://github.com/slothflowlabs/duckle/blob/main/docs/python.md" target="_blank" rel="noopener">Python API</a><a href="../docs/ai-duckie.html">Duckie AI</a><a href="../docs/components.html">Components</a><a href="../docs/automation.html">Automation and MCP</a><a href="../docs/integrations.html">Integrations</a><a href="../docs/learn.html">Learn</a><a href="../learn.html">Interactive course</a><a href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/slothflowlabs/duckle/releases" target="_blank" rel="noopener">Releases</a><a href="#contact" class="js-contact">Contact</a></div>
+</div>
+<div class="fly" id="fly" aria-hidden="true" hidden>
+  <div class="fly-in">
+    <button class="fly-x" type="button" tabindex="-1" title="Stop the banner">&times;</button>
+    <a class="fly-go js-cloud" href="../index.html#cloud" tabindex="-1"><span class="fly-banner">Duckle Cloud is coming <i>&#10033;</i> Sign up for a free 90-day trial <b>&rarr;</b></span><span class="fly-rope"></span><img class="fly-cloud" src="../assets/img/cloud.svg" alt="" width="124" height="80" /></a>
+  </div>
+</div>
+<!-- /v3:header -->
+
+<div id="main" class="wrap section">
+  <div class="docs-shell">
+    <aside class="docs-side">
+      <h4>Getting started</h4>
+      <a href="index.html">Overview</a>
+      <a href="getting-started.html">Install &amp; quickstart</a>
+      <a href="getting-started.html#first-pipeline">Your first pipeline</a>
+      <h4>Reference</h4>
+      <a href="components.html">Component reference</a>
+      <a href="integrations.html">Integrations directory</a>
+      <h4>Guides</h4>
+      <a href="ai-duckie.html">Duckie AI &amp; AI transforms</a>
+      <a href="automation.html">Scheduling, MCP &amp; deploy</a>
+      <a href="learn.html">Learn hub</a>
+      <a href="../use-cases.html">Use cases</a>
+      <h4>Project</h4>
+      <a href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/slothflowlabs/duckle/releases" target="_blank" rel="noopener">Releases</a>
+    </aside>
+
+    <main class="docs-main">
+      <span class="eyebrow">Documentation</span>
+      <h1>Duckle docs</h1>
+      <p class="lead">Duckle is the open, single-engine ETL / ELT stack. Write a pipeline in Python, wire it from connectors, or draw it on a canvas, run it at native speed on DuckDB, and ship it as plain files. This is everything you need to go from download to a scheduled production pipeline.</p>
+
+      <div class="note"><b>New here?</b> Start with <a href="getting-started.html">Install &amp; quickstart</a> - you will have a pipeline running in about a minute.</div>
+
+      <h2>Explore</h2>
+      <div class="grid cols-2" style="margin-top:18px;">
+        <a class="card" href="getting-started.html"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m13 2-3 7h6l-3 7"/><path d="M5 13a7 7 0 0 0 14 0"/></svg></span><h3>Getting started</h3><p>Download, install the DuckDB engine on first launch, and build + run your first source &rarr; transform &rarr; sink pipeline.</p></a>
+        <a class="card src" href="components.html"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></span><h3>Component reference</h3><p>All 446 components: 147 sources, 145 transforms, 91 sinks, 31 quality validators, 25 control-flow nodes, 7 code runners.</p></a>
+        <a class="card" href="integrations.html"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6M15 2v6M7 8h10v3a5 5 0 0 1-10 0z"/><path d="M12 16v6"/></svg></span><h3>Integrations directory</h3><p>Every connector by category - files, databases, warehouses, object stores, streaming, SaaS, NoSQL and vector DBs.</p></a>
+        <a class="card xf" href="ai-duckie.html"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="12" rx="2"/><path d="M12 7V4M9 13h.01M15 13h.01"/></svg></span><h3>Duckie AI</h3><p>The on-device assistant, the six AI transforms, and how to clean data before it reaches your models.</p></a>
+        <a class="card snk" href="automation.html"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.82 1.17V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 3.6 15H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 11 3.09V3a2 2 0 1 1 4 0v.09A1.65 1.65 0 0 0 19.4 9z"/></svg></span><h3>Scheduling, MCP &amp; deploy</h3><p>Cron / interval / file-watch schedules, the MCP server for Claude and other LLMs, connections, contexts, and headless server deployment.</p></a>
+        <a class="card" href="learn.html"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></span><h3>Learn hub</h3><p>Concepts and guides: ETL vs ELT, change data capture, local-first architecture, RAG, and migration from other tools.</p></a>
+      </div>
+
+      <h2>What is Duckle?</h2>
+      <p>A visual data pipeline studio that runs on your laptop. Drag sources, transforms, validators and sinks onto a canvas, wire them, and press <b>Run</b>. Duckle compiles the graph to SQL and executes it through DuckDB - a real columnar engine - with live previews, generated SQL on every node, and zero hidden state.</p>
+      <ul>
+        <li><b>An AI assistant in the box.</b> Describe a pipeline in English; Duckie writes the JSON and drops it on the canvas. The model runs locally - no API key, no telemetry.</li>
+        <li><b>441 components ready to run at install time.</b> Files, lakehouses, SQL databases, warehouses, NoSQL, vector DBs, streaming brokers, SaaS APIs, FTP and IMAP - working today.</li>
+        <li><b>Dives and dashboards.</b> Turn a pipeline result into a local-first, live-querying view and a multi-chart dashboard; ask a plain-language question and AI generates the chart; export a self-contained HTML file or open a standalone share page.</li>
+        <li><b>Run visibility you can trust.</b> Column lineage per node traces each output column back to its source columns, and a failed stage reports the exact compiled SQL and the DuckDB message in the Run view and the NDJSON log.</li>
+        <li><b>Safer loads.</b> Database sinks validate before insert and route rows that do not match the declared types to a dead-letter file, so only clean rows reach the table.</li>
+        <li><b>A self-contained binary you can audit.</b> ~65 MB download; engines install on first launch; workspaces are plain files in a folder you choose.</li>
+      </ul>
+
+      <h2>Built on DuckDB</h2>
+      <p>Every pipeline runs through <a href="https://duckdb.org" target="_blank" rel="noopener">DuckDB</a> - vectorized, columnar, local. Duckle reads the wider DuckDB family natively: DuckLake tables, MotherDuck, the Quack remote protocol, and the community extensions (<code>httpfs</code>, <code>postgres</code>, <code>iceberg</code>, <code>delta</code>, <code>vss</code>, <code>fts</code>, and more). Duckle is an independent, open-source project by SlothFlowLabs and is not part of, affiliated with, or endorsed by DuckDB Labs or MotherDuck.</p>
+    </main>
+  </div>
+</div>
+
+<!-- v3:footer -->
+<section class="sec cta-sec" aria-labelledby="closingLine">
+  <div class="wrap">
+    <div class="cta-box" data-rv>
+      <p class="cta-h" id="closingLine"><span>Duckle Cloud</span> <span>is coming.</span> <span class="k">Get ready.</span></p>
+      <div class="cta-r">
+        <p>Get ready for a free 90-day trial. Join the early-access list and we will tell you when it opens.</p>
+        <a class="pill-btn pill-sm js-cloud" href="../index.html#cloud">Get early access <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+      </div>
+      <img class="cta-obj" src="../assets/img/duckle-mark.v4.svg" alt="" width="190" height="190" />
+    </div>
+  </div>
+</section>
+<footer class="footer" data-nav="red">
+  <div class="wrap">
+    <div class="ft-top">
+      <div class="ft-legal">
+        <p>&copy; 2026 Duckle by SlothFlowLabs. MIT OR Apache-2.0.<br />Direct any questions to: <a class="js-contact" href="#contact">the contact form</a></p>
+        <ul class="ft-list"><li><a href="https://github.com/slothflowlabs/duckle/blob/main/CODE_SIGNING_POLICY.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Code signing policy</a></li><li><a href="https://github.com/slothflowlabs/duckle/blob/main/SECURITY.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Security</a></li></ul>
+      </div>
+      <div class="ft-cols">
+        <ul class="ft-list"><li><a href="../index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Home</a></li><li><a href="../use-cases.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Use cases</a></li><li><a href="../connectors/index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Connectors</a></li><li><a href="../deploy.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Deploy</a></li><li><a href="../docs/index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Docs</a></li></ul>
+        <ul class="ft-list"><li><a href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>GitHub</a></li><li><a href="https://github.com/slothflowlabs/duckle/releases" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Releases</a></li><li><a href="https://discord.gg/rUeAStJbWb" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Discord</a></li><li><a href="https://github.com/slothflowlabs/duckle/blob/main/docs/python.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Python API</a></li><li><a href="../docs/learn.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Learn</a></li></ul>
+      </div>
+      <a class="ft-up" href="#"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></span>Back to Top</a>
+    </div>
+    <div class="ft-cards">
+      <div class="fc fc-dark" data-rv>
+        <p class="fc-n">236<i class="pl"><span class="sr-only">+</span></i></p>
+        <p>Connectors, from databases to SaaS APIs.</p>
+        <div class="fc-logos"><span><img src="../assets/img/logos/postgresql.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/snowflake.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/kafka.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/amazon-s3.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/bigquery.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/salesforce.svg" alt="" width="20" height="20" /></span></div>
+      </div>
+      <div class="fc fc-light" data-rv style="--i:1">
+        <p class="fc-n">446</p>
+        <p>Components, every one on the same canvas.</p>
+        <div class="fc-tags"><span>Sources</span><span>Transforms</span><span>Sinks</span><span>Quality checks</span></div>
+      </div>
+      <a class="fc fc-dark fc-gh" href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener" data-rv style="--i:2">
+        <span class="fc-ghl"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.83 1.24 1.83 1.24 1.07 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3"/></svg>GitHub</span>
+        <span class="fc-stars" id="ghCount">&#9733;</span>
+        <span class="fc-ghs">Star the repository</span>
+        <span class="tapes" aria-hidden="true"><span><b>open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> </b></span><span><b>open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> </b></span></span>
+      </a>
+      <div class="fc fc-light fc-obj" data-rv style="--i:3">
+        <p class="fc-n">100<i>%</i></p>
+        <p>Open source, MIT OR Apache-2.0.</p>
+        <img src="../assets/img/duckle-mark.v4.svg" alt="" width="120" height="120" />
+      </div>
+    </div>
+    <p class="ft-note">Duckle is an independent project, not part of, affiliated with, or endorsed by DuckDB Labs or MotherDuck.</p>
+  </div>
+  <p class="ft-word" aria-hidden="true"><span>Duckle</span><img src="../assets/img/duckle-mark.v4.svg" alt="" width="200" height="200" /></p>
+</footer>
+<!-- /v3:footer -->
+<!-- v3:scripts -->
+<script src="../assets/js/guard.js"></script>
+<script src="../assets/js/site.js"></script>
+<script src="../assets/js/motion.js" defer onerror="document.documentElement.classList.remove('motion')"></script>
+<!-- /v3:scripts -->
+</body>
+</html>

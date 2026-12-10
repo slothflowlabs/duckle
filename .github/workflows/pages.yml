@@ -1,12 +1,13 @@
 name: Deploy website to GitHub Pages
 
-# Publishes the static marketing + docs site in website/ to GitHub Pages.
-# The site is plain HTML/CSS/JS (no build step), so we upload the folder as-is.
+# Publishes the static marketing + docs site in website-v3/ to GitHub Pages.
+# The site is plain HTML/CSS/JS with no build step; on the way out,
+# website-v3/scripts/minify.mjs writes a minified copy, and that copy is uploaded.
 on:
   push:
     branches: [main]
     paths:
-      - 'website/**'
+      - 'website-v3/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -30,13 +31,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      # The minifier needs only esbuild, so it is installed by itself rather than
+      # the whole frontend, at the version frontend/package-lock.json pins.
+      - name: Minify the site
+        run: |
+          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/esbuild" esbuild@0.28.2
+          NODE_PATH="$RUNNER_TEMP/esbuild/node_modules" node website-v3/scripts/minify.mjs "$RUNNER_TEMP/site"
+
       - name: Configure Pages
         uses: actions/configure-pages@v6
 
       - name: Upload site artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: website
+          path: ${{ runner.temp }}/site
 
       # GitHub can list a run's artifacts seconds after the upload ends,
       # and deploy-pages looks only once.

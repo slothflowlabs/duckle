@@ -1,0 +1,1024 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Deploy Duckle on AWS, Azure or GCP - Duckle</title>
+<meta name="description" content="Deploy Duckle on your own servers or cloud: how the studio and server fit together, a twelve-step walkthrough from an empty folder to a scheduled run, then EC2, ECS and EKS on AWS, VM, Container Apps and AKS on Azure, Compute Engine and GKE on Google Cloud." />
+<meta name="keywords" content="deploy ETL, self-hosted ETL, Duckle on EKS, Duckle on AWS, ETL on Kubernetes, self-hosted data pipelines, ETL EC2, ETL AKS, ETL GKE, docker ETL, scheduled data pipelines" />
+<meta property="og:title" content="Deploy Duckle on your own cloud" />
+<meta property="og:description" content="EC2, ECS and EKS on AWS. VM, Container Apps and AKS on Azure. Compute Engine and GKE on Google Cloud. Working manifests and the three things that stop people." />
+<meta property="og:image" content="https://duckle.org/assets/img/og-card.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:type" content="article" />
+<meta property="og:url" content="https://duckle.org/deploy.html" />
+<meta property="og:site_name" content="Duckle" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Deploy Duckle on your own cloud" />
+<meta name="twitter:description" content="EC2, ECS and EKS on AWS. VM, Container Apps and AKS on Azure. Compute Engine and GKE on Google Cloud. Working manifests and the three things that stop people." />
+<meta name="twitter:image" content="https://duckle.org/assets/img/og-card.png" />
+<meta name="robots" content="index, follow" />
+<link rel="canonical" href="https://duckle.org/deploy.html" />
+<meta name="theme-color" content="#07090f" />
+<link rel="icon" href="assets/img/duckle-mark.v4.svg" />
+<link rel="apple-touch-icon" href="assets/img/duckle-mark.v4.svg" />
+<link rel="manifest" href="site.webmanifest" />
+<!-- v3:head -->
+<link rel="preload" href="assets/fonts/anybody-wide.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="assets/fonts/outfit-var.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="stylesheet" href="assets/css/v3.css" />
+<script>(function(){var d=document.documentElement;d.setAttribute("data-theme","dark");if(!(window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches))d.classList.add("motion")})();</script>
+<!-- /v3:head -->
+<style>
+  .dep-toc { display:flex; flex-wrap:wrap; gap:8px; margin:20px 0 0; }
+  .dep-toc a { font-size:.86rem; padding:6px 12px; border:1px solid var(--border); border-radius:999px; text-decoration:none; color:var(--ink-2); background:var(--bg-2); }
+  .dep-toc a:hover { color:var(--ink); border-color:var(--accent); }
+  .dep-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; margin-top:22px; }
+  .dep-card { border:1px solid var(--border); border-radius:var(--radius-sm); padding:18px 20px; background:var(--bg-2); }
+  .dep-card h4 { margin:0 0 6px; font-size:1rem; }
+  .dep-card p { margin:0; color:var(--ink-2); font-size:.92rem; line-height:1.55; }
+  .dep-step { border-left:2px solid var(--border); padding:2px 0 2px 20px; margin:26px 0; }
+  .dep-step > h4 { margin:0 0 10px; font-size:1.02rem; }
+  .warn { border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:var(--radius-sm); padding:14px 18px; margin:18px 0; background:var(--bg-2); }
+  .warn b { color:var(--ink); }
+  .warn p { margin:6px 0 0; color:var(--ink-2); font-size:.93rem; line-height:1.6; }
+  .dep-table { width:100%; border-collapse:collapse; margin:16px 0; font-size:.9rem; display:block; overflow-x:auto; }
+  .dep-table th, .dep-table td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--border); vertical-align:top; }
+  .dep-table th { color:var(--ink); font-weight:600; white-space:nowrap; }
+  .dep-table td { color:var(--ink-2); }
+  .dep-table code { white-space:nowrap; }
+  .cloud-head { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; margin-top:8px; }
+  .cloud-head h2 { margin:0; }
+  .cloud-head span { color:var(--ink-2); font-size:.92rem; }
+  h3.dep-h3 { margin:34px 0 6px; font-size:1.15rem; }
+  /* The brand maya and gold sit at about 1.9:1 on the light panel, so the diagram picks
+     darker equivalents there and uses the brand values on the dark ground, where they
+     have plenty of contrast. Same meaning, readable in both. */
+  .dgram { --dg-ok:#0b6ba8; --dg-no:#b45309; --dg-go:#c2410c;
+           background:var(--bg-2); border:1px solid var(--border); border-radius:var(--radius-sm);
+           padding:22px 16px; overflow-x:auto; margin:18px 0 8px; }
+  :root[data-theme="dark"] .dgram { --dg-ok:var(--maya); --dg-no:var(--gold); --dg-go:var(--lemon); }
+  .dgram svg { display:block; max-width:100%; height:auto; margin:0 auto; }
+  .dgram + p.cap { color:var(--ink-2); font-size:.92rem; max-width:72ch; margin-top:10px; }
+  .a-go { fill:none; stroke:var(--dg-go); stroke-width:2.5; }
+  .lb-go { fill:var(--dg-go); font-size:11.5px; font-weight:700; }
+  .lb-q { fill:var(--ink-2); font-size:11px; }
+  .lane { fill:var(--ink-3); font-size:10.5px; letter-spacing:.11em; font-weight:700; }
+  .bound { stroke:var(--ink-3); opacity:.4; stroke-width:1; stroke-dasharray:4 5; }
+  .pend { fill:none; stroke:var(--ink-3); stroke-dasharray:3 3; opacity:.7; }
+  .pend-t { fill:var(--ink-3); font-size:9.5px; font-weight:700; letter-spacing:.05em; }
+  .authfig { background:var(--bg-2); border:1px solid var(--border); border-radius:var(--radius-sm); padding:22px 16px; overflow-x:auto; margin:18px 0 8px; }
+  .authfig svg { display:block; max-width:100%; height:auto; margin:0 auto; }
+  .authfig + p { color:var(--ink-2); font-size:.9rem; }
+  .a-box { fill:var(--bg-3); stroke:var(--border); }
+  .a-t  { fill:var(--ink); font-size:13px; font-weight:600; }
+  .a-s  { fill:var(--ink-2); font-size:11px; }
+  .a-line { fill:none; stroke:var(--ink-2); stroke-width:1.5; opacity:.8; }
+  .a-ok   { fill:none; stroke:var(--dg-ok); stroke-width:2; }
+  .a-no   { fill:none; stroke:var(--dg-no); stroke-width:2; }
+  .a-lb-ok { fill:var(--dg-ok); font-size:11px; font-weight:700; }
+  .a-lb-no { fill:var(--dg-no); font-size:11px; font-weight:700; }
+  .ladder { display:grid; gap:0; margin:18px 0 8px; }
+  .rung { display:grid; grid-template-columns:110px 1fr; gap:18px; align-items:start; padding:14px 16px; border:1px solid var(--border); }
+  .rung:first-child { border-radius:var(--radius-sm) var(--radius-sm) 0 0; }
+  .rung:last-child { border-radius:0 0 var(--radius-sm) var(--radius-sm); }
+  .rung + .rung { border-top:0; }
+  .rung > b { font-family:var(--mono); font-size:.9rem; }
+  .rung span { color:var(--ink-2); font-size:.92rem; line-height:1.6; }
+  .rung em { color:var(--ink); font-style:normal; font-weight:600; }
+  ul.tight { margin:10px 0 16px; padding-left:20px; color:var(--ink-2); font-size:.92rem; line-height:1.7; }
+  ul.tight li { margin:2px 0; }
+</style>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://duckle.org/" },
+    { "@type": "ListItem", "position": 2, "name": "Deploy", "item": "https://duckle.org/deploy.html" }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Deploy Duckle on AWS, Azure or GCP",
+  "description": "Deploy Duckle on servers or a cloud account you own. The client-server architecture with diagrams, a twelve-step walkthrough from an empty folder to a scheduled run, then working manifests for EC2, ECS on Fargate and EKS on AWS; Virtual Machine, Container Apps and AKS on Azure; Compute Engine and GKE on Google Cloud.",
+  "author": { "@type": "Organization", "name": "SlothFlow Labs" },
+  "publisher": {
+    "@type": "Organization",
+    "name": "SlothFlow Labs",
+    "logo": { "@type": "ImageObject", "url": "https://duckle.org/assets/img/duckle-mark.v4.svg" }
+  },
+  "datePublished": "2026-08-07",
+  "dateModified": "2026-08-18",
+  "mainEntityOfPage": "https://duckle.org/deploy.html",
+  "image": "https://duckle.org/assets/img/og-card.png",
+  "keywords": "self-hosted ETL, deploy ETL on AWS, ETL on Kubernetes, DuckDB server, ECS Fargate, EKS, AKS, GKE, Compute Engine, data pipeline scheduler"
+}
+</script>
+</head>
+<body>
+
+<!-- v3:header -->
+<a class="skip" href="#main">Skip to content</a>
+<div class="loadbar" aria-hidden="true"></div>
+<header class="nav" id="nav">
+  <div class="nav-inner">
+    <a class="brand" href="index.html" aria-label="Duckle home"><img src="assets/img/duckle-mark.v4.svg" alt="" width="46" height="46" /><span>Duckle</span></a>
+    <a class="tab js-cloud" href="index.html#cloud" aria-label="Try Duckle Cloud free for 90 days"><span>Try</span><span>Cloud</span><span>Free</span></a>
+    <button class="burger" id="menuBtn" type="button" aria-label="Open the menu" aria-controls="menu" aria-expanded="false"><i></i><i></i><i></i></button>
+  </div>
+</header>
+<div class="menu" id="menu">
+  <nav class="menu-big" aria-label="Main">
+    <a href="index.html" style="--i:0">Home</a>
+    <a href="use-cases.html" style="--i:1">Use cases</a>
+    <a href="connectors/index.html" style="--i:2">Connectors</a>
+    <a href="deploy.html" style="--i:3">Deploy</a>
+    <a href="docs/index.html" style="--i:4">Docs</a>
+    <a href="https://github.com/slothflowlabs/duckle/releases/latest" target="_blank" rel="noopener" style="--i:5">Download</a>
+  </nav>
+  <div class="menu-small"><a href="https://github.com/slothflowlabs/duckle/blob/main/docs/python.md" target="_blank" rel="noopener">Python API</a><a href="docs/ai-duckie.html">Duckie AI</a><a href="docs/components.html">Components</a><a href="docs/automation.html">Automation and MCP</a><a href="docs/integrations.html">Integrations</a><a href="docs/learn.html">Learn</a><a href="learn.html">Interactive course</a><a href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/slothflowlabs/duckle/releases" target="_blank" rel="noopener">Releases</a><a href="#contact" class="js-contact">Contact</a></div>
+</div>
+<div class="fly" id="fly" aria-hidden="true" hidden>
+  <div class="fly-in">
+    <button class="fly-x" type="button" tabindex="-1" title="Stop the banner">&times;</button>
+    <a class="fly-go js-cloud" href="index.html#cloud" tabindex="-1"><span class="fly-banner">Duckle Cloud is coming <i>&#10033;</i> Sign up for a free 90-day trial <b>&rarr;</b></span><span class="fly-rope"></span><img class="fly-cloud" src="assets/img/cloud.svg" alt="" width="124" height="80" /></a>
+  </div>
+</div>
+<!-- /v3:header -->
+
+<section id="main" class="section">
+  <div class="wrap">
+    <div class="eyebrow">Deployment</div>
+    <h1>Run Duckle on your own cloud</h1>
+    <p class="lead">You draw a pipeline on a laptop and it runs, on a schedule, on a server you own. Here is the whole path.</p>
+
+    <div class="dgram">
+      <svg viewBox="0 0 900 360" role="img"
+           aria-label="A pipeline crosses from your machine to your server three times. The desktop deploys it and the schedule arrives switched off. A browser console turns that schedule on. The scheduler then runs it, and run history, metrics, alerts and an audit log come back to the browser.">
+        <defs>
+          <marker id="f-go" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--dg-go)"/>
+          </marker>
+          <marker id="f-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--dg-ok)"/>
+          </marker>
+          <marker id="f-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--ink-2)" opacity=".8"/>
+          </marker>
+        </defs>
+
+        <text class="lane" x="152" y="22" text-anchor="middle">YOUR MACHINE</text>
+        <text class="lane" x="614" y="22" text-anchor="middle">YOUR SERVER</text>
+
+        <line class="bound" x1="332" y1="32" x2="332" y2="72"/>
+        <line class="bound" x1="332" y1="100" x2="332" y2="226"/>
+        <line class="bound" x1="332" y1="254" x2="332" y2="330"/>
+
+        <rect class="a-box" x="24" y="48" width="256" height="76" rx="8"/>
+        <text class="a-t" x="44" y="76">Duckle Desktop</text>
+        <text class="a-s" x="44" y="97">draw it, try it on a sample</text>
+        <rect class="pend" x="186" y="102" width="80" height="15" rx="3"/>
+        <text class="pend-t" x="226" y="113" text-anchor="middle">UI PENDING</text>
+
+        <rect class="a-box" x="24" y="210" width="256" height="76" rx="8"/>
+        <text class="a-t" x="44" y="240">Console, in a browser</text>
+        <text class="a-s" x="44" y="262">switch it on, then watch it</text>
+
+        <rect class="a-box" x="392" y="48" width="210" height="76" rx="8"/>
+        <text class="a-t" x="410" y="74">Workspace</text>
+        <text class="a-s" x="410" y="95">pipelines and schedules</text>
+        <text class="a-s" x="410" y="113">a new schedule lands OFF</text>
+
+        <rect class="a-box" x="392" y="160" width="210" height="64" rx="8"/>
+        <text class="a-t" x="410" y="186">Scheduler</text>
+        <text class="a-s" x="410" y="206">every 15s, takes what is due</text>
+
+        <rect class="a-box" x="392" y="262" width="210" height="64" rx="8"/>
+        <text class="a-t" x="410" y="288">It runs</text>
+        <text class="a-s" x="410" y="308">on that box, unattended</text>
+
+        <rect class="a-box" x="650" y="160" width="226" height="166" rx="8"/>
+        <text class="a-t" x="670" y="186">What it leaves behind</text>
+        <text class="a-s" x="670" y="212">run history and logs</text>
+        <text class="a-s" x="670" y="234">metrics for Prometheus</text>
+        <text class="a-s" x="670" y="256">alerts when it fails</text>
+        <text class="a-s" x="670" y="284">an audit log naming</text>
+        <text class="a-s" x="670" y="302">who did what</text>
+
+        <line class="a-go" x1="284" y1="86" x2="388" y2="86" marker-end="url(#f-go)"/>
+        <text class="lb-go" x="336" y="74" text-anchor="middle">DEPLOY</text>
+
+        <polyline class="a-go" points="284,240 366,240 366,108 388,108" marker-end="url(#f-go)"/>
+        <text class="lb-go" x="286" y="230">TURN IT ON</text>
+
+        <line class="a-line" x1="497" y1="124" x2="497" y2="156" marker-end="url(#f-p)"/>
+        <line class="a-line" x1="497" y1="224" x2="497" y2="258" marker-end="url(#f-p)"/>
+        <line class="a-line" x1="606" y1="294" x2="646" y2="294" marker-end="url(#f-p)"/>
+
+        <polyline class="a-ok" points="763,326 763,344 300,344 300,262 284,262" marker-end="url(#f-ok)"/>
+        <text class="lb-q" x="520" y="338" text-anchor="middle">you watch it here</text>
+      </svg>
+    </div>
+    <p class="cap">Three crossings, and the boundary is drawn only where something crosses it. <b>Deploying needs the admin role and turning the schedule on needs only operator</b>, because shipping code to a host and deciding when trusted code runs are different sizes of decision.</p>
+
+    <div class="dep-toc">
+      <a href="#architecture">Architecture</a>
+      <a href="#modes">Two server modes</a>
+      <a href="#stoppers">Three stoppers</a>
+      <a href="#steps">Step by step</a>
+      <a href="#reference">Reference</a>
+      <a href="#auth">Who can do what</a>
+      <a href="#aws">AWS</a>
+      <a href="#azure">Azure</a>
+      <a href="#gcp">Google Cloud</a>
+      <a href="#scaling">Scaling</a>
+      <a href="#hardening">Hardening</a>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="architecture">
+  <div class="wrap">
+    <h2>The two halves, and what crosses between them</h2>
+    <p class="muted">Duckle is one program in two roles. Knowing which half holds what explains every rule further down this page.</p>
+
+    <div class="dgram">
+      <svg viewBox="0 0 900 300" role="img" aria-label="Your machine runs the Duckle Studio against a workspace folder. A server you own runs duckle-runner serve against a workspace folder in the same format, with a web console in front of it. Deploying sends a pipeline from the studio to the server and needs the admin role.">
+        <defs>
+          <marker id="h-go" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--dg-go)"/>
+          </marker>
+          <marker id="h-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--ink-2)" opacity=".8"/>
+          </marker>
+        </defs>
+
+        <text class="lane" x="24" y="26">YOUR MACHINE</text>
+        <text class="lane" x="516" y="26">A SERVER YOU OWN</text>
+        <line class="bound" x1="455" y1="14" x2="455" y2="290"/>
+
+        <rect class="a-box" x="24" y="48" width="330" height="62" rx="8"/>
+        <text class="a-t" x="44" y="74">Duckle Studio</text>
+        <text class="a-s" x="44" y="94">author, preview, run on your own machine</text>
+
+        <rect class="a-box" x="24" y="170" width="330" height="62" rx="8"/>
+        <text class="a-t" x="44" y="196">Workspace folder</text>
+        <text class="a-s" x="44" y="216">pipelines, connections, contexts</text>
+
+        <line class="a-line" x1="185" y1="112" x2="185" y2="166" marker-end="url(#h-p)"/>
+        <line class="a-line" x1="205" y1="168" x2="205" y2="114" marker-end="url(#h-p)"/>
+
+        <rect class="a-box" x="516" y="48" width="360" height="62" rx="8"/>
+        <text class="a-t" x="536" y="74">duckle-runner serve</text>
+        <text class="a-s" x="536" y="94">execute, schedule, record</text>
+
+        <rect class="a-box" x="516" y="170" width="360" height="62" rx="8"/>
+        <text class="a-t" x="536" y="196">Workspace folder</text>
+        <text class="a-s" x="536" y="216">the same format, so the file just runs</text>
+
+        <rect class="a-box" x="516" y="248" width="360" height="42" rx="8"/>
+        <text class="a-t" x="536" y="274">Web console, in a browser</text>
+
+        <line class="a-line" x1="692" y1="112" x2="692" y2="166" marker-end="url(#h-p)"/>
+        <line class="a-line" x1="712" y1="168" x2="712" y2="114" marker-end="url(#h-p)"/>
+        <polyline class="a-line" points="878,269 890,269 890,79 880,79" marker-end="url(#h-p)"/>
+        <text class="lb-q" x="884" y="176" text-anchor="middle" transform="rotate(-90 884 176)">served by</text>
+
+        <line class="a-go" x1="358" y1="79" x2="510" y2="79" marker-end="url(#h-go)"/>
+        <text class="lb-go" x="434" y="68" text-anchor="middle">DEPLOY</text>
+        <text class="lb-q" x="434" y="99" text-anchor="middle">admin</text>
+      </svg>
+    </div>
+    <p class="cap">One arrow crosses, and it goes one way. The studio never reads the server's workspace and the server never reaches back into yours, which is why a deploy is a copy and not a sync: <b>the file you authored is the file that runs</b>.</p>
+
+    <h3 class="dep-h3">How the studio gets a key, once</h3>
+    <div class="dgram">
+      <svg viewBox="0 0 900 286" role="img" aria-label="Setting up once: the studio asks GET slash setup and the server answers 200 unclaimed or 410 already set up, then the studio posts to the claim endpoint and receives a token that is issued once and never again. Every time after that the studio calls deploy with that token as a bearer credential.">
+        <defs>
+          <marker id="h-req" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--dg-go)"/>
+          </marker>
+          <marker id="h-res" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--ink-2)" opacity=".85"/>
+          </marker>
+        </defs>
+
+        <rect class="a-box" x="86" y="14" width="150" height="34" rx="8"/>
+        <text class="a-t" x="161" y="36" text-anchor="middle">Studio</text>
+        <rect class="a-box" x="664" y="14" width="150" height="34" rx="8"/>
+        <text class="a-t" x="739" y="36" text-anchor="middle">Server</text>
+        <line class="bound" x1="161" y1="52" x2="161" y2="276"/>
+        <line class="bound" x1="739" y1="52" x2="739" y2="276"/>
+
+        <text class="lane" x="24" y="78">SETTING UP, ONCE</text>
+        <line class="a-go" x1="163" y1="104" x2="735" y2="104" marker-end="url(#h-req)"/>
+        <text class="lb-go" x="450" y="96" text-anchor="middle">GET /setup</text>
+        <line class="a-line" x1="737" y1="132" x2="165" y2="132" marker-end="url(#h-res)"/>
+        <text class="lb-q" x="450" y="124" text-anchor="middle">200 unclaimed, or 410 already set up</text>
+
+        <line class="a-go" x1="163" y1="166" x2="735" y2="166" marker-end="url(#h-req)"/>
+        <text class="lb-go" x="450" y="158" text-anchor="middle">POST /api/setup/claim</text>
+        <line class="a-line" x1="737" y1="194" x2="165" y2="194" marker-end="url(#h-res)"/>
+        <text class="lb-q" x="450" y="186" text-anchor="middle">a token, issued once and never again</text>
+
+        <text class="lane" x="24" y="238">EVERY TIME AFTER THAT</text>
+        <line class="a-go" x1="163" y1="262" x2="735" y2="262" marker-end="url(#h-req)"/>
+        <text class="lb-go" x="450" y="254" text-anchor="middle">POST /api/deploy, carrying that token</text>
+      </svg>
+    </div>
+    <p class="cap">The token is shown once because the server stores only a hash of it. Lose it and you mint another with <code>console key-add</code>; there is no screen anywhere that will show you the old one.</p>
+
+    <h3 class="dep-h3">The three states a server can be in</h3>
+    <div class="dgram">
+      <svg viewBox="0 0 900 200" role="img" aria-label="A server is in one of three states. Local means loopback with no accounts, so it is open and reaching it means sitting at it. Unclaimed means reachable with no accounts, so only the setup route answers and only for fifteen minutes. Claimed means it has accounts or a token, so ordinary sign-in and roles apply.">
+        <defs>
+          <marker id="h-st" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--dg-go)"/>
+          </marker>
+        </defs>
+        <rect class="a-box" x="24" y="30" width="250" height="88" rx="8"/>
+        <text class="a-t" x="44" y="56">Local</text>
+        <text class="a-s" x="44" y="78">loopback, no accounts</text>
+        <text class="a-s" x="44" y="98">open: reaching it means sitting at it</text>
+
+        <rect class="a-box" x="322" y="30" width="250" height="88" rx="8"/>
+        <text class="a-t" x="342" y="56">Unclaimed</text>
+        <text class="a-s" x="342" y="78">reachable, no accounts</text>
+        <text class="a-s" x="342" y="98">only /setup answers, for 15 minutes</text>
+
+        <rect class="a-box" x="620" y="30" width="256" height="88" rx="8"/>
+        <text class="a-t" x="640" y="56">Claimed</text>
+        <text class="a-s" x="640" y="78">has accounts or a token</text>
+        <text class="a-s" x="640" y="98">ordinary sign-in, roles apply</text>
+
+        <line class="a-go" x1="576" y1="74" x2="616" y2="74" marker-end="url(#h-st)"/>
+        <text class="lb-go" x="596" y="64" text-anchor="middle">claimed</text>
+
+        <polyline class="a-go" points="149,122 149,162 748,162 748,122" marker-end="url(#h-st)"/>
+        <text class="lb-go" x="449" y="178" text-anchor="middle">an account is created</text>
+      </svg>
+    </div>
+    <p class="cap">A server bound off this machine with no credential comes up <b>unclaimed</b>, not open and not refused: for fifteen minutes anyone who can reach it can claim it and become its administrator, so that setup can be finished in a browser. Supply a credential before you expose it and that window never opens.</p>
+  </div>
+</section>
+
+<section class="section" id="modes">
+  <div class="wrap">
+    <h2>Two server modes, and only one of them schedules</h2>
+    <p class="muted">This is the single most common surprise, so it goes first.</p>
+
+    <table class="dep-table">
+      <tr><th>Command</th><th>What it is</th><th>Scheduler</th></tr>
+      <tr>
+        <td><code>duckle-runner serve</code></td>
+        <td>The management console. Pipelines, runs, schedules, catalog, batches, audit log. This is what you deploy to operate Duckle.</td>
+        <td><b>Yes.</b> Cron fires in-process on a 15s tick.</td>
+      </tr>
+      <tr>
+        <td><code>duckle-runner web</code></td>
+        <td>The full editor in a browser: the same canvas as the desktop app, for authoring on a remote box.</td>
+        <td><b>No.</b> Nothing fires on a timer.</td>
+      </tr>
+      <tr>
+        <td><code>duckle-runner work</code></td>
+        <td>A worker that drains queued batch items. Run as many as you like, on as many hosts as you like.</td>
+        <td>N/A. Pulls work, does not schedule it.</td>
+      </tr>
+    </table>
+
+    <div class="warn">
+      <b>The published image defaults to <code>web</code>, not <code>serve</code>.</b>
+      <p><code>ghcr.io/slothflowlabs/duckle-web</code> has an entrypoint of <code>duckle-runner web</code>. Run it unchanged and you get the editor with no scheduler, and every cron you configure will sit there and never fire. If you want scheduled pipelines, override the command to <code>serve</code>. Every example on this page does.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="stoppers">
+  <div class="wrap">
+    <h2>Three things that will stop you</h2>
+
+    <div class="dep-grid">
+      <div class="dep-card">
+        <h4>1. Without a credential it starts claimable</h4>
+        <p>On <code>127.0.0.1</code> the console is open, because reaching it means already being on the machine. Bind to any other address with no credential and it starts <b>unclaimed</b>: for fifteen minutes anyone who reaches it can claim administrator. Pass <code>--token</code>, set <code>DUCKLE_CONSOLE_TOKEN</code>, or create accounts first. An empty value is refused rather than treated as absent, so an unresolved secret fails loudly instead of opening that window<code>DUCKLE_CONSOLE_TOKEN</code>, or create accounts. That is deliberate: a bind that cannot be authenticated should fail rather than serve and warn.</p>
+      </div>
+      <div class="dep-card">
+        <h4>2. Your proxy terminates TLS</h4>
+        <p>Duckle serves plain HTTP on 8080 and expects something in front of it to hold the certificate, which is how most self-hosted services work: an ALB, Application Gateway, a Google load balancer, or an ingress controller. There is nothing to configure in Duckle for this, and nothing that renews. Keep 8080 off the public internet.</p>
+      </div>
+      <div class="dep-card">
+        <h4>3. The workspace must be persistent</h4>
+        <p>Everything lives in the workspace directory: pipelines, <code>runs/</code>, <code>logs/</code>, <code>state/</code> watermarks, <code>batches/</code>, and the encryption keys under <code>.duckle/keys/</code>. Lose it and you lose incremental state and every saved secret. It is a volume, not scratch space.</p>
+      </div>
+    </div>
+
+    <div class="warn">
+      <b>Probe <code>/healthz</code>, and nothing else.</b>
+      <p><code>GET /healthz</code> is the one route that needs no credential. It answers <code>ok</code> and says nothing about the workspace, so an orchestrator can check liveness without holding a token. Every other route returns 401 without one, so pointing a probe at <code>/</code> marks the pod unhealthy forever.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="steps">
+  <div class="wrap">
+    <h2>From an empty folder to a scheduled run</h2>
+    <p class="muted">Twelve steps, in order, none of them cloud-specific. Do this once on any box you can reach and the provider sections below are only a different way to start the same process.</p>
+
+    <h3 class="dep-h3">Part 1: start a server</h3>
+    <div class="ladder">
+      <div class="rung"><b>Step 1</b><span><em>Make an empty folder for it.</em> <code>C:\duckle-server</code> or <code>~/duckle-server</code>. This becomes the server's workspace, and Duckle writes everything it needs inside it. Do not point it at your studio workspace.</span></div>
+      <div class="rung"><b>Step 2</b><span><em>Get the runner onto the box.</em> Either the studio's setup wizard, which saves it under your app-data folder, or download <code>duckle-runner-linux-x64</code> from the latest release. Remember it does not bundle DuckDB: set <code>DUCKLE_DUCKDB_BIN</code>.</span></div>
+      <div class="rung"><b>Step 3</b><span><em>Start it.</em> <code>duckle-runner serve --workspace ~/duckle-server --host 0.0.0.0 --port 8095</code>. <b>Without <code>--host 0.0.0.0</code> it binds to loopback</b>, the studio cannot reach it, and it can never be claimed. This is the single most common way to lose an afternoon.</span></div>
+    </div>
+
+    <h3 class="dep-h3">Part 2: connect the studio to it</h3>
+    <div class="ladder">
+      <div class="rung"><b>Step 4</b><span><em>Finish the wizard.</em> In the studio, choose where the server runs and give it the address, <code>http://&lt;host&gt;:8095</code>. The studio checks it answers before it offers to claim it.</span></div>
+      <div class="rung"><b>Step 5</b><span><em>Claim it, within 15 minutes.</em> The server hands back a token exactly once and stores only a hash. The studio keeps it encrypted, so you never paste it again. Miss the window and you restart the server to reopen it.</span></div>
+      <div class="rung"><b>Step 6</b><span><em>Check it locked itself down.</em> Reload <code>/setup</code> in a browser. It must answer <code>410 Gone</code>. If it still shows the claim page, it is still claimable by anyone who can reach the port.</span></div>
+    </div>
+
+    <h3 class="dep-h3">Part 3: publish a pipeline</h3>
+    <div class="ladder">
+      <div class="rung"><b>Step 7</b><span><em>Open a pipeline</em> in the studio, one that already runs locally. Deploying does not validate it for you; a pipeline that is broken here is broken there.</span></div>
+      <div class="rung"><b>Step 8</b><span><em>Deploy it.</em> Needs the <b>admin</b> role. The dialog lists exactly what is about to leave the machine, including how many cached preview rows it is stripping, and will show you the literal JSON before you send it.</span></div>
+    </div>
+
+    <h3 class="dep-h3">Part 4: confirm what actually landed</h3>
+    <div class="ladder">
+      <div class="rung"><b>Step 9</b><span><em>Look at the server's folder.</em> <code>pipelines/&lt;name&gt;.json</code> is now there. That file, not a database row, is the deployed pipeline, which is why the server workspace is worth putting in git.</span></div>
+      <div class="rung"><b>Step 10</b><span><em>Check what did not travel.</em> Cached preview rows are removed, and <code>${...}</code> placeholders are left unresolved on purpose, so no path or credential from your machine is baked into the copy. The server resolves them from its own environment.</span></div>
+    </div>
+
+    <h3 class="dep-h3">Part 5: run it on the server</h3>
+    <div class="ladder">
+      <div class="rung"><b>Step 11</b><span><em>Get yourself a console login.</em> This is the step people get stuck on: claiming gave <b>the studio</b> a key, not you. Run <code>duckle-runner console add-user &lt;name&gt; --role admin</code> on the box to mint your own.</span></div>
+      <div class="rung"><b>Step 12</b><span><em>Sign in and run it.</em> Open the console, run the pipeline once by hand, and watch the run appear with its rows and duration. Only then turn the schedule on: <b>a deployed schedule always arrives switched off</b>, so nothing starts firing behind your back.</span></div>
+    </div>
+
+    <p class="cap">Step 12 is deliberately two acts. Deploying needs admin and turning a schedule on needs only operator, because shipping code to a host and deciding when already-trusted code runs are different sizes of decision.</p>
+  </div>
+</section>
+
+<section class="section" id="reference">
+  <div class="wrap">
+    <h2>Reference</h2>
+
+    <h3 class="dep-h3">Image and ports</h3>
+    <pre><code>ghcr.io/slothflowlabs/duckle-web:latest    # runner + DuckDB CLI + editor bundle
+port 8080                                 # plain HTTP, TLS lives in your proxy
+volume /workspace                         # pipelines, state, logs, keys</code></pre>
+
+    <h3 class="dep-h3">Without a container</h3>
+    <p class="muted">Every release publishes <code>duckle-runner-linux-x64</code> as an asset. It is static musl with no shared-library dependencies, so it runs on alpine or in a scratch image, and on a VM it replaces the whole Docker step above.</p>
+    <pre><code>curl -sSLo /usr/local/bin/duckle-runner   https://github.com/slothflowlabs/duckle/releases/latest/download/duckle-runner-linux-x64
+chmod +x /usr/local/bin/duckle-runner
+
+# The runner does NOT bundle DuckDB. Install the CLI and point at it,
+# or every run fails looking for a binary that is not there.
+export DUCKLE_DUCKDB_BIN=/usr/local/bin/duckdb    # DuckDB 2.0.1, the pinned version
+
+duckle-runner serve --host 0.0.0.0 --port 8080 --workspace /srv/duckle</code></pre>
+    <p class="muted">Do not substitute the desktop build for this. <code>Duckle-linux-x64</code> is a Tauri binary that resolves libwebkit2gtk and the GTK stack at load time, so it cannot start on a server with no GUI libraries. The runner is the headless one.</p>
+
+    <h3 class="dep-h3">Environment</h3>
+    <table class="dep-table">
+      <tr><th>Variable</th><th>Meaning</th></tr>
+      <tr><td><code>DUCKLE_CONSOLE_TOKEN</code></td><td>Shared sign-in token. Required for any non-loopback bind unless you have created accounts.</td></tr>
+      <tr><td><code>DUCKLE_THREADS</code></td><td>Caps engine parallelism. Unset means every core on the box, which is usually what you want.</td></tr>
+      <tr><td><code>DUCKLE_ASYNC_THREADS</code></td><td>DuckDB 2.0 only. Caps the I/O threads object storage is read on, which <code>DUCKLE_THREADS</code> does not. Unset means 4 per core.</td></tr>
+      <tr><td><code>DUCKLE_READ_AHEAD_DEPTH</code></td><td>DuckDB 2.0 only. How far ahead object storage is read: <code>0</code> off, <code>-1</code> automatic (the default), or a number of scan jobs.</td></tr>
+      <tr><td><code>DUCKLE_MAX_CONCURRENT_RUNS</code></td><td>How many pipelines run at once. Defaults to 1, so an unattended server stays predictable.</td></tr>
+      <tr><td><code>DUCKLE_TICK_INTERVAL</code></td><td>Scheduler poll cadence in seconds. Default 15.</td></tr>
+      <tr><td><code>DUCKLE_TEMP_DIR</code></td><td>Spill directory for queries larger than memory. Point it at fast local disk.</td></tr>
+      <tr><td><code>DUCKLE_DUCKDB_BIN</code></td><td>DuckDB CLI path. Already set inside the image.</td></tr>
+    </table>
+
+    <h3 class="dep-h3">Credentials</h3>
+    <p class="muted">A shared token gets you running. Accounts and API keys are covered in <a href="#auth">Who can do what</a>.</p>
+  </div>
+</section>
+
+<section class="section" id="auth">
+  <div class="wrap">
+    <h2>Who can do what</h2>
+    <p class="muted">Start from where you actually are.</p>
+
+    <div class="dep-grid">
+      <div class="dep-card">
+        <h4>Running it on your own machine</h4>
+        <p>Nothing to do. On <code>127.0.0.1</code> with no accounts the console is open, because anyone who can reach it is already sitting at the machine. Asking them for a password would guard against an attacker who has already won.</p>
+      </div>
+      <div class="dep-card">
+        <h4>You put it on a server and it refused to start</h4>
+        <p>That is the feature, not a fault. The console can run any pipeline in the workspace, and a pipeline runs shell and SQL, so reaching it equals running code on that host. A bind it cannot authenticate comes up claimable and says so loudly, rather than serving anyone quietly. Give it <code>DUCKLE_CONSOLE_TOKEN</code> and it starts.</p>
+      </div>
+      <div class="dep-card">
+        <h4>A machine needs in</h4>
+        <p>CI, a metrics scraper, or your own laptop deploying. None of them has a browser or anyone to rotate a password, so they get an API key rather than borrowing somebody's account.</p>
+      </div>
+    </div>
+
+    <h3 class="dep-h3">How a request is decided</h3>
+
+    <div class="dgram authfig">
+      <svg viewBox="0 0 880 340" role="img"
+           aria-label="Three credentials, a session cookie, an API key and an account token, each resolve to one identity carrying a name and a role. That identity is checked against the role the route requires, producing either the action or a refusal. A request with no credential is turned away before the check. All three outcomes are written to the audit log.">
+        <defs>
+          <marker id="a-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--ink-2)" opacity=".8"/>
+          </marker>
+          <marker id="a-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--dg-ok)"/>
+          </marker>
+          <marker id="a-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--dg-no)"/>
+          </marker>
+        </defs>
+
+        <rect class="a-box" x="16" y="28" width="176" height="46" rx="7"/>
+        <text class="a-t" x="32" y="50">Session cookie</text>
+        <text class="a-s" x="32" y="66">a browser, 12 hours</text>
+
+        <rect class="a-box" x="16" y="88" width="176" height="46" rx="7"/>
+        <text class="a-t" x="32" y="110">API key</text>
+        <text class="a-s" x="32" y="126">a machine</text>
+
+        <rect class="a-box" x="16" y="148" width="176" height="46" rx="7"/>
+        <text class="a-t" x="32" y="170">Account token</text>
+        <text class="a-s" x="32" y="186">a person</text>
+
+        <rect class="a-box" x="16" y="214" width="176" height="46" rx="7"/>
+        <text class="a-t" x="32" y="236">Nothing</text>
+        <text class="a-s" x="32" y="252">no credential presented</text>
+
+        <line class="a-line" x1="192" y1="51" x2="280" y2="100" marker-end="url(#a-p)"/>
+        <line class="a-line" x1="192" y1="111" x2="280" y2="111" marker-end="url(#a-p)"/>
+        <line class="a-line" x1="192" y1="171" x2="280" y2="122" marker-end="url(#a-p)"/>
+        <line class="a-no" x1="192" y1="237" x2="280" y2="237" marker-end="url(#a-g)"/>
+
+        <rect class="a-box" x="286" y="88" width="150" height="46" rx="7"/>
+        <text class="a-t" x="302" y="110">Identity</text>
+        <text class="a-s" x="302" y="126">a name and a role</text>
+
+        <rect class="a-box" x="286" y="214" width="150" height="46" rx="7"/>
+        <text class="a-t" x="302" y="236">401</text>
+        <text class="a-s" x="302" y="252">sign in first</text>
+
+        <line class="a-line" x1="436" y1="111" x2="484" y2="111" marker-end="url(#a-p)"/>
+
+        <rect class="a-box" x="490" y="88" width="180" height="46" rx="7"/>
+        <text class="a-t" x="506" y="110">Enough for this route?</text>
+        <text class="a-s" x="506" y="126">viewer, operator or admin</text>
+
+        <line class="a-ok" x1="670" y1="102" x2="710" y2="72" marker-end="url(#a-m)"/>
+        <text class="a-lb-ok" x="674" y="82">yes</text>
+        <line class="a-no" x1="670" y1="122" x2="710" y2="150" marker-end="url(#a-g)"/>
+        <text class="a-lb-no" x="676" y="152">no</text>
+
+        <rect class="a-box" x="716" y="42" width="148" height="44" rx="7"/>
+        <text class="a-t" x="732" y="70">It happens</text>
+
+        <rect class="a-box" x="716" y="136" width="148" height="44" rx="7"/>
+        <text class="a-t" x="732" y="164">403 refused</text>
+
+        <polyline class="a-ok" points="742,86 742,110 692,110 692,284" marker-end="url(#a-m)"/>
+        <line class="a-no" x1="790" y1="180" x2="790" y2="284" marker-end="url(#a-g)"/>
+        <line class="a-no" x1="361" y1="260" x2="361" y2="284" marker-end="url(#a-g)"/>
+
+        <rect class="a-box" x="286" y="288" width="578" height="44" rx="7"/>
+        <text class="a-t" x="306" y="310">Audit log</text>
+        <text class="a-s" x="386" y="310">who, what, when, and whether it was allowed</text>
+      </svg>
+    </div>
+    <p>A refusal is recorded as carefully as a success, which is what makes <code>duckle-runner audit --outcome denied</code> worth running: it answers who is reaching for what they do not have. And a route with no entry in the permission table requires <b>admin</b>, so one added later is locked down rather than accidentally left open.</p>
+
+    <h3 class="dep-h3">The three roles</h3>
+    <p class="muted">The split follows what an action can destroy, not which screen it lives on. Each role includes the ones above it.</p>
+
+    <div class="ladder">
+      <div class="rung">
+        <b>viewer</b>
+        <span>Read the dashboard, run history, logs, schedules and the catalog. Changes nothing. The right role for a dashboard on a wall, or for a metrics scraper.</span>
+      </div>
+      <div class="rung">
+        <b>operator</b>
+        <span>Everything a viewer can, plus <em>run a pipeline and change when it runs</em>. This is the role that turns a deployed schedule on, which is why enabling one is a smaller decision than deploying it.</span>
+      </div>
+      <div class="rung">
+        <b>admin</b>
+        <span>Everything an operator can, plus <em>deploy a pipeline</em>, manage connections and credentials, and read the audit log. Deploying lands code that runs shell and SQL on that host, so it belongs here rather than with operating what is already trusted.</span>
+      </div>
+    </div>
+
+    <h3 class="dep-h3">Giving people and machines access</h3>
+    <pre><code># people, each with their own so the audit log can name them
+duckle-runner console add-user alice --role admin    --workspace /workspace
+duckle-runner console add-user bob   --role operator --workspace /workspace
+
+# machines: a key of their own, with its own role and an optional expiry
+duckle-runner console key-add ci-deployer --role admin --expires-days 90
+duckle-runner console key-list      # role, state, and when each was last used
+duckle-runner console key-revoke ci-deployer</code></pre>
+    <p class="muted">A token or key is printed once and kept only as a hash, so a lost one is replaced rather than recovered. <b>Revoking a key takes effect on a console that is already running</b>, not at the next restart, and revoked keys are marked rather than deleted so one that turns up in an old log can still be named. Before revoking anything, <code>key-list</code> answers the question that actually matters: whether it is still in use.</p>
+
+    <h3 class="dep-h3">Where credentials live</h3>
+    <p class="muted">All three in <code>&lt;workspace&gt;/.duckle/console.db</code>. A copy of that file, or a backup of the workspace, admits nobody.</p>
+
+    <table class="dep-table">
+      <tr><th>Credential</th><th>Kept as</th><th>Why that one</th></tr>
+      <tr><td>Account token</td><td>Argon2id</td><td>A person may have chosen it, so it is treated as a password.</td></tr>
+      <tr><td>Session id</td><td>SHA-256</td><td>Generated here with 256 bits of entropy. No dictionary to defend against.</td></tr>
+      <tr><td>API key</td><td>SHA-256</td><td>Same, and an integration polling every few seconds must not pay for a password hash on every call.</td></tr>
+    </table>
+
+    <p class="muted">The browser holds a random session id, never the credential. Its cookie is:</p>
+    <ul class="tight">
+      <li><code>HttpOnly</code> so page scripts cannot read it</li>
+      <li><code>SameSite=Strict</code> so another site cannot ride it</li>
+      <li><code>Secure</code> whenever your proxy reports the browser is on https</li>
+      <li>good for 12 hours, and it survives a restart, so a rolling deploy does not sign your team out</li>
+    </ul>
+
+    <p class="muted">Upgrading from an older release carries <code>console-users.json</code> into the database on first start and renames it <code>.migrated</code>, so nobody is locked out and the only copy of a credential store is not destroyed.</p>
+  </div>
+</section>
+
+<section class="section" id="aws">
+  <div class="wrap">
+    <div class="cloud-head"><h2>AWS</h2><span>EC2 for one box, ECS for a managed container, EKS when you already run Kubernetes</span></div>
+
+    <h3 class="dep-h3">EC2, the straightforward one</h3>
+    <p class="muted">A compute-optimised instance with local NVMe is the sweet spot: the engine is parallel, so cores turn directly into throughput, and spill wants fast disk. <code>c7i.4xlarge</code> or <code>m7i.2xlarge</code> is a sensible start; go wider before you go clever.</p>
+
+    <div class="dep-step">
+      <h4>User data</h4>
+      <pre><code>#!/bin/bash
+set -euo pipefail
+
+dnf install -y docker &amp;&amp; systemctl enable --now docker
+mkdir -p /srv/duckle
+
+# Token from Secrets Manager, never baked into the instance or the image.
+TOKEN=$(aws secretsmanager get-secret-value \
+  --secret-id duckle/console-token --query SecretString --output text)
+
+cat &gt;/etc/systemd/system/duckle.service &lt;&lt;UNIT
+[Unit]
+Description=Duckle console
+After=docker.service
+Requires=docker.service
+
+[Service]
+Restart=always
+RestartSec=5
+Environment=DUCKLE_CONSOLE_TOKEN=${TOKEN}
+Environment=DUCKLE_MAX_CONCURRENT_RUNS=4
+ExecStartPre=-/usr/bin/docker rm -f duckle
+ExecStart=/usr/bin/docker run --rm --name duckle \\
+  -p 127.0.0.1:8080:8080 \\
+  -v /srv/duckle:/workspace \\
+  -e DUCKLE_CONSOLE_TOKEN \\
+  -e DUCKLE_MAX_CONCURRENT_RUNS \\
+  --entrypoint duckle-runner \\
+  ghcr.io/slothflowlabs/duckle-web:latest \\
+  serve --host 0.0.0.0 --port 8080 --workspace /workspace
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload &amp;&amp; systemctl enable --now duckle</code></pre>
+      <p class="muted">Note <code>-p 127.0.0.1:8080:8080</code>: the container is reachable from the instance only. Put an ALB in front with an ACM certificate and a target group on 8080, and keep the security group closed to everything else.</p>
+    </div>
+
+    <div class="dep-step">
+      <h4>Storage</h4>
+      <p class="muted">Put <code>/srv/duckle</code> on a dedicated gp3 EBS volume so the workspace survives instance replacement, and snapshot it. If you attach EFS instead, read the note on network filesystems under <a href="#scaling">Scaling</a> first.</p>
+    </div>
+
+    <h3 class="dep-h3">ECS on Fargate</h3>
+    <p class="muted">Managed containers with no instance to patch. Fargate has no local disk worth using, so the workspace goes on EFS.</p>
+    <pre><code>{
+  "family": "duckle",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "4096", "memory": "16384",
+  "volumes": [{
+    "name": "workspace",
+    "efsVolumeConfiguration": { "fileSystemId": "fs-0abc123", "transitEncryption": "ENABLED" }
+  }],
+  "containerDefinitions": [{
+    "name": "duckle",
+    "image": "ghcr.io/slothflowlabs/duckle-web:latest",
+    "entryPoint": ["duckle-runner"],
+    "command": ["serve", "--host", "0.0.0.0", "--port", "8080", "--workspace", "/workspace"],
+    "portMappings": [{ "containerPort": 8080 }],
+    "mountPoints": [{ "sourceVolume": "workspace", "containerPath": "/workspace" }],
+    "secrets": [{
+      "name": "DUCKLE_CONSOLE_TOKEN",
+      "valueFrom": "arn:aws:secretsmanager:eu-west-1:111122223333:secret:duckle/console-token"
+    }]
+  }]
+}</code></pre>
+    <p class="muted">Keep the service at <b>desired count 1</b>. See <a href="#scaling">Scaling</a> for why, and for how to add capacity instead.</p>
+
+    <h3 class="dep-h3">EKS</h3>
+    <p class="muted">A StatefulSet rather than a Deployment, because the workspace is state and the identity is stable.</p>
+    <pre><code>apiVersion: v1
+kind: Secret
+metadata: { name: duckle-console, namespace: data }
+stringData:
+  token: "REPLACE_ME"        # or use External Secrets / IRSA + Secrets Manager
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: duckle, namespace: data }
+spec:
+  serviceName: duckle
+  replicas: 1                # accounts stay on one host. See Scaling.
+  selector: { matchLabels: { app: duckle } }
+  template:
+    metadata: { labels: { app: duckle } }
+    spec:
+      containers:
+        - name: duckle
+          image: ghcr.io/slothflowlabs/duckle-web:latest
+          command: ["duckle-runner"]
+          args: ["serve", "--host", "0.0.0.0", "--port", "8080", "--workspace", "/workspace"]
+          ports: [{ containerPort: 8080 }]
+          env:
+            - name: DUCKLE_CONSOLE_TOKEN
+              valueFrom: { secretKeyRef: { name: duckle-console, key: token } }
+            - name: DUCKLE_MAX_CONCURRENT_RUNS
+              value: "4"
+            - name: DUCKLE_TEMP_DIR
+              value: /spill
+          resources:
+            requests: { cpu: "4", memory: 16Gi }
+            limits:   { cpu: "8", memory: 32Gi }
+          volumeMounts:
+            - { name: workspace, mountPath: /workspace }
+            - { name: spill,     mountPath: /spill }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 20
+      volumes:
+        - name: spill
+          emptyDir: { sizeLimit: 100Gi }
+  volumeClaimTemplates:
+    - metadata: { name: workspace }
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: gp3
+        resources: { requests: { storage: 100Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: duckle, namespace: data }
+spec:
+  selector: { app: duckle }
+  ports: [{ port: 80, targetPort: 8080 }]</code></pre>
+    <p class="muted">Front it with an ingress that terminates TLS. <code>DUCKLE_TEMP_DIR</code> pointed at an <code>emptyDir</code> keeps spill off the persistent volume, where it would otherwise compete with your data for space.</p>
+  </div>
+</section>
+
+<section class="section" id="azure">
+  <div class="wrap">
+    <div class="cloud-head"><h2>Azure</h2><span>A VM, Container Apps for managed, AKS when you already run Kubernetes</span></div>
+
+    <h3 class="dep-h3">Virtual Machine</h3>
+    <p class="muted">Same shape as EC2. <code>Standard_D8s_v5</code> or an <code>F</code>-series if the work is compute-heavy. Attach a Premium SSD for the workspace and use the ephemeral temp disk for spill.</p>
+    <pre><code># Token from Key Vault, using the VM's managed identity.
+TOKEN=$(az keyvault secret show --vault-name my-vault \
+  --name duckle-console-token --query value -o tsv)
+
+docker run -d --restart=always --name duckle \
+  -p 127.0.0.1:8080:8080 \
+  -v /srv/duckle:/workspace \
+  -v /mnt/spill:/spill \
+  -e DUCKLE_CONSOLE_TOKEN="$TOKEN" \
+  -e DUCKLE_TEMP_DIR=/spill \
+  --entrypoint duckle-runner \
+  ghcr.io/slothflowlabs/duckle-web:latest \
+  serve --host 0.0.0.0 --port 8080 --workspace /workspace</code></pre>
+    <p class="muted">Publish it through Application Gateway or an Azure Front Door origin for TLS.</p>
+
+    <h3 class="dep-h3">Container Apps</h3>
+    <div class="warn">
+      <b>Set minimum replicas to 1.</b>
+      <p>Container Apps scales to zero by default. The scheduler runs inside the process, so a scaled-to-zero app fires nothing and wakes only on an HTTP request. Pin <code>minReplicas: 1</code> and <code>maxReplicas: 1</code>, or your crons quietly stop.</p>
+    </div>
+    <pre><code>az containerapp create \
+  --name duckle --resource-group data --environment data-env \
+  --image ghcr.io/slothflowlabs/duckle-web:latest \
+  --min-replicas 1 --max-replicas 1 \
+  --cpu 4 --memory 16Gi \
+  --target-port 8080 --ingress external \
+  --secrets console-token=keyvaultref:https://my-vault.vault.azure.net/secrets/duckle-console-token,identityref:system \
+  --env-vars DUCKLE_CONSOLE_TOKEN=secretref:console-token DUCKLE_MAX_CONCURRENT_RUNS=4 \
+  --command duckle-runner \
+  --args serve --host 0.0.0.0 --port 8080 --workspace /workspace
+
+# Mount an Azure Files share at /workspace so state survives a revision.
+az containerapp update --name duckle --resource-group data \
+  --yaml volume-mount.yaml</code></pre>
+
+    <h3 class="dep-h3">AKS</h3>
+    <p class="muted">The EKS manifest above works unchanged. Swap the storage class:</p>
+    <pre><code>storageClassName: managed-csi-premium     # instead of gp3</code></pre>
+    <p class="muted">Use Workload Identity with the Secrets Store CSI driver to bring <code>DUCKLE_CONSOLE_TOKEN</code> in from Key Vault rather than a Kubernetes Secret.</p>
+  </div>
+</section>
+
+<section class="section" id="gcp">
+  <div class="wrap">
+    <div class="cloud-head"><h2>Google Cloud</h2><span>Compute Engine, GKE, and a warning about Cloud Run</span></div>
+
+    <h3 class="dep-h3">Compute Engine</h3>
+    <p class="muted"><code>c3-standard-8</code> upward, with a Local SSD for spill. A container-optimised image keeps the host minimal.</p>
+    <pre><code>gcloud compute instances create-with-container duckle \
+  --machine-type=c3-standard-8 \
+  --container-image=ghcr.io/slothflowlabs/duckle-web:latest \
+  --container-command=duckle-runner \
+  --container-arg=serve --container-arg=--host --container-arg=0.0.0.0 \
+  --container-arg=--port --container-arg=8080 \
+  --container-arg=--workspace --container-arg=/workspace \
+  --container-mount-disk=mount-path=/workspace,name=duckle-ws \
+  --container-env=DUCKLE_MAX_CONCURRENT_RUNS=4 \
+  --disk=name=duckle-ws,auto-delete=no \
+  --no-address</code></pre>
+    <p class="muted">Read the token from Secret Manager on boot rather than passing it on the command line, where it would land in instance metadata.</p>
+
+    <h3 class="dep-h3">Cloud Run</h3>
+    <div class="warn">
+      <b>Cloud Run is the wrong home for the scheduler.</b>
+      <p>Instances are reclaimed when idle and CPU is throttled between requests, so an in-process cron will not fire reliably whatever minimum instance count you set. Invert it instead: have <b>Cloud Scheduler</b> trigger a <b>Cloud Run Job</b> running <code>duckle-runner --pipeline p.json</code>, which exits with a real status code and NDJSON logs. For the console and its scheduler, use Compute Engine or GKE.</p>
+    </div>
+
+    <h3 class="dep-h3">GKE</h3>
+    <p class="muted">The EKS manifest works as-is. Swap the storage class:</p>
+    <pre><code>storageClassName: premium-rwo             # instead of gp3</code></pre>
+    <p class="muted">Bind the pod's service account to a Google service account with Workload Identity so the pipelines themselves can reach BigQuery or GCS without a key file.</p>
+  </div>
+</section>
+
+<section class="section" id="scaling">
+  <div class="wrap">
+    <h2>Scaling</h2>
+    <p class="muted">Duckle scales up before it scales out, and that goes a long way: the engine is parallel and uses every core you give it, so a larger instance is a faster pipeline with no change to the pipeline.</p>
+
+    <div class="warn">
+      <b>Keep console replicas on one host.</b>
+      <p>Several <code>serve</code> processes can share a workspace. Each works out for itself that a schedule is due, and the first to claim the occurrence runs it, so two replicas measured on one machine ran every occurrence once. A run started through one can be followed and cancelled through another, behind a load balancer. What does not cross machines yet is the console's accounts: they are SQLite in WAL mode, which is not safe on network storage. So on Kubernetes keep <code>replicas: 1</code>, and add capacity across hosts the way below.</p>
+    </div>
+
+    <h3 class="dep-h3">Adding capacity properly</h3>
+    <table class="dep-table">
+      <tr><th>You want</th><th>Do this</th></tr>
+      <tr><td>A single pipeline to finish faster</td><td>A bigger instance. The engine takes all cores by default.</td></tr>
+      <tr><td>More pipelines at the same time</td><td>Raise <code>DUCKLE_MAX_CONCURRENT_RUNS</code> on the console.</td></tr>
+      <tr><td>A wide fan-out spread over machines</td><td>Queue the batch, then run <code>duckle-runner work</code> on as many hosts as you like. Each worker claims items under a lock, so nothing runs twice.</td></tr>
+      <tr><td>To process more than one machine can hold</td><td>Turn on pushdown. The query runs verbatim inside the source database and Duckle keeps the scheduling, lineage, data quality and alerting.</td></tr>
+    </table>
+
+    <p class="muted">Workers as a Kubernetes Deployment, which <i>can</i> scale freely because they pull work rather than schedule it:</p>
+    <pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata: { name: duckle-workers, namespace: data }
+spec:
+  replicas: 6                # scale this freely
+  selector: { matchLabels: { app: duckle-worker } }
+  template:
+    metadata: { labels: { app: duckle-worker } }
+    spec:
+      containers:
+        - name: worker
+          image: ghcr.io/slothflowlabs/duckle-web:latest
+          command: ["duckle-runner"]
+          args: ["work", "--workspace", "/workspace"]
+          volumeMounts: [{ name: workspace, mountPath: /workspace }]
+      volumes:
+        - name: workspace
+          persistentVolumeClaim: { claimName: duckle-shared }</code></pre>
+
+    <div class="warn">
+      <b>If workers share a network filesystem, prove the locks work first.</b>
+      <p>Workers coordinate with OS advisory locks. On a filesystem that silently ignores them, every worker takes every item and the whole batch runs as many times as you have workers. <code>duckle-runner work</code> refuses to start when it detects this, and you can check deliberately with <code>--check</code>. Do that once per cluster before trusting a fan-out.</p>
+    </div>
+
+    <p class="muted">The one thing Duckle does not do is split a single query across a cluster. When a job needs that, push it down into the system that has it.</p>
+  </div>
+</section>
+
+<section class="section" id="hardening">
+  <div class="wrap">
+    <h2>Before you call it production</h2>
+    <div class="dep-grid">
+      <div class="dep-card">
+        <h4>Give people their own accounts</h4>
+        <p>A shared token is fine on day one, but the audit log can only name a person if the person has an account. <code>console add-user</code> with <code>viewer</code>, <code>operator</code> or <code>admin</code>.</p>
+      </div>
+      <div class="dep-card">
+        <h4>Terminate TLS in front</h4>
+        <p>ALB, Application Gateway, a Google load balancer or an ingress controller. Port 8080 is plain HTTP and should never face the internet.</p>
+      </div>
+      <div class="dep-card">
+        <h4>Back up the workspace</h4>
+        <p>Snapshot the volume. It carries incremental watermarks and the encryption keys under <code>.duckle/keys/</code>: losing those means full reloads and re-entered secrets.</p>
+      </div>
+      <div class="dep-card">
+        <h4>Make the proxy send <code>X-Forwarded-Proto</code></h4>
+        <p>The session cookie is marked <code>Secure</code> only when that header says the browser is on <code>https</code>, because always setting it would stop the cookie being stored during plain-HTTP local use. Most ingress controllers and load balancers send it by default; confirm yours does, or sessions travel without the flag.</p>
+      </div>
+      <div class="dep-card">
+        <h4>Sessions last 12 hours</h4>
+        <p>They are kept in <code>.duckle/console-sessions.json</code> as a hash of the id, so a restart or a rolling deploy does not sign everyone out and a copy of the workspace admits nobody. Expired ones are dropped at startup and at each sign-in. Back the workspace up, but keep that file out of version control.</p>
+      </div>
+      <div class="dep-card">
+        <h4>Keep secrets out of the image</h4>
+        <p>Secrets Manager, Key Vault or Secret Manager, injected at run time. Never bake a token into a layer and never commit <code>.duckle/keys/</code>.</p>
+      </div>
+      <div class="dep-card">
+        <h4>Put the workspace in git</h4>
+        <p>Pipelines are plain files. Review them in a pull request and roll them back like code, so a pipeline outlives whoever wrote it.</p>
+      </div>
+      <div class="dep-card">
+        <h4>Point spill at fast local disk</h4>
+        <p><code>DUCKLE_TEMP_DIR</code> on NVMe or an <code>emptyDir</code>, not on the persistent volume where it competes with your data for space.</p>
+      </div>
+    </div>
+
+    <p class="muted" style="margin-top:26px;">Something here not match what you hit? <a href="https://github.com/slothflowlabs/duckle/issues">Open an issue</a> or ask in <a href="https://discord.com/invite/rUeAStJbWb">Discord</a>. Deployment notes age faster than code, and we would rather hear about it.</p>
+  </div>
+</section>
+
+<!-- v3:footer -->
+<section class="sec cta-sec" aria-labelledby="closingLine">
+  <div class="wrap">
+    <div class="cta-box" data-rv>
+      <p class="cta-h" id="closingLine"><span>Duckle Cloud</span> <span>is coming.</span> <span class="k">Get ready.</span></p>
+      <div class="cta-r">
+        <p>Get ready for a free 90-day trial. Join the early-access list and we will tell you when it opens.</p>
+        <a class="pill-btn pill-sm js-cloud" href="index.html#cloud">Get early access <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+      </div>
+      <img class="cta-obj" src="assets/img/duckle-mark.v4.svg" alt="" width="190" height="190" />
+    </div>
+  </div>
+</section>
+<footer class="footer" data-nav="red">
+  <div class="wrap">
+    <div class="ft-top">
+      <div class="ft-legal">
+        <p>&copy; 2026 Duckle by SlothFlowLabs. MIT OR Apache-2.0.<br />Direct any questions to: <a class="js-contact" href="#contact">the contact form</a></p>
+        <ul class="ft-list"><li><a href="https://github.com/slothflowlabs/duckle/blob/main/CODE_SIGNING_POLICY.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Code signing policy</a></li><li><a href="https://github.com/slothflowlabs/duckle/blob/main/SECURITY.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Security</a></li></ul>
+      </div>
+      <div class="ft-cols">
+        <ul class="ft-list"><li><a href="index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Home</a></li><li><a href="use-cases.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Use cases</a></li><li><a href="connectors/index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Connectors</a></li><li><a href="deploy.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Deploy</a></li><li><a href="docs/index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Docs</a></li></ul>
+        <ul class="ft-list"><li><a href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>GitHub</a></li><li><a href="https://github.com/slothflowlabs/duckle/releases" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Releases</a></li><li><a href="https://discord.gg/rUeAStJbWb" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Discord</a></li><li><a href="https://github.com/slothflowlabs/duckle/blob/main/docs/python.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Python API</a></li><li><a href="docs/learn.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Learn</a></li></ul>
+      </div>
+      <a class="ft-up" href="#"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></span>Back to Top</a>
+    </div>
+    <div class="ft-cards">
+      <div class="fc fc-dark" data-rv>
+        <p class="fc-n">236<i class="pl"><span class="sr-only">+</span></i></p>
+        <p>Connectors, from databases to SaaS APIs.</p>
+        <div class="fc-logos"><span><img src="assets/img/logos/postgresql.svg" alt="" width="20" height="20" /></span><span><img src="assets/img/logos/snowflake.svg" alt="" width="20" height="20" /></span><span><img src="assets/img/logos/kafka.svg" alt="" width="20" height="20" /></span><span><img src="assets/img/logos/amazon-s3.svg" alt="" width="20" height="20" /></span><span><img src="assets/img/logos/bigquery.svg" alt="" width="20" height="20" /></span><span><img src="assets/img/logos/salesforce.svg" alt="" width="20" height="20" /></span></div>
+      </div>
+      <div class="fc fc-light" data-rv style="--i:1">
+        <p class="fc-n">446</p>
+        <p>Components, every one on the same canvas.</p>
+        <div class="fc-tags"><span>Sources</span><span>Transforms</span><span>Sinks</span><span>Quality checks</span></div>
+      </div>
+      <a class="fc fc-dark fc-gh" href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener" data-rv style="--i:2">
+        <span class="fc-ghl"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.83 1.24 1.83 1.24 1.07 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3"/></svg>GitHub</span>
+        <span class="fc-stars" id="ghCount">&#9733;</span>
+        <span class="fc-ghs">Star the repository</span>
+        <span class="tapes" aria-hidden="true"><span><b>open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> </b></span><span><b>open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> </b></span></span>
+      </a>
+      <div class="fc fc-light fc-obj" data-rv style="--i:3">
+        <p class="fc-n">100<i>%</i></p>
+        <p>Open source, MIT OR Apache-2.0.</p>
+        <img src="assets/img/duckle-mark.v4.svg" alt="" width="120" height="120" />
+      </div>
+    </div>
+    <p class="ft-note">Duckle is an independent project, not part of, affiliated with, or endorsed by DuckDB Labs or MotherDuck.</p>
+  </div>
+  <p class="ft-word" aria-hidden="true"><span>Duckle</span><img src="assets/img/duckle-mark.v4.svg" alt="" width="200" height="200" /></p>
+</footer>
+<!-- /v3:footer -->
+<!-- v3:scripts -->
+<script src="assets/js/guard.js"></script>
+<script src="assets/js/site.js"></script>
+<script src="assets/js/motion.js" defer onerror="document.documentElement.classList.remove('motion')"></script>
+<!-- /v3:scripts -->
+</body>
+</html>

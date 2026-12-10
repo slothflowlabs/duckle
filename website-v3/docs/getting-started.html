@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Install and quickstart - Duckle</title>
+<link rel="icon" href="../assets/img/duckle-mark.v4.svg" />
+<!-- v3:head -->
+<link rel="preload" href="../assets/fonts/anybody-wide.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="../assets/fonts/outfit-var.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="stylesheet" href="../assets/css/v3.css" />
+<script>(function(){var d=document.documentElement;d.setAttribute("data-theme","dark");if(!(window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches))d.classList.add("motion")})();</script>
+<!-- /v3:head -->
+<link rel="canonical" href="https://duckle.org/docs/getting-started.html" />
+<meta name="robots" content="index, follow" />
+<meta name="author" content="Duckle" />
+<meta property="og:type" content="article" />
+<meta property="og:site_name" content="Duckle" />
+<meta property="og:url" content="https://duckle.org/docs/getting-started.html" />
+<meta property="og:title" content="Install and quickstart - Duckle" />
+<meta property="og:description" content="Install Duckle and build your first pipeline on DuckDB in minutes. Download the single binary for Windows, macOS or Linux. No installer, no account, no telemetry." />
+<meta property="og:image" content="https://duckle.org/assets/img/og-card.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:url" content="https://duckle.org/docs/getting-started.html" />
+<meta name="twitter:title" content="Install and quickstart - Duckle" />
+<meta name="twitter:description" content="Install Duckle and build your first pipeline on DuckDB in minutes. Download the single binary for Windows, macOS or Linux. No installer, no account, no telemetry." />
+<meta name="twitter:image" content="https://duckle.org/assets/img/og-card.png" />
+<meta name="description" content="Install Duckle and build your first pipeline on DuckDB in minutes. Download the single binary for Windows, macOS or Linux. No installer, no account, no telemetry." />
+<meta name="keywords" content="visual ETL tool, DuckDB ETL, open source ETL, ELT tool, code-first ETL, Python ETL, ETL for AI agents, MCP ETL, data pipeline builder, dbt GUI, dbt on DuckDB, DuckLake, Quack DuckDB, no-code data pipeline, Fivetran alternative, Airbyte alternative, Talend alternative, dlt alternative, self-hosted ETL, local-first ETL" />
+<meta name="theme-color" content="#07090f" />
+<link rel="apple-touch-icon" href="../assets/img/duckle-mark.v4.svg" />
+<link rel="manifest" href="../site.webmanifest" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Home",
+      "item": "https://duckle.org/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Docs",
+      "item": "https://duckle.org/docs/index.html"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "Getting started",
+      "item": "https://duckle.org/docs/getting-started.html"
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Getting started with Duckle: install and build your first pipeline",
+  "description": "Install Duckle and build your first pipeline on DuckDB in minutes. Download the single binary for Windows, macOS or Linux. No installer, no account, no telemetry.",
+  "author": {
+    "@type": "Organization",
+    "name": "SlothFlow Labs"
+  },
+  "publisher": {
+    "@type": "Organization",
+    "name": "SlothFlow Labs",
+    "logo": {
+      "@type": "ImageObject",
+      "url": "https://duckle.org/assets/img/duckle-mark.v4.svg"
+    }
+  },
+  "datePublished": "2026-06-15",
+  "dateModified": "2026-07-13",
+  "mainEntityOfPage": "https://duckle.org/docs/getting-started.html",
+  "image": "https://duckle.org/assets/img/og-card.png"
+}
+</script>
+</head>
+<body>
+
+<!-- v3:header -->
+<a class="skip" href="#main">Skip to content</a>
+<div class="loadbar" aria-hidden="true"></div>
+<header class="nav" id="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html" aria-label="Duckle home"><img src="../assets/img/duckle-mark.v4.svg" alt="" width="46" height="46" /><span>Duckle</span></a>
+    <a class="tab js-cloud" href="../index.html#cloud" aria-label="Try Duckle Cloud free for 90 days"><span>Try</span><span>Cloud</span><span>Free</span></a>
+    <button class="burger" id="menuBtn" type="button" aria-label="Open the menu" aria-controls="menu" aria-expanded="false"><i></i><i></i><i></i></button>
+  </div>
+</header>
+<div class="menu" id="menu">
+  <nav class="menu-big" aria-label="Main">
+    <a href="../index.html" style="--i:0">Home</a>
+    <a href="../use-cases.html" style="--i:1">Use cases</a>
+    <a href="../connectors/index.html" style="--i:2">Connectors</a>
+    <a href="../deploy.html" style="--i:3">Deploy</a>
+    <a href="../docs/index.html" style="--i:4">Docs</a>
+    <a href="https://github.com/slothflowlabs/duckle/releases/latest" target="_blank" rel="noopener" style="--i:5">Download</a>
+  </nav>
+  <div class="menu-small"><a href="https://github.com/slothflowlabs/duckle/blob/main/docs/python.md" target="_blank" rel="noopener">Python API</a><a href="../docs/ai-duckie.html">Duckie AI</a><a href="../docs/components.html">Components</a><a href="../docs/automation.html">Automation and MCP</a><a href="../docs/integrations.html">Integrations</a><a href="../docs/learn.html">Learn</a><a href="../learn.html">Interactive course</a><a href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/slothflowlabs/duckle/releases" target="_blank" rel="noopener">Releases</a><a href="#contact" class="js-contact">Contact</a></div>
+</div>
+<div class="fly" id="fly" aria-hidden="true" hidden>
+  <div class="fly-in">
+    <button class="fly-x" type="button" tabindex="-1" title="Stop the banner">&times;</button>
+    <a class="fly-go js-cloud" href="../index.html#cloud" tabindex="-1"><span class="fly-banner">Duckle Cloud is coming <i>&#10033;</i> Sign up for a free 90-day trial <b>&rarr;</b></span><span class="fly-rope"></span><img class="fly-cloud" src="../assets/img/cloud.svg" alt="" width="124" height="80" /></a>
+  </div>
+</div>
+<!-- /v3:header -->
+<div id="main" class="wrap section">
+  <div class="docs-shell">
+    <aside class="docs-side">
+      <h4>Getting started</h4>
+      <a href="index.html">Overview</a>
+      <a href="getting-started.html">Install &amp; quickstart</a>
+      <h4>Reference</h4>
+      <a href="components.html">Component reference</a>
+      <a href="integrations.html">Integrations directory</a>
+      <h4>Guides</h4>
+      <a href="ai-duckie.html">Duckie AI &amp; AI transforms</a>
+      <a href="automation.html">Scheduling, MCP &amp; deploy</a>
+      <a href="learn.html">Learn hub</a>
+      <a href="../use-cases.html">Use cases</a>
+      <h4>Project</h4>
+      <a href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/slothflowlabs/duckle/releases" target="_blank" rel="noopener">Releases</a>
+    </aside>
+    <main class="docs-main">
+<span class="eyebrow">Getting started</span>
+<h1>Install and quickstart</h1>
+<p class="lead">Duckle ships as a single-file desktop app of roughly 65 MB for Windows, macOS, and Linux. The engines it needs install on first launch, so there is nothing to set up by hand. It is free and open source under MIT OR Apache-2.0.</p>
+
+<h2>Download</h2>
+<p>Download the latest binary for your operating system from the <a href="https://github.com/slothflowlabs/duckle/releases/latest" target="_blank" rel="noopener">GitHub Releases page</a>. There is no installer: Duckle is a single executable that you run directly.</p>
+<p>Each release publishes six assets, one per platform and architecture:</p>
+<table>
+  <thead>
+    <tr><th>Platform</th><th>Asset</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Windows (x64)</td><td><code>Duckle-windows-x64.exe</code></td></tr>
+    <tr><td>Windows (ARM64)</td><td><code>Duckle-windows-arm64.exe</code></td></tr>
+    <tr><td>macOS (Apple silicon)</td><td><code>Duckle-macos-arm64</code></td></tr>
+    <tr><td>macOS (Intel)</td><td><code>Duckle-macos-x64</code></td></tr>
+    <tr><td>Linux (x64)</td><td><code>Duckle-linux-x64</code></td></tr>
+    <tr><td>Linux (ARM64)</td><td><code>Duckle-linux-arm64</code></td></tr>
+  </tbody>
+</table>
+
+<h2 id="first-run">The first time you open it</h2>
+<p>The downloads are not yet code-signed, so each operating system asks once before it runs Duckle.</p>
+<ul>
+  <li><b>Windows.</b> Double-click the <code>.exe</code>. If SmartScreen says it protected your PC, click <b>More info</b>, then <b>Run anyway</b>. Smart App Control has no such button: it allows no unsigned app, so it must be turned off (Windows Security, App &amp; browser control, Smart App Control settings).</li>
+  <li><b>macOS.</b> In Terminal, <code>chmod +x Duckle-macos-arm64 &amp;&amp; ./Duckle-macos-arm64</code> (Intel: <code>Duckle-macos-x64</code>). When macOS says it could not verify the app, open <b>System Settings</b>, then <b>Privacy &amp; Security</b>, scroll down, click <b>Open Anyway</b>, and <b>Open</b> when the warning comes back. Or clear the download's quarantine flag before the first run: <code>xattr -d com.apple.quarantine Duckle-macos-arm64</code>. Right-click and Open no longer gets past this since macOS 15.</li>
+  <li><b>Linux.</b> <code>chmod +x Duckle-linux-x64 &amp;&amp; ./Duckle-linux-x64</code> (Arm: <code>Duckle-linux-arm64</code>). It needs WebKitGTK 4.1 (<code>libwebkit2gtk-4.1-0</code> on Debian and Ubuntu).</li>
+</ul>
+
+<h2>First launch: install the engine</h2>
+<p>On first run, a guided Setup step downloads the DuckDB CLI (tracking v2.0.1) and pre-fetches the extensions Duckle uses, with per-extension progress. The pre-fetched extensions are <code>httpfs</code>, <code>azure</code>, <code>sqlite</code>, <code>postgres</code>, <code>mysql</code>, <code>excel</code>, <code>iceberg</code>, <code>delta</code>, <code>ducklake</code>, <code>vss</code>, and <code>fts</code>.</p>
+<p>The spatial extension (roughly 50 MB of GDAL) is larger, so it is lazy-loaded on first use of a geospatial node rather than downloaded up front. The optional Duckie AI model (roughly 1.1 GB) is a separate, opt-in download that you can enable later.</p>
+
+<h2>Build from source</h2>
+<p>Building from source is optional. The prerequisites are Rust (stable) and Node 20 or newer. Duckle is a Cargo workspace paired with a Tauri 2 and React 19 frontend.</p>
+<pre><code>npm --prefix frontend ci
+npm --prefix frontend run build
+cargo build --release --manifest-path apps/desktop/Cargo.toml --features custom-protocol</code></pre>
+<p>The headless runner lives at <code>crates/duckle-runner</code> and the MCP server at <code>crates/duckle-mcp</code>.</p>
+
+<h2 id="first-pipeline">Your first pipeline</h2>
+<ol>
+  <li><b>Add a source.</b> Drag a CSV source from the palette onto the canvas and set its path.</li>
+  <li><b>Add a transform.</b> For example a Filter or Map, then wire <code>source.main</code> to it.</li>
+  <li><b>Add a sink.</b> For example a Parquet sink, and set the output path.</li>
+  <li><b>Press Run (or F5).</b> Duckle compiles the pipeline to SQL, runs it on DuckDB, and shows per-node row counts, timings, and a live preview.</li>
+  <li><b>Iterate.</b> Every node has Basic, Schema, Preview, Advanced, and Validation tabs, and the Plan tab shows the generated SQL.</li>
+</ol>
+<p>Instead of wiring nodes by hand, you can ask Duckie in plain English and click Insert into canvas. See <a href="ai-duckie.html">Duckie AI &amp; AI transforms</a> for details.</p>
+
+<h2>Where things live</h2>
+<p>A workspace is a folder you pick. Pipelines, connections, contexts, and routines are stored as plain JSON files under it, in <code>pipelines/</code>, <code>connections/</code>, <code>contexts/</code>, and <code>routines/</code>, so the whole workspace is git-friendly. Secrets are encrypted at rest.</p>
+
+<div class="note"><b>Next:</b> explore the full <a href="components.html">component reference</a> or wire up a <a href="automation.html">schedule</a>.</div>
+    </main>
+  </div>
+</div>
+<!-- v3:footer -->
+<section class="sec cta-sec" aria-labelledby="closingLine">
+  <div class="wrap">
+    <div class="cta-box" data-rv>
+      <p class="cta-h" id="closingLine"><span>Duckle Cloud</span> <span>is coming.</span> <span class="k">Get ready.</span></p>
+      <div class="cta-r">
+        <p>Get ready for a free 90-day trial. Join the early-access list and we will tell you when it opens.</p>
+        <a class="pill-btn pill-sm js-cloud" href="../index.html#cloud">Get early access <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+      </div>
+      <img class="cta-obj" src="../assets/img/duckle-mark.v4.svg" alt="" width="190" height="190" />
+    </div>
+  </div>
+</section>
+<footer class="footer" data-nav="red">
+  <div class="wrap">
+    <div class="ft-top">
+      <div class="ft-legal">
+        <p>&copy; 2026 Duckle by SlothFlowLabs. MIT OR Apache-2.0.<br />Direct any questions to: <a class="js-contact" href="#contact">the contact form</a></p>
+        <ul class="ft-list"><li><a href="https://github.com/slothflowlabs/duckle/blob/main/CODE_SIGNING_POLICY.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Code signing policy</a></li><li><a href="https://github.com/slothflowlabs/duckle/blob/main/SECURITY.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Security</a></li></ul>
+      </div>
+      <div class="ft-cols">
+        <ul class="ft-list"><li><a href="../index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Home</a></li><li><a href="../use-cases.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Use cases</a></li><li><a href="../connectors/index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Connectors</a></li><li><a href="../deploy.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Deploy</a></li><li><a href="../docs/index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Docs</a></li></ul>
+        <ul class="ft-list"><li><a href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>GitHub</a></li><li><a href="https://github.com/slothflowlabs/duckle/releases" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Releases</a></li><li><a href="https://discord.gg/rUeAStJbWb" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Discord</a></li><li><a href="https://github.com/slothflowlabs/duckle/blob/main/docs/python.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Python API</a></li><li><a href="../docs/learn.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Learn</a></li></ul>
+      </div>
+      <a class="ft-up" href="#"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></span>Back to Top</a>
+    </div>
+    <div class="ft-cards">
+      <div class="fc fc-dark" data-rv>
+        <p class="fc-n">236<i class="pl"><span class="sr-only">+</span></i></p>
+        <p>Connectors, from databases to SaaS APIs.</p>
+        <div class="fc-logos"><span><img src="../assets/img/logos/postgresql.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/snowflake.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/kafka.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/amazon-s3.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/bigquery.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/salesforce.svg" alt="" width="20" height="20" /></span></div>
+      </div>
+      <div class="fc fc-light" data-rv style="--i:1">
+        <p class="fc-n">446</p>
+        <p>Components, every one on the same canvas.</p>
+        <div class="fc-tags"><span>Sources</span><span>Transforms</span><span>Sinks</span><span>Quality checks</span></div>
+      </div>
+      <a class="fc fc-dark fc-gh" href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener" data-rv style="--i:2">
+        <span class="fc-ghl"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.83 1.24 1.83 1.24 1.07 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3"/></svg>GitHub</span>
+        <span class="fc-stars" id="ghCount">&#9733;</span>
+        <span class="fc-ghs">Star the repository</span>
+        <span class="tapes" aria-hidden="true"><span><b>open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> </b></span><span><b>open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> </b></span></span>
+      </a>
+      <div class="fc fc-light fc-obj" data-rv style="--i:3">
+        <p class="fc-n">100<i>%</i></p>
+        <p>Open source, MIT OR Apache-2.0.</p>
+        <img src="../assets/img/duckle-mark.v4.svg" alt="" width="120" height="120" />
+      </div>
+    </div>
+    <p class="ft-note">Duckle is an independent project, not part of, affiliated with, or endorsed by DuckDB Labs or MotherDuck.</p>
+  </div>
+  <p class="ft-word" aria-hidden="true"><span>Duckle</span><img src="../assets/img/duckle-mark.v4.svg" alt="" width="200" height="200" /></p>
+</footer>
+<!-- /v3:footer -->
+<!-- v3:scripts -->
+<script src="../assets/js/guard.js"></script>
+<script src="../assets/js/site.js"></script>
+<script src="../assets/js/motion.js" defer onerror="document.documentElement.classList.remove('motion')"></script>
+<!-- /v3:scripts -->
+</body>
+</html>

@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Integrations directory - Duckle</title>
+<meta name="description" content="Browse every Duckle connector across databases, warehouses, lakehouses, object storage, streaming, NoSQL, vector DBs and SaaS APIs, all on DuckDB, on infrastructure you own." />
+<meta name="keywords" content="visual ETL tool, DuckDB ETL, open source ETL, ELT tool, code-first ETL, Python ETL, ETL for AI agents, MCP ETL, data pipeline builder, dbt GUI, dbt on DuckDB, DuckLake, Quack DuckDB, no-code data pipeline, Fivetran alternative, Airbyte alternative, Talend alternative, dlt alternative, self-hosted ETL, local-first ETL" />
+<link rel="icon" href="../assets/img/duckle-mark.v4.svg" />
+<!-- v3:head -->
+<link rel="preload" href="../assets/fonts/anybody-wide.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="../assets/fonts/outfit-var.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="stylesheet" href="../assets/css/v3.css" />
+<script>(function(){var d=document.documentElement;d.setAttribute("data-theme","dark");if(!(window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches))d.classList.add("motion")})();</script>
+<!-- /v3:head -->
+<link rel="canonical" href="https://duckle.org/docs/integrations.html" />
+<meta name="robots" content="index, follow" />
+<meta name="author" content="Duckle" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Duckle" />
+<meta property="og:url" content="https://duckle.org/docs/integrations.html" />
+<meta property="og:title" content="Integrations directory - Duckle" />
+<meta property="og:description" content="Browse every Duckle connector across databases, warehouses, lakehouses, object storage, streaming, NoSQL, vector DBs and SaaS APIs, all on DuckDB, on infrastructure you own." />
+<meta property="og:image" content="https://duckle.org/assets/img/og-card.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:url" content="https://duckle.org/docs/integrations.html" />
+<meta name="twitter:title" content="Integrations directory - Duckle" />
+<meta name="twitter:description" content="Browse every Duckle connector across databases, warehouses, lakehouses, object storage, streaming, NoSQL, vector DBs and SaaS APIs, all on DuckDB, on infrastructure you own." />
+<meta name="twitter:image" content="https://duckle.org/assets/img/og-card.png" />
+<meta name="theme-color" content="#07090f" />
+<link rel="apple-touch-icon" href="../assets/img/duckle-mark.v4.svg" />
+<link rel="manifest" href="../site.webmanifest" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Home",
+      "item": "https://duckle.org/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Docs",
+      "item": "https://duckle.org/docs/index.html"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "Integrations",
+      "item": "https://duckle.org/docs/integrations.html"
+    }
+  ]
+}
+</script>
+</head>
+<body>
+
+<!-- v3:header -->
+<a class="skip" href="#main">Skip to content</a>
+<div class="loadbar" aria-hidden="true"></div>
+<header class="nav" id="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html" aria-label="Duckle home"><img src="../assets/img/duckle-mark.v4.svg" alt="" width="46" height="46" /><span>Duckle</span></a>
+    <a class="tab js-cloud" href="../index.html#cloud" aria-label="Try Duckle Cloud free for 90 days"><span>Try</span><span>Cloud</span><span>Free</span></a>
+    <button class="burger" id="menuBtn" type="button" aria-label="Open the menu" aria-controls="menu" aria-expanded="false"><i></i><i></i><i></i></button>
+  </div>
+</header>
+<div class="menu" id="menu">
+  <nav class="menu-big" aria-label="Main">
+    <a href="../index.html" style="--i:0">Home</a>
+    <a href="../use-cases.html" style="--i:1">Use cases</a>
+    <a href="../connectors/index.html" style="--i:2">Connectors</a>
+    <a href="../deploy.html" style="--i:3">Deploy</a>
+    <a href="../docs/index.html" style="--i:4">Docs</a>
+    <a href="https://github.com/slothflowlabs/duckle/releases/latest" target="_blank" rel="noopener" style="--i:5">Download</a>
+  </nav>
+  <div class="menu-small"><a href="https://github.com/slothflowlabs/duckle/blob/main/docs/python.md" target="_blank" rel="noopener">Python API</a><a href="../docs/ai-duckie.html">Duckie AI</a><a href="../docs/components.html">Components</a><a href="../docs/automation.html">Automation and MCP</a><a href="../docs/integrations.html">Integrations</a><a href="../docs/learn.html">Learn</a><a href="../learn.html">Interactive course</a><a href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/slothflowlabs/duckle/releases" target="_blank" rel="noopener">Releases</a><a href="#contact" class="js-contact">Contact</a></div>
+</div>
+<div class="fly" id="fly" aria-hidden="true" hidden>
+  <div class="fly-in">
+    <button class="fly-x" type="button" tabindex="-1" title="Stop the banner">&times;</button>
+    <a class="fly-go js-cloud" href="../index.html#cloud" tabindex="-1"><span class="fly-banner">Duckle Cloud is coming <i>&#10033;</i> Sign up for a free 90-day trial <b>&rarr;</b></span><span class="fly-rope"></span><img class="fly-cloud" src="../assets/img/cloud.svg" alt="" width="124" height="80" /></a>
+  </div>
+</div>
+<!-- /v3:header -->
+
+<div id="main" class="wrap intg-page">
+  <div class="intg-head">
+    <span class="eyebrow">Integrations</span>
+    <h1>Move data from 236 connectors</h1>
+    <p class="lead">146 sources and 90 destinations you can use today. Open source, so you can read exactly how each one works. Search the catalogue or filter by category and direction. Sources read in, destinations write out.</p>
+  </div>
+
+  <div class="intg-layout">
+    <aside class="intg-rail">
+      <label class="intg-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="intgSearch" type="search" placeholder="Search connectors" autocomplete="off" />
+      </label>
+      <div>
+        <div class="intg-rlbl">Type</div>
+        <label class="intg-radio"><input type="radio" name="intgkind" value="all" checked /> All integrations</label>
+        <label class="intg-radio"><input type="radio" name="intgkind" value="s" /> Sources</label>
+        <label class="intg-radio"><input type="radio" name="intgkind" value="d" /> Destinations</label>
+      </div>
+      <div>
+        <div class="intg-rlbl">Categories</div>
+        <div class="intg-catlist" id="intgCats"></div>
+      </div>
+      <div class="intg-cta">
+        <h4>Need a connector that is not here?</h4>
+        <p>We build connectors by hand. Tell us the system you need and we will follow up by email.</p>
+        <a class="btn btn-primary btn-pill js-connector" href="#request">Request a connector</a>
+      </div>
+    </aside>
+
+    <div>
+      <div class="intg-count" id="intgCount"></div>
+      <div class="intg-grid" id="intgGrid"></div>
+    </div>
+  </div>
+
+  <div class="note" style="margin-top:34px;"><b>Roadmap.</b> Roadmap connectors (e.g. IBM DB2, Pulsar sink, multi-shard Kinesis, Chroma, LanceDB) are reserved in the palette and shipping engine-by-engine. All upserts support optional CDC delete propagation. For the transforms and quality nodes that run between source and sink, see the <a href="components.html">component reference</a>.</div>
+</div>
+
+<!-- v3:footer -->
+<section class="sec cta-sec" aria-labelledby="closingLine">
+  <div class="wrap">
+    <div class="cta-box" data-rv>
+      <p class="cta-h" id="closingLine"><span>Duckle Cloud</span> <span>is coming.</span> <span class="k">Get ready.</span></p>
+      <div class="cta-r">
+        <p>Get ready for a free 90-day trial. Join the early-access list and we will tell you when it opens.</p>
+        <a class="pill-btn pill-sm js-cloud" href="../index.html#cloud">Get early access <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+      </div>
+      <img class="cta-obj" src="../assets/img/duckle-mark.v4.svg" alt="" width="190" height="190" />
+    </div>
+  </div>
+</section>
+<footer class="footer" data-nav="red">
+  <div class="wrap">
+    <div class="ft-top">
+      <div class="ft-legal">
+        <p>&copy; 2026 Duckle by SlothFlowLabs. MIT OR Apache-2.0.<br />Direct any questions to: <a class="js-contact" href="#contact">the contact form</a></p>
+        <ul class="ft-list"><li><a href="https://github.com/slothflowlabs/duckle/blob/main/CODE_SIGNING_POLICY.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Code signing policy</a></li><li><a href="https://github.com/slothflowlabs/duckle/blob/main/SECURITY.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Security</a></li></ul>
+      </div>
+      <div class="ft-cols">
+        <ul class="ft-list"><li><a href="../index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Home</a></li><li><a href="../use-cases.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Use cases</a></li><li><a href="../connectors/index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Connectors</a></li><li><a href="../deploy.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Deploy</a></li><li><a href="../docs/index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Docs</a></li></ul>
+        <ul class="ft-list"><li><a href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>GitHub</a></li><li><a href="https://github.com/slothflowlabs/duckle/releases" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Releases</a></li><li><a href="https://discord.gg/rUeAStJbWb" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Discord</a></li><li><a href="https://github.com/slothflowlabs/duckle/blob/main/docs/python.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Python API</a></li><li><a href="../docs/learn.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Learn</a></li></ul>
+      </div>
+      <a class="ft-up" href="#"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></span>Back to Top</a>
+    </div>
+    <div class="ft-cards">
+      <div class="fc fc-dark" data-rv>
+        <p class="fc-n">236<i class="pl"><span class="sr-only">+</span></i></p>
+        <p>Connectors, from databases to SaaS APIs.</p>
+        <div class="fc-logos"><span><img src="../assets/img/logos/postgresql.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/snowflake.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/kafka.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/amazon-s3.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/bigquery.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/salesforce.svg" alt="" width="20" height="20" /></span></div>
+      </div>
+      <div class="fc fc-light" data-rv style="--i:1">
+        <p class="fc-n">446</p>
+        <p>Components, every one on the same canvas.</p>
+        <div class="fc-tags"><span>Sources</span><span>Transforms</span><span>Sinks</span><span>Quality checks</span></div>
+      </div>
+      <a class="fc fc-dark fc-gh" href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener" data-rv style="--i:2">
+        <span class="fc-ghl"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.83 1.24 1.83 1.24 1.07 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3"/></svg>GitHub</span>
+        <span class="fc-stars" id="ghCount">&#9733;</span>
+        <span class="fc-ghs">Star the repository</span>
+        <span class="tapes" aria-hidden="true"><span><b>open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> </b></span><span><b>open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> </b></span></span>
+      </a>
+      <div class="fc fc-light fc-obj" data-rv style="--i:3">
+        <p class="fc-n">100<i>%</i></p>
+        <p>Open source, MIT OR Apache-2.0.</p>
+        <img src="../assets/img/duckle-mark.v4.svg" alt="" width="120" height="120" />
+      </div>
+    </div>
+    <p class="ft-note">Duckle is an independent project, not part of, affiliated with, or endorsed by DuckDB Labs or MotherDuck.</p>
+  </div>
+  <p class="ft-word" aria-hidden="true"><span>Duckle</span><img src="../assets/img/duckle-mark.v4.svg" alt="" width="200" height="200" /></p>
+</footer>
+<!-- /v3:footer -->
+
+<script>
+// l = logo: a full URL, "gb:<name>" (gilbarbara/logos), "dv:<path>" (devicon),
+// or a bare Simple Icons slug. When there is no brand logo, i = a category icon
+// key (formats / protocols). n=name, c=category, k=kind (s/d/sd).
+const INTG = [
+  // Files & formats
+  {n:'CSV',c:'files',k:'sd',i:'file'},{n:'TSV',c:'files',k:'sd',i:'file'},
+  {n:'Parquet',c:'files',k:'sd',l:'apacheparquet'},{n:'JSON',c:'files',k:'sd',l:'json'},
+  {n:'JSONL',c:'files',k:'sd',l:'json'},{n:'Excel',c:'files',k:'sd',i:'file'},
+  {n:'YAML',c:'files',k:'s',l:'yaml'},{n:'TOML',c:'files',k:'s',l:'toml'},
+  {n:'XML',c:'files',k:'sd',i:'file'},{n:'Avro',c:'files',k:'sd',i:'file'},
+  {n:'Fixed-width',c:'files',k:'s',i:'file'},
+  // Geospatial
+  {n:'GeoJSON',c:'geo',k:'s',i:'map'},{n:'Shapefile',c:'geo',k:'s',i:'map'},
+  {n:'GeoPackage',c:'geo',k:'s',i:'map'},{n:'KML',c:'geo',k:'s',i:'map'},
+  {n:'GPX',c:'geo',k:'s',i:'map'},{n:'GML',c:'geo',k:'s',i:'map'},
+  {n:'Spatial',c:'geo',k:'d',i:'map'},
+  // Lakehouse
+  {n:'Apache Iceberg',c:'lake',k:'sd',i:'layers'},{n:'Delta Lake',c:'lake',k:'s',i:'layers'},
+  {n:'DuckLake',c:'lake',k:'sd',l:'../assets/img/eco/ducklake.svg'},
+  // Databases
+  {n:'PostgreSQL',c:'db',k:'sd',l:'postgresql'},{n:'MySQL',c:'db',k:'sd',l:'mysql'},
+  {n:'MariaDB',c:'db',k:'sd',l:'mariadb'},{n:'CockroachDB',c:'db',k:'sd',l:'cockroachlabs'},
+  {n:'SQL Server',c:'db',k:'s',l:'dv:microsoftsqlserver/microsoftsqlserver-original.svg'},
+  {n:'Oracle',c:'db',k:'s',l:'gb:oracle'},{n:'ClickHouse',c:'db',k:'s',l:'clickhouse'}, {n:'Apache Druid',c:'db',k:'sd',l:'apachedruid'},
+  {n:'SQLite',c:'db',k:'sd',l:'sqlite'},{n:'DuckDB',c:'db',k:'sd',l:'duckdb'},
+  // Warehouses
+  {n:'Snowflake',c:'wh',k:'sd',l:'snowflake'},{n:'BigQuery',c:'wh',k:'sd',l:'googlebigquery'},
+  {n:'Redshift',c:'wh',k:'sd',l:'gb:aws-redshift'},{n:'Databricks',c:'wh',k:'sd',l:'databricks'},
+  {n:'MotherDuck',c:'wh',k:'sd',i:'warehouse'},{n:'Azure Synapse',c:'wh',k:'s',l:'gb:microsoft-azure'},
+  {n:'Quack',c:'wh',k:'sd',l:'../assets/img/eco/quack.svg'},
+  // Object storage
+  {n:'Amazon S3',c:'obj',k:'sd',l:'gb:aws-s3'},{n:'Google Cloud Storage',c:'obj',k:'sd',l:'googlecloud'},
+  {n:'Azure Blob',c:'obj',k:'sd',l:'gb:microsoft-azure'},{n:'MinIO',c:'obj',k:'s',l:'minio'},
+  {n:'Cloudflare R2',c:'obj',k:'s',l:'cloudflare'},{n:'Backblaze B2',c:'obj',k:'s',l:'backblaze'},
+  {n:'HTTP',c:'obj',k:'s',i:'globe'},
+  // Streaming
+  {n:'Apache Kafka',c:'stream',k:'sd',l:'apachekafka'},{n:'Redpanda',c:'stream',k:'s',i:'stream'},
+  {n:'NATS JetStream',c:'stream',k:'sd',l:'natsdotio'},{n:'GCP Pub/Sub',c:'stream',k:'sd',l:'googlecloud'},
+  {n:'RabbitMQ',c:'stream',k:'sd',l:'rabbitmq'},{n:'AWS Kinesis',c:'stream',k:'s',l:'gb:aws-kinesis'},
+  // NoSQL & search
+  {n:'MongoDB',c:'nosql',k:'sd',l:'mongodb'},{n:'Cassandra',c:'nosql',k:'s',l:'apachecassandra'},
+  {n:'ScyllaDB',c:'nosql',k:'s',l:'scylladb'},{n:'Elasticsearch',c:'nosql',k:'s',l:'elasticsearch'},
+  {n:'OpenSearch',c:'nosql',k:'s',l:'opensearch'},{n:'Redis',c:'nosql',k:'s',l:'redis'},
+  {n:'CouchDB',c:'nosql',k:'s',l:'apachecouchdb'},{n:'DynamoDB',c:'nosql',k:'s',l:'gb:aws-dynamodb'},
+  // Vector
+  {n:'pgvector',c:'vector',k:'sd',l:'postgresql'},{n:'Qdrant',c:'vector',k:'sd',l:'qdrant'},
+  {n:'Weaviate',c:'vector',k:'sd',i:'vector'},{n:'Milvus',c:'vector',k:'sd',l:'milvus'},
+  {n:'Pinecone',c:'vector',k:'d',l:'gb:pinecone'},
+  // SaaS & APIs
+  {n:'Salesforce',c:'saas',k:'s',l:'gb:salesforce'},{n:'HubSpot',c:'saas',k:'s',l:'hubspot'},
+  {n:'Pipedrive',c:'saas',k:'s',l:'gb:pipedrive'},{n:'Zendesk',c:'saas',k:'s',l:'zendesk'},
+  {n:'Intercom',c:'saas',k:'s',l:'intercom'},{n:'Stripe',c:'saas',k:'s',l:'stripe'},
+  {n:'QuickBooks',c:'saas',k:'s',l:'quickbooks'},{n:'Xero',c:'saas',k:'s',l:'xero'},
+  {n:'Shopify',c:'saas',k:'s',l:'shopify'},{n:'Notion',c:'saas',k:'s',l:'notion'},
+  {n:'Airtable',c:'saas',k:'s',l:'airtable'},{n:'Asana',c:'saas',k:'s',l:'asana'},
+  {n:'Trello',c:'saas',k:'s',l:'trello'},{n:'ClickUp',c:'saas',k:'s',l:'clickup'},
+  {n:'Monday.com',c:'saas',k:'s',l:'gb:monday-icon'},{n:'GitHub',c:'saas',k:'s',l:'github'},
+  {n:'GitLab',c:'saas',k:'s',l:'gitlab'},{n:'Linear',c:'saas',k:'s',l:'linear'},
+  {n:'Jira',c:'saas',k:'s',l:'jira'},{n:'Slack',c:'saas',k:'s',l:'gb:slack-icon'},
+  {n:'Discord',c:'saas',k:'s',l:'discord'},{n:'Telegram',c:'saas',k:'s',l:'telegram'},
+  {n:'Twilio',c:'saas',k:'s',l:'gb:twilio'},{n:'Mailchimp',c:'saas',k:'s',l:'mailchimp'},
+  {n:'SendGrid',c:'saas',k:'s',l:'gb:sendgrid'},{n:'Segment',c:'saas',k:'s',l:'gb:segment'},
+  {n:'REST',c:'saas',k:'s',i:'api'},{n:'GraphQL',c:'saas',k:'s',l:'graphql'},
+  {n:'OData',c:'saas',k:'s',i:'api'},{n:'SOAP',c:'saas',k:'s',i:'api'},
+  // Transfer & email
+  {n:'FTP',c:'transfer',k:'sd',i:'transfer'},{n:'FTPS',c:'transfer',k:'sd',i:'transfer'},
+  {n:'SFTP',c:'transfer',k:'sd',i:'transfer'},{n:'IMAP',c:'transfer',k:'s',i:'mail'},
+  {n:'SMTP email',c:'transfer',k:'d',i:'mail'},
+  // Other
+  {n:'Webhook listener',c:'other',k:'s',i:'api'},{n:'System clipboard',c:'other',k:'s',i:'clipboard'},
+  {n:'Git repo',c:'other',k:'s',l:'git'},
+];
+
+const CATS = [
+  ['all','All integrations'],['db','Databases'],['wh','Warehouses'],['lake','Lakehouse'],
+  ['files','Files & formats'],['geo','Geospatial'],['obj','Object storage'],['stream','Streaming'],
+  ['nosql','NoSQL & search'],['vector','Vector'],['saas','SaaS & APIs'],
+  ['transfer','Transfer & email'],['other','Other'],
+];
+
+const SI = 'https://cdn.simpleicons.org/';
+const GB = 'https://cdn.jsdelivr.net/gh/gilbarbara/logos/logos/';
+const DV = 'https://cdn.jsdelivr.net/gh/devicons/devicon/icons/';
+// Near-black monochrome glyphs: dark mode serves a light variant.
+const DARK = {json:1, sqlite:1, apachekafka:1, notion:1, github:1};
+
+const ICONS = {
+  file:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>`,
+  map:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.3-7-11a7 7 0 0 1 14 0c0 4.7-7 11-7 11z"/><circle cx="12" cy="10" r="2.4"/></svg>`,
+  layers:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8l9 5 9-5-9-5z"/><path d="M3 13l9 5 9-5"/></svg>`,
+  globe:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18z"/></svg>`,
+  stream:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l2 6 4-15 2 9h7"/></svg>`,
+  vector:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12 4 7.5M12 12l8-4.5M12 12v9"/></svg>`,
+  api:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 4l-4 16"/></svg>`,
+  transfer:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3l4 4-4 4M20 7H8M8 21l-4-4 4-4M4 17h12"/></svg>`,
+  mail:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>`,
+  clipboard:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/></svg>`,
+  warehouse:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21V9l9-5 9 5v12"/><path d="M3 21h18M9 21v-6h6v6"/></svg>`,
+};
+const ICOLOR = {
+  file:'#f4b400', map:'#2eafff', layers:'#7d66ff', globe:'#2eafff', stream:'#ff6900',
+  vector:'#7d66ff', api:'#ff6900', transfer:'#7d66ff', mail:'#2eafff',
+  clipboard:'#8a93a6', warehouse:'#2eafff',
+};
+
+let curCat = 'all', curKind = 'all', q = '';
+
+function kindLabel(k){ return k === 'sd' ? 'Source · Destination' : k === 's' ? 'Source' : 'Destination'; }
+function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+window.intgFail = function(img){
+  const p = img.parentNode;
+  p.style.color = '#8a93a6';
+  p.innerHTML = ICONS.file;
+};
+
+function logoCell(x){
+  if (x.l){
+    const bare = !/^(http|gb:|dv:)/.test(x.l);
+    if (bare && DARK[x.l]){
+      const u = SI + x.l;
+      return '<span class="intg-logo"><img class="logo-light" src="' + u + '" alt="" loading="lazy" /><img class="logo-dark" src="' + u + '/f5f5f5" alt="" loading="lazy" /></span>';
+    }
+    let u = x.l;
+    if (x.l.indexOf('gb:') === 0) u = GB + x.l.slice(3) + '.svg';
+    else if (x.l.indexOf('dv:') === 0) u = DV + x.l.slice(3);
+    else if (!/^(http|\.|\/)/.test(x.l)) u = SI + x.l; // a local path ('../assets/...') is used as is
+    return '<span class="intg-logo"><img src="' + u + '" alt="" loading="lazy" onerror="intgFail(this)" /></span>';
+  }
+  const key = x.i || 'file';
+  return '<span class="intg-logo" style="color:' + (ICOLOR[key] || '#2eafff') + '">' + (ICONS[key] || ICONS.file) + '</span>';
+}
+
+function matchKind(x){ return curKind === 'all' || x.k.indexOf(curKind) !== -1; }
+
+function renderCats(){
+  const host = document.getElementById('intgCats');
+  host.innerHTML = CATS.map(([v,label]) => {
+    const n = v === 'all'
+      ? INTG.filter(matchKind).length
+      : INTG.filter(x => x.c === v && matchKind(x)).length;
+    return '<button type="button" data-v="' + v + '"><span>' + label + '</span><span class="c">' + n + '</span></button>';
+  }).join('');
+  host.querySelectorAll('button').forEach(b =>
+    b.classList.toggle('active', b.dataset.v === curCat));
+}
+
+function render(){
+  const ql = q.trim().toLowerCase();
+  const list = INTG.filter(x =>
+    (curCat === 'all' || x.c === curCat) && matchKind(x) &&
+    (!ql || x.n.toLowerCase().indexOf(ql) !== -1)
+  );
+  const grid = document.getElementById('intgGrid');
+  grid.innerHTML = list.length
+    ? list.map(x =>
+        '<div class="intg-card">' + logoCell(x) +
+        '<span class="intg-meta"><span class="intg-name">' + esc(x.n) + '</span>' +
+        '<span class="intg-kind">' + kindLabel(x.k) + '</span></span></div>').join('')
+    : '<div class="intg-empty">No connectors match. Try a different search or category.</div>';
+  document.getElementById('intgCount').textContent = list.length + ' of ' + INTG.length + ' systems';
+}
+
+document.getElementById('intgCats').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  curCat = b.dataset.v; renderCats(); render();
+});
+document.querySelectorAll('input[name="intgkind"]').forEach(r =>
+  r.addEventListener('change', e => { curKind = e.target.value; renderCats(); render(); }));
+document.getElementById('intgSearch').addEventListener('input', e => { q = e.target.value; render(); });
+
+renderCats();
+render();
+</script>
+<!-- v3:scripts -->
+<script src="../assets/js/guard.js"></script>
+<script src="../assets/js/site.js"></script>
+<script src="../assets/js/motion.js" defer onerror="document.documentElement.classList.remove('motion')"></script>
+<!-- /v3:scripts -->
+</body>
+</html>

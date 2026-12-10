@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page not found - Duckle</title>
+<meta name="robots" content="noindex, follow">
+<meta name="theme-color" content="#000000">
+<link rel="icon" type="image/svg+xml" href="/assets/img/duckle-mark.v4.svg">
+<!-- Served for a missing page at any depth, so every path here is absolute. -->
+<link rel="preload" href="/assets/fonts/anybody-wide.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/outfit-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/css/v3.css">
+<style>
+  body.nf { min-height: 100svh; margin: 0; padding: 40px 20px; display: flex; align-items: center; justify-content: center; text-align: center; background: #000; }
+  .nf-main { max-width: 760px; }
+  .nf-brand { display: flex; width: fit-content; align-items: center; gap: 10px; margin: 0 auto 30px; color: #fff; text-decoration: none; }
+  .nf-brand img { width: 40px; height: 40px; }
+  .nf-brand span { font-family: var(--display); font-weight: 900; font-stretch: var(--ds); font-size: 28px; line-height: 1; }
+  .nf-code { margin: 0 auto; font-family: var(--display); font-weight: 900; font-stretch: var(--ds); font-size: clamp(120px, 26vw, 260px); line-height: .9; color: var(--red); }
+  .nf h1 { margin: 26px 0 14px; font-size: clamp(28px, 4vw, 48px); line-height: 1.1; }
+  .nf p { margin: 0 auto 34px; max-width: 520px; font-size: 18px; line-height: 1.6; color: var(--soft); }
+  .nf-row { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; }
+</style>
+</head>
+<body class="nf">
+  <main class="nf-main">
+    <a class="nf-brand" href="/"><img src="/assets/img/duckle-mark.v4.svg" alt="" width="34" height="34"><span>Duckle</span></a>
+    <div class="nf-code">404</div>
+    <h1>This page could not be found</h1>
+    <p>The page you were looking for does not exist or has moved. Duckle is open-source ETL on DuckDB, for every environment: your servers, any cloud, Kubernetes or air-gapped.</p>
+    <div class="nf-row">
+      <a class="btn btn-primary" href="/">Back to home</a>
+      <a class="btn btn-ghost" href="/docs/index.html">Documentation</a>
+      <a class="btn btn-ghost" href="https://github.com/slothflowlabs/duckle">GitHub</a>
+    </div>
+  </main>
+  <script src="/assets/js/guard.js"></script>
+  <script src="/assets/js/motion.js" defer></script>
+</body>
+</html>

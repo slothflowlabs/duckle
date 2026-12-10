@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Use cases - Duckle</title>
+<meta name="description" content="Real Duckle pipelines, built and run locally on DuckDB: cross-system joins, visual mapping, Snowflake cost savings, DuckLake CDC mirroring, watermark incremental loads, local AI / RAG prep, and building pipelines from Claude over MCP." />
+<meta name="keywords" content="visual ETL tool, DuckDB ETL, local-first ETL, open source ETL, ELT tool, data pipeline builder, dbt GUI, dbt on DuckDB, DuckLake, Quack DuckDB, no-code data pipeline, Fivetran alternative, Airbyte alternative, Talend alternative, self-hosted ETL, desktop data studio" />
+<meta property="og:title" content="Duckle use cases" />
+<meta property="og:image" content="https://duckle.org/assets/img/og-card.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<link rel="icon" href="assets/img/duckle-mark.v4.svg" />
+<!-- v3:head -->
+<link rel="preload" href="assets/fonts/anybody-wide.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="assets/fonts/outfit-var.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="stylesheet" href="assets/css/v3.css" />
+<script>(function(){var d=document.documentElement;d.setAttribute("data-theme","dark");if(!(window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches))d.classList.add("motion")})();</script>
+<!-- /v3:head -->
+<link rel="canonical" href="https://duckle.org/use-cases.html" />
+<meta name="robots" content="index, follow" />
+<meta name="author" content="Duckle" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Duckle" />
+<meta property="og:url" content="https://duckle.org/use-cases.html" />
+<meta property="og:description" content="Real Duckle pipelines, built and run locally on DuckDB: cross-system joins, visual mapping, Snowflake cost savings, DuckLake CDC mirroring, watermark incremental loads, local AI / RAG prep, and building pipelines from Claude over MCP." />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:url" content="https://duckle.org/use-cases.html" />
+<meta name="twitter:title" content="Use cases - Duckle" />
+<meta name="twitter:description" content="Real Duckle pipelines, built and run locally on DuckDB: cross-system joins, visual mapping, Snowflake cost savings, DuckLake CDC mirroring, watermark incremental loads, local AI / RAG prep, and building pipelines from Claude over MCP." />
+<meta name="twitter:image" content="https://duckle.org/assets/img/og-card.png" />
+<meta name="theme-color" content="#07090f" />
+<link rel="apple-touch-icon" href="assets/img/duckle-mark.v4.svg" />
+<link rel="manifest" href="site.webmanifest" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Home",
+      "item": "https://duckle.org/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Use cases",
+      "item": "https://duckle.org/use-cases.html"
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Duckle use cases: real pipelines, built and run locally",
+  "description": "Real Duckle pipelines running locally on DuckDB: cross-system joins, visual mapping, Snowflake cost savings, DuckLake CDC mirroring, incremental watermark loads, the AI assistant, and MCP.",
+  "author": {
+    "@type": "Organization",
+    "name": "SlothFlow Labs",
+    "logo": {
+      "@type": "ImageObject",
+      "url": "https://duckle.org/assets/img/duckle-mark.v4.svg"
+    }
+  },
+  "publisher": {
+    "@type": "Organization",
+    "name": "SlothFlow Labs",
+    "logo": {
+      "@type": "ImageObject",
+      "url": "https://duckle.org/assets/img/duckle-mark.v4.svg"
+    }
+  },
+  "datePublished": "2026-06-14",
+  "dateModified": "2026-08-18",
+  "mainEntityOfPage": "https://duckle.org/use-cases.html",
+  "image": "https://duckle.org/assets/img/og-card.png"
+}
+</script>
+</head>
+<body>
+
+<!-- v3:header -->
+<a class="skip" href="#main">Skip to content</a>
+<div class="loadbar" aria-hidden="true"></div>
+<header class="nav" id="nav">
+  <div class="nav-inner">
+    <a class="brand" href="index.html" aria-label="Duckle home"><img src="assets/img/duckle-mark.v4.svg" alt="" width="46" height="46" /><span>Duckle</span></a>
+    <a class="tab js-cloud" href="index.html#cloud" aria-label="Try Duckle Cloud free for 90 days"><span>Try</span><span>Cloud</span><span>Free</span></a>
+    <button class="burger" id="menuBtn" type="button" aria-label="Open the menu" aria-controls="menu" aria-expanded="false"><i></i><i></i><i></i></button>
+  </div>
+</header>
+<div class="menu" id="menu">
+  <nav class="menu-big" aria-label="Main">
+    <a href="index.html" style="--i:0">Home</a>
+    <a href="use-cases.html" style="--i:1">Use cases</a>
+    <a href="connectors/index.html" style="--i:2">Connectors</a>
+    <a href="deploy.html" style="--i:3">Deploy</a>
+    <a href="docs/index.html" style="--i:4">Docs</a>
+    <a href="https://github.com/slothflowlabs/duckle/releases/latest" target="_blank" rel="noopener" style="--i:5">Download</a>
+  </nav>
+  <div class="menu-small"><a href="https://github.com/slothflowlabs/duckle/blob/main/docs/python.md" target="_blank" rel="noopener">Python API</a><a href="docs/ai-duckie.html">Duckie AI</a><a href="docs/components.html">Components</a><a href="docs/automation.html">Automation and MCP</a><a href="docs/integrations.html">Integrations</a><a href="docs/learn.html">Learn</a><a href="learn.html">Interactive course</a><a href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/slothflowlabs/duckle/releases" target="_blank" rel="noopener">Releases</a><a href="#contact" class="js-contact">Contact</a></div>
+</div>
+<div class="fly" id="fly" aria-hidden="true" hidden>
+  <div class="fly-in">
+    <button class="fly-x" type="button" tabindex="-1" title="Stop the banner">&times;</button>
+    <a class="fly-go js-cloud" href="index.html#cloud" tabindex="-1"><span class="fly-banner">Duckle Cloud is coming <i>&#10033;</i> Sign up for a free 90-day trial <b>&rarr;</b></span><span class="fly-rope"></span><img class="fly-cloud" src="assets/img/cloud.svg" alt="" width="124" height="80" /></a>
+  </div>
+</div>
+<!-- /v3:header -->
+
+<section id="main" class="section tight" style="text-align:center; padding-top:64px;">
+  <div class="wrap">
+    <span class="eyebrow">Use cases</span>
+    <h1>Real pipelines, built and run in Duckle</h1>
+    <div class="center">
+      <p class="lead">Every example below is an actual pipeline on the Duckle canvas, executed locally on DuckDB. The numbers are real run results, not benchmarks on someone else's hardware.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" style="padding-top:24px;">
+  <div class="wrap">
+
+    <!-- 1. cross-system join -->
+    <div class="uc" id="join">
+      <figure class="frame" style="margin:0;"><div class="frame-bar"><i></i><i></i><i></i><span class="url">mega_enrich_parallel</span></div><img src="assets/img/screens/pipeline-join.png" alt="Four sources joined through a visual Map, filtered, then fanned out by Parallelize" loading="lazy" /></figure>
+      <div class="uc-text">
+        <span class="uc-kicker">Cross-system enrichment</span>
+        <h3>Join four systems in one pass, no warehouse</h3>
+        <p><b>The problem.</b> The data you need lives in different places: customers in a CSV export, orders in Parquet, the product catalog in a DuckDB file, regions in SQLite. Normally you would load all four into a warehouse just to join them.</p>
+        <p><b>In Duckle.</b> Drop all four as source nodes and wire them into one visual <b>Map</b> - a 3-way join with per-output typed expressions (<code>margin</code>, <code>tier</code>, region rollups) and an inline filter <code>status = 'ACTIVE' AND amount &gt; 30</code>. A <b>Filter</b> trims the result, then <b>Parallelize</b> fans it into category- and region-tier aggregates that write to DuckDB (upsert), Parquet and CSV simultaneously.</p>
+        <div class="uc-metrics">
+          <div class="uc-metric"><b>4 systems</b><span>CSV + Parquet + DuckDB + SQLite</span></div>
+          <div class="uc-metric"><b>16 nodes</b><span>one run, parallel branches</span></div>
+          <div class="uc-metric"><b>~3 s</b><span>279 rows written</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. visual mapper -->
+    <div class="uc rev" id="mapper">
+      <div class="uc-text">
+        <span class="uc-kicker">Visual transformation</span>
+        <h3>Map, join and derive columns without writing SQL</h3>
+        <p><b>The problem.</b> Multi-table joins with derived columns are the heart of ETL, and writing them by hand is where bugs hide.</p>
+        <p><b>In Duckle.</b> The <b>Visual Mapper</b> shows the main input and each lookup on the left, every output column with its <b>type</b> and <b>expression</b> in the middle, and a function reference on the right. Drag to map a column, or write an expression like <code>ROUND(main.amount - lookup_1.unit_cost, 2)</code> for a margin. An inline filter applies to the whole join. Every mapping is type-checked live, and the node still emits plain SQL you can read in the Plan tab.</p>
+        <div class="uc-metrics">
+          <div class="uc-metric"><b>1 main + 3 lookups</b><span>inner or left joins</span></div>
+          <div class="uc-metric"><b>Typed</b><span>per-column expressions</span></div>
+          <div class="uc-metric"><b>Inline filter</b><span>on the joined rows</span></div>
+        </div>
+      </div>
+      <figure class="frame" style="margin:0;"><div class="frame-bar"><i></i><i></i><i></i><span class="url">Visual Mapper</span></div><img src="assets/img/screens/visual-mapper.png" alt="The visual Map editor with a main input, two lookups, typed output expressions and a filter" loading="lazy" /></figure>
+    </div>
+
+    <!-- 3. snowflake cost save -->
+    <div class="uc" id="snowflake">
+      <figure class="frame" style="margin:0;"><div class="frame-bar"><i></i><i></i><i></i><span class="url">snowflake_costsave_heavy</span></div><img src="assets/img/screens/snowflake.png" alt="A billion-row Parquet enriched through two Mappers and aggregated into a Snowflake upsert" loading="lazy" /></figure>
+      <div class="uc-text">
+        <span class="uc-kicker">Warehouse cost savings</span>
+        <h3>Crunch a billion rows locally, write only the rollup to Snowflake</h3>
+        <p><b>The problem.</b> Warehouses bill for every scan. Producing a daily revenue summary from a billion-row fact table means paying for a billion-row scan, every day.</p>
+        <p><b>In Duckle.</b> Read a <b>1-billion-row orders Parquet</b> with products from SQLite, accounts over ADBC and regions as dimensions. Two <b>Mappers</b> enrich the orders and join regions; an <b>Aggregate</b> produces the daily revenue summary; the final node <b>upserts only that summary</b> into Snowflake (<code>DEMO_REVENUE_SUMMARY</code>) over the SQL API with PAT/JWT auth. The billion-row scan happens on your machine; Snowflake stores and bills for kilobytes.</p>
+        <div class="uc-metrics">
+          <div class="uc-metric"><b>1B rows</b><span>scanned on DuckDB</span></div>
+          <div class="uc-metric"><b>5 sources</b><span>Parquet, SQLite, ADBC, CSV</span></div>
+          <div class="uc-metric"><b>Aggregate only</b><span>upserted to Snowflake</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4. cdc -->
+    <div class="uc rev" id="cdc">
+      <div class="uc-text">
+        <span class="uc-kicker">Change data capture</span>
+        <h3>Mirror a change feed with upsert and delete propagation</h3>
+        <p><b>The problem.</b> Keeping a downstream copy in sync means applying inserts, updates and deletes - and reprocessing everything each run is wasteful.</p>
+        <p><b>In Duckle.</b> Read a <b>DuckLake CDC</b> change feed and a customers feed, keep the <b>latest change per <code>order_id</code></b>, enrich, and mirror into a DuckDB table with a universal <b>MERGE</b>. Deletes in the feed are propagated via the change-type column, so removed rows disappear downstream too. Watermark state advances only on a fully successful run, so the mirror is exactly-once even if a run fails midway.</p>
+        <div class="uc-metrics">
+          <div class="uc-metric"><b>100k rows</b><span>change feed mirrored</span></div>
+          <div class="uc-metric"><b>1.7 s</b><span>upsert + delete</span></div>
+          <div class="uc-metric"><b>Exactly-once</b><span>state on success only</span></div>
+        </div>
+      </div>
+      <figure class="frame" style="margin:0;"><div class="frame-bar"><i></i><i></i><i></i><span class="url">ducklake_cdc_mirror</span></div><img src="assets/img/screens/cdc.png" alt="A DuckLake CDC change feed mirrored into a DuckDB table with upsert and delete propagation" loading="lazy" /></figure>
+    </div>
+
+    <!-- 5. incremental -->
+    <div class="uc" id="incremental">
+      <figure class="frame" style="margin:0;"><div class="frame-bar"><i></i><i></i><i></i><span class="url">incremental_load</span></div><img src="assets/img/screens/incremental.png" alt="A watermark incremental load reading 5 million rows and appending only new rows" loading="lazy" /></figure>
+      <div class="uc-text">
+        <span class="uc-kicker">Incremental loading</span>
+        <h3>Load 5 million rows in about a second, then only the new ones</h3>
+        <p><b>The problem.</b> Re-reading a whole table every run does not scale, and naive incremental logic silently skips rows when a run fails.</p>
+        <p><b>In Duckle.</b> Point the <b>Incremental</b> node at a watermark column (here <code>order_id</code>). The first run loads everything and saves the high-water mark to the workspace; later runs read only rows past it and append to the DuckDB target. Crucially, the watermark advances <b>only on a fully successful run</b> - a crash or a partial preview never moves it, so you never lose rows.</p>
+        <div class="uc-metrics">
+          <div class="uc-metric"><b>5M rows</b><span>first load</span></div>
+          <div class="uc-metric"><b>~1 s</b><span>end to end</span></div>
+          <div class="uc-metric"><b>Safe</b><span>state on success only</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6. duckie / AI -->
+    <div class="uc rev" id="ai">
+      <div class="uc-text">
+        <span class="uc-kicker">Local AI</span>
+        <h3>Describe a pipeline, or prep data for RAG, on device</h3>
+        <p><b>The problem.</b> You want an assistant to draft pipelines and to clean data for AI, without shipping your data or prompts to a third party.</p>
+        <p><b>In Duckle.</b> <b>Duckie</b> runs Qwen 2.5 Coder locally through llama.cpp. Describe what you need; it streams a valid pipeline and a click drops it onto the canvas. For AI data prep, chain <code>xf.ai.chunk</code> -&gt; <code>xf.ai.pii</code> -&gt; <code>xf.ai.embed</code> -&gt; <code>xf.ai.dedupe</code> and land vectors in pgvector or Pinecone - three of those transforms run with no API at all. Retrieve with local Vector Similarity Search and BM25 full-text search.</p>
+        <div class="uc-metrics">
+          <div class="uc-metric"><b>0 API keys</b><span>for the assistant</span></div>
+          <div class="uc-metric"><b>On device</b><span>prompts + data stay local</span></div>
+          <div class="uc-metric"><b>Hybrid</b><span>vector + full-text retrieval</span></div>
+        </div>
+      </div>
+      <figure class="frame" style="margin:0;"><div class="frame-bar"><i></i><i></i><i></i><span class="url">Duckie AI</span></div><img src="assets/img/screens/duckie.png" alt="The Duckie AI assistant panel beside the canvas and component palette" loading="lazy" /></figure>
+    </div>
+
+    <!-- 7. mcp -->
+    <div class="uc" id="mcp">
+      <figure class="frame" style="margin:0;"><div class="frame-bar"><i></i><i></i><i></i><span class="url">MCP server</span></div><img src="assets/img/screens/mcp.png" alt="A pipeline with a 4-way join Mapper built through the MCP server" loading="lazy" /></figure>
+      <div class="uc-text">
+        <span class="uc-kicker">Automation &amp; agents</span>
+        <h3>Build and run pipelines from Claude over MCP</h3>
+        <p><b>The problem.</b> You want an LLM agent to author and operate real pipelines, not just talk about them.</p>
+        <p><b>In Duckle.</b> The built-in <b>MCP server</b> connects Claude (or any MCP client) in one click. Over the protocol the model can list components, fetch a component's schema, create a pipeline (validated before it is written), validate, run it headlessly, read run logs, and even build a standalone executable. Secrets stay as <code>${ENV:KEY}</code> placeholders, never hardcoded. The screenshot shows a 4-way-join Mapper pipeline driven through MCP.</p>
+        <div class="uc-metrics">
+          <div class="uc-metric"><b>One click</b><span>connect Claude</span></div>
+          <div class="uc-metric"><b>Create / run</b><span>validated pipelines</span></div>
+          <div class="uc-metric"><b>Build</b><span>standalone executables</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 8. DuckDB + DuckLake + Quack -->
+    <div class="uc rev" id="lakehouse">
+      <div class="uc-text">
+        <span class="uc-kicker">DuckDB + DuckLake + Quack</span>
+        <h3>The whole DuckDB stack in one pipeline</h3>
+        <p><b>The idea.</b> DuckDB is the engine, DuckLake is the lakehouse, Quack puts it on the wire. Duckle is the tool that turns all three into a pipeline you can run and ship.</p>
+        <p><b>In Duckle.</b> Raw podcast plays in an embedded DuckDB file are joined to an episode list (CSV) on a visual <b>Map</b>. The enriched stream lands in a <b>DuckLake</b> lakehouse (versioned Parquet, time travel), and a SQL mart is published two ways at once: to a remote DuckDB over <b>Quack</b> that apps can query live, and to a local DuckDB serving file. One DuckDB family, three storage shapes (embedded, lakehouse, remote), wired by drag-and-drop. Nothing left the laptop.</p>
+        <div class="uc-metrics">
+          <div class="uc-metric"><b>3 engines</b><span>DuckDB + DuckLake + Quack</span></div>
+          <div class="uc-metric"><b>7 nodes</b><span>one local run</span></div>
+          <div class="uc-metric"><b>2,548 ms</b><span>6,080 rows, 0 errors</span></div>
+        </div>
+      </div>
+      <figure class="frame" style="margin:0;"><div class="frame-bar"><i></i><i></i><i></i><span class="url">Podcast Lakehouse</span></div><img src="assets/img/screens/podcast-lakehouse.png" alt="A pipeline joining a DuckDB source and a CSV on a visual Map, landing in a DuckLake lakehouse and publishing a mart to a remote DuckDB over Quack plus a local DuckDB file" loading="lazy" /></figure>
+    </div>
+
+    <div class="center" style="margin-top:72px;">
+      <a class="btn btn-primary btn-lg" href="https://github.com/slothflowlabs/duckle/releases/latest" target="_blank" rel="noopener">Download Duckle and build your own</a>
+      <a class="btn btn-ghost btn-lg" href="docs/learn.html">Read the Learn hub</a>
+    </div>
+  </div>
+</section>
+
+<!-- v3:footer -->
+<section class="sec cta-sec" aria-labelledby="closingLine">
+  <div class="wrap">
+    <div class="cta-box" data-rv>
+      <p class="cta-h" id="closingLine"><span>Duckle Cloud</span> <span>is coming.</span> <span class="k">Get ready.</span></p>
+      <div class="cta-r">
+        <p>Get ready for a free 90-day trial. Join the early-access list and we will tell you when it opens.</p>
+        <a class="pill-btn pill-sm js-cloud" href="index.html#cloud">Get early access <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+      </div>
+      <img class="cta-obj" src="assets/img/duckle-mark.v4.svg" alt="" width="190" height="190" />
+    </div>
+  </div>
+</section>
+<footer class="footer" data-nav="red">
+  <div class="wrap">
+    <div class="ft-top">
+      <div class="ft-legal">
+        <p>&copy; 2026 Duckle by SlothFlowLabs. MIT OR Apache-2.0.<br />Direct any questions to: <a class="js-contact" href="#contact">the contact form</a></p>
+        <ul class="ft-list"><li><a href="https://github.com/slothflowlabs/duckle/blob/main/CODE_SIGNING_POLICY.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Code signing policy</a></li><li><a href="https://github.com/slothflowlabs/duckle/blob/main/SECURITY.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Security</a></li></ul>
+      </div>
+      <div class="ft-cols">
+        <ul class="ft-list"><li><a href="index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Home</a></li><li><a href="use-cases.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Use cases</a></li><li><a href="connectors/index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Connectors</a></li><li><a href="deploy.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Deploy</a></li><li><a href="docs/index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Docs</a></li></ul>
+        <ul class="ft-list"><li><a href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>GitHub</a></li><li><a href="https://github.com/slothflowlabs/duckle/releases" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Releases</a></li><li><a href="https://discord.gg/rUeAStJbWb" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Discord</a></li><li><a href="https://github.com/slothflowlabs/duckle/blob/main/docs/python.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Python API</a></li><li><a href="docs/learn.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Learn</a></li></ul>
+      </div>
+      <a class="ft-up" href="#"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></span>Back to Top</a>
+    </div>
+    <div class="ft-cards">
+      <div class="fc fc-dark" data-rv>
+        <p class="fc-n">236<i class="pl"><span class="sr-only">+</span></i></p>
+        <p>Connectors, from databases to SaaS APIs.</p>
+        <div class="fc-logos"><span><img src="assets/img/logos/postgresql.svg" alt="" width="20" height="20" /></span><span><img src="assets/img/logos/snowflake.svg" alt="" width="20" height="20" /></span><span><img src="assets/img/logos/kafka.svg" alt="" width="20" height="20" /></span><span><img src="assets/img/logos/amazon-s3.svg" alt="" width="20" height="20" /></span><span><img src="assets/img/logos/bigquery.svg" alt="" width="20" height="20" /></span><span><img src="assets/img/logos/salesforce.svg" alt="" width="20" height="20" /></span></div>
+      </div>
+      <div class="fc fc-light" data-rv style="--i:1">
+        <p class="fc-n">446</p>
+        <p>Components, every one on the same canvas.</p>
+        <div class="fc-tags"><span>Sources</span><span>Transforms</span><span>Sinks</span><span>Quality checks</span></div>
+      </div>
+      <a class="fc fc-dark fc-gh" href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener" data-rv style="--i:2">
+        <span class="fc-ghl"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.83 1.24 1.83 1.24 1.07 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3"/></svg>GitHub</span>
+        <span class="fc-stars" id="ghCount">&#9733;</span>
+        <span class="fc-ghs">Star the repository</span>
+        <span class="tapes" aria-hidden="true"><span><b>open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> </b></span><span><b>open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> </b></span></span>
+      </a>
+      <div class="fc fc-light fc-obj" data-rv style="--i:3">
+        <p class="fc-n">100<i>%</i></p>
+        <p>Open source, MIT OR Apache-2.0.</p>
+        <img src="assets/img/duckle-mark.v4.svg" alt="" width="120" height="120" />
+      </div>
+    </div>
+    <p class="ft-note">Duckle is an independent project, not part of, affiliated with, or endorsed by DuckDB Labs or MotherDuck.</p>
+  </div>
+  <p class="ft-word" aria-hidden="true"><span>Duckle</span><img src="assets/img/duckle-mark.v4.svg" alt="" width="200" height="200" /></p>
+</footer>
+<!-- /v3:footer -->
+<!-- v3:scripts -->
+<script src="assets/js/guard.js"></script>
+<script src="assets/js/site.js"></script>
+<script src="assets/js/motion.js" defer onerror="document.documentElement.classList.remove('motion')"></script>
+<!-- /v3:scripts -->
+</body>
+</html>

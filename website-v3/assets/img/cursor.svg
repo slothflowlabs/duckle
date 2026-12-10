@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- The site's cursor: the 3D Duckle mark from the hero, with a black outline so it reads on red and white as well as black. -->
+  <defs>
+    <linearGradient id="a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffdcb2"/><stop offset="1" stop-color="#f6ba78"/></linearGradient>
+    <linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffa064"/><stop offset="1" stop-color="#ea7e42"/></linearGradient>
+    <linearGradient id="c" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f08d48"/><stop offset="1" stop-color="#d9742f"/></linearGradient>
+  </defs>
+  <g fill="#000" stroke="#000" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M14 16 32 32 50 48M14 18.5 32 34.5 50 50.5" fill="none" stroke-width="7.6"/>
+    <rect x="5" y="7" width="18" height="21" rx="5.5"/>
+    <rect x="23" y="23" width="18" height="21" rx="5.5"/>
+    <rect x="41" y="39" width="18" height="21" rx="5.5"/>
+  </g>
+  <path d="M14 18.5 32 34.5 50 50.5" fill="none" stroke="#a9501c" stroke-width="3.6" stroke-linecap="round"/>
+  <path d="M14 16 32 32 50 48" fill="none" stroke="#ea7e42" stroke-width="3.4" stroke-linecap="round"/>
+  <rect x="5" y="10" width="18" height="18" rx="5.5" fill="#c27d42"/>
+  <rect x="5" y="7" width="18" height="18" rx="5.5" fill="url(#a)"/>
+  <rect x="8" y="9.4" width="8" height="2.6" rx="1.3" fill="#fff" opacity=".55"/>
+  <rect x="23" y="26" width="18" height="18" rx="5.5" fill="#b0561f"/>
+  <rect x="23" y="23" width="18" height="18" rx="5.5" fill="url(#b)"/>
+  <rect x="26" y="25.4" width="8" height="2.6" rx="1.3" fill="#fff" opacity=".45"/>
+  <rect x="41" y="42" width="18" height="18" rx="5.5" fill="#9e4c18"/>
+  <rect x="41" y="39" width="18" height="18" rx="5.5" fill="url(#c)"/>
+  <rect x="44" y="41.4" width="8" height="2.6" rx="1.3" fill="#fff" opacity=".4"/>
+</svg>
