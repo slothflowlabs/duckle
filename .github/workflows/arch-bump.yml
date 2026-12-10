@@ -1,6 +1,6 @@
-name: Arch package bump
+name: Arch and Scoop package bump
 
-# Points the Arch PKGBUILDs at a newly published release.
+# Points the Arch PKGBUILDs and the Scoop manifest at a newly published release.
 #
 # Triggered on `release: published`, NOT on the tag push that builds it. The
 # release workflow creates a DRAFT and never un-drafts it, so on a tag push the
@@ -56,17 +56,22 @@ jobs:
       - name: Point the PKGBUILDs at it
         run: python3 packaging/arch/bump.py "${{ steps.v.outputs.version }}"
 
+      # Installs from the manifest's URL update from it, so this is what moves
+      # Scoop users to the release.
+      - name: Point the Scoop manifest at it
+        run: python3 packaging/scoop/bump.py "${{ steps.v.outputs.version }}"
+
       - name: Commit if it changed
         run: |
           set -euo pipefail
-          if git diff --quiet -- packaging/arch; then
+          if git diff --quiet -- packaging/arch packaging/scoop; then
             echo "already at ${{ steps.v.outputs.version }}; nothing to do"
             exit 0
           fi
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add packaging/arch
-          git commit -m "chore(packaging): Arch packages to ${{ steps.v.outputs.version }}"
+          git add packaging/arch packaging/scoop
+          git commit -m "chore(packaging): Arch and Scoop packages to ${{ steps.v.outputs.version }}"
           # Rebase rather than force: this must never overwrite work that landed
           # while the release was being published.
           git pull --rebase --autostash origin main

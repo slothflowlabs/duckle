@@ -10,6 +10,7 @@ Download the application package for your operating system:
 
 * **Windows**: Double-click `Duckle-windows-x64.exe` (`Duckle-windows-arm64.exe` on Arm). It is the app itself, with nothing to install.
   * *Unsigned App Warning*: Windows SmartScreen may block launch. Click **"More info"** and then select **"Run anyway"**. **Smart App Control** has no "Run anyway": see [Troubleshooting](../../README.md#troubleshooting).
+  * *With Scoop*: `scoop install https://raw.githubusercontent.com/slothflowlabs/duckle/main/packaging/scoop/duckle.json` installs it with a Start menu entry and a `duckle` command; `scoop update duckle` takes it to each new release.
 * **macOS**: In Terminal, run `chmod +x Duckle-macos-arm64 && ./Duckle-macos-arm64` (Apple Silicon; the Intel build is `Duckle-macos-x64`).
   * *Unsigned App Warning*: the first time, macOS says it could not verify the app. Open **System Settings > Privacy & Security**, scroll down, click **Open Anyway**, then **Open** when the warning comes back. Or clear the download's quarantine flag first: `xattr -d com.apple.quarantine Duckle-macos-arm64`. Right-click > **Open** no longer does this since macOS 15.
 * **Linux**: Ensure WebKitGTK (`libwebkit2gtk-4.1-0`) is installed on your package manager, then run `chmod +x Duckle-linux-x64 && ./Duckle-linux-x64` (`Duckle-linux-arm64` on Arm).

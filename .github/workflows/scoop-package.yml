@@ -1,0 +1,51 @@
+name: Scoop package
+
+# Installs packaging/scoop/duckle.json with Scoop on a clean Windows runner,
+# from its raw URL at the pushed commit as the README has users do from main,
+# so a wrong URL or hash fails here rather than for them.
+#
+# Scoped to packaging changes rather than every push, as `Arch package` is: it
+# downloads a release asset over the network, and nothing else can break it.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packaging/scoop/**'
+      - '.github/workflows/scoop-package.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The manifest carries the release's own hashes
+        shell: bash
+        run: |
+          version=$(python -c "import json; print(json.load(open('packaging/scoop/duckle.json'))['version'])")
+          python packaging/scoop/bump.py "$version" --check
+
+      # The runner is an administrator, which Scoop's installer refuses unless told.
+      - name: Install Scoop
+        shell: pwsh
+        run: |
+          Invoke-RestMethod -Uri https://get.scoop.sh -OutFile install.ps1
+          .\install.ps1 -RunAsAdmin
+          "$env:USERPROFILE\scoop\shims" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Install Duckle from the manifest
+        shell: pwsh
+        run: |
+          scoop install "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/packaging/scoop/duckle.json"
+          if ($LASTEXITCODE) { throw "scoop install failed" }
+          $exe = "$env:USERPROFILE\scoop\apps\duckle\current\duckle.exe"
+          if (-not (Test-Path $exe)) { throw "duckle.exe was not installed" }
+          if (-not (Test-Path "$env:USERPROFILE\scoop\shims\duckle.exe")) { throw "no duckle command" }
+          $menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Scoop Apps\Duckle.lnk"
+          if (-not (Test-Path $menu)) { throw "no Start menu entry" }
+          "installed: $exe, $((Get-Item $exe).Length) bytes"

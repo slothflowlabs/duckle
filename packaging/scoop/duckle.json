@@ -1,0 +1,23 @@
+{
+    "version": "0.9.2",
+    "description": "Open-source ETL/ELT on DuckDB: a visual pipeline designer, SQL, CDC, dbt and data quality, running on your own machine.",
+    "homepage": "https://duckle.org",
+    "license": "MIT|Apache-2.0",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/slothflowlabs/duckle/releases/download/v0.9.2/Duckle-windows-x64.exe#/duckle.exe",
+            "hash": "887d524f375efde492ae30526da6e3df5ec5f37936418b2baa427646f483fb7d"
+        },
+        "arm64": {
+            "url": "https://github.com/slothflowlabs/duckle/releases/download/v0.9.2/Duckle-windows-arm64.exe#/duckle.exe",
+            "hash": "4c3f797ba8282fd2ae781c7cd2cba97038455f4d7df3240bc8bb943e0af5bc89"
+        }
+    },
+    "bin": "duckle.exe",
+    "shortcuts": [
+        [
+            "duckle.exe",
+            "Duckle"
+        ]
+    ]
+}
