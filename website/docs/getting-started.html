@@ -151,6 +151,14 @@
   </tbody>
 </table>
 
+<h2 id="first-run">The first time you open it</h2>
+<p>The downloads are not yet code-signed, so each operating system asks once before it runs Duckle.</p>
+<ul>
+  <li><b>Windows.</b> Double-click the <code>.exe</code>. If SmartScreen says it protected your PC, click <b>More info</b>, then <b>Run anyway</b>. Smart App Control has no such button: it allows no unsigned app, so it must be turned off (Windows Security, App &amp; browser control, Smart App Control settings).</li>
+  <li><b>macOS.</b> In Terminal, <code>chmod +x Duckle-macos-arm64 &amp;&amp; ./Duckle-macos-arm64</code> (Intel: <code>Duckle-macos-x64</code>). When macOS says it could not verify the app, open <b>System Settings</b>, then <b>Privacy &amp; Security</b>, scroll down, click <b>Open Anyway</b>, and <b>Open</b> when the warning comes back. Or clear the download's quarantine flag before the first run: <code>xattr -d com.apple.quarantine Duckle-macos-arm64</code>. Right-click and Open no longer gets past this since macOS 15.</li>
+  <li><b>Linux.</b> <code>chmod +x Duckle-linux-x64 &amp;&amp; ./Duckle-linux-x64</code> (Arm: <code>Duckle-linux-arm64</code>). It needs WebKitGTK 4.1 (<code>libwebkit2gtk-4.1-0</code> on Debian and Ubuntu).</li>
+</ul>
+
 <h2>First launch: install the engine</h2>
 <p>On first run, a guided Setup step downloads the DuckDB CLI (tracking v2.0.1) and pre-fetches the extensions Duckle uses, with per-extension progress. The pre-fetched extensions are <code>httpfs</code>, <code>azure</code>, <code>sqlite</code>, <code>postgres</code>, <code>mysql</code>, <code>excel</code>, <code>iceberg</code>, <code>delta</code>, <code>ducklake</code>, <code>vss</code>, and <code>fts</code>.</p>
 <p>The spatial extension (roughly 50 MB of GDAL) is larger, so it is lazy-loaded on first use of a geospatial node rather than downloaded up front. The optional Duckie AI model (roughly 1.1 GB) is a separate, opt-in download that you can enable later.</p>
