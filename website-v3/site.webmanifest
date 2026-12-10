@@ -1,7 +1,7 @@
 {
-  "name": "Duckle - local-first ETL on DuckDB",
+  "name": "Duckle - open-source ETL for every environment",
   "short_name": "Duckle",
-  "description": "Open-source, local-first ETL/ELT studio built on DuckDB. Build pipelines visually, run them locally, ship them as a single binary.",
+  "description": "Open-source ETL/ELT on DuckDB for every environment. Author on a canvas, in Python or in SQL, then run the same file on your servers, in Docker or Kubernetes, or in any cloud account you own.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -191,19 +191,39 @@ const component = c => {
 
 const linkTo = stems => stems.map(s => byStem.get(s)).map(p => `<a href="${p.file}">${esc(p.name)}</a>`)
 
+// A search result shows about 160 characters: say what you can do with the
+// system first, then what Duckle is. The catalog's own first sentence was used
+// here before, and it reads as implementation detail ("Read via DuckDB httpfs",
+// "HubSpot REST") rather than an answer to the search.
+const DESC_TO = ['parquet', 'postgres', 'snowflake', 'bigquery', 'duckdb']
+const DESC_FROM = ['postgres', 'mysql', 'salesforce', 'csv', 'sqlserver']
+const describe = p => {
+    const names = (stems, ok) => and(stems.filter(s => s !== p.stem && ok(byStem.get(s))).slice(0, 3).map(s => byStem.get(s).name))
+    const lead = (p.reads || p.cdc)
+        ? (p.writes ? `Move data in and out of ${p.name}`
+            : p.reads ? `Extract ${p.name} data into ${names(DESC_TO, q => q?.writes)}`
+                : `Capture changes from ${p.name} into ${names(DESC_TO, q => q?.writes)}`)
+        : `Load data into ${p.name} from ${names(DESC_FROM, q => q?.reads)}`
+    const cdc = p.cdc && p.reads ? ', including change data capture,' : ''
+    const options = [
+        `${lead}${cdc} with Duckle, free open-source ETL on DuckDB, on infrastructure you own.`,
+        `${lead}${cdc} with Duckle, free open-source ETL on DuckDB.`,
+        `${lead} with Duckle, free open-source ETL on DuckDB.`,
+    ]
+    return options.find(d => d.length <= 160) ?? options.at(-1)
+}
+
 const connectorPage = p => {
     const does = and([p.reads && 'reads from', p.cdc && 'captures changes from', p.writes && 'writes to'].filter(Boolean))
     const parts = and([(p.reads || p.cdc) && 'extract', p.cdc && 'CDC', p.writes && 'load'].filter(Boolean))
-    const first = (p.comps[0].summary || '').replace(/`/g, '').split(/(?<=\.)\s/)[0].replace(/\.$/, '')
-    let description = `${p.name} connector for Duckle, open-source ETL on DuckDB. ${first}.`
-    if (description.length > 160) description = description.slice(0, 157).replace(/\s+\S*$/, '') + '...'
+    const description = describe(p)
     const into = COMMON_DESTINATIONS.filter(s => s !== p.stem && byStem.get(s)?.writes)
     const from = COMMON_SOURCES.filter(s => s !== p.stem && byStem.get(s)?.reads)
     const siblings = pages.filter(q => q.group === p.group && q !== p)
     const role = c => (c.kind === 'sink' ? 'destination' : 'source')
     return page({
         file: p.file,
-        title: `${p.name} connector: ${parts} | Duckle`,
+        title: `${p.name} ETL connector: ${parts} | Duckle`,
         description,
         crumb: p.name,
         side: [
@@ -240,7 +260,7 @@ const yes = '<span class="yes">Yes</span>'
 const indexPage = () => page({
     file: 'index.html',
     title: 'Connectors: every system Duckle reads and writes | Duckle',
-    description: `The ${pages.length} systems Duckle, the open-source ETL tool on DuckDB, reads from and writes to: databases, warehouses, lakehouses, files, streams and SaaS apps, one page each.`,
+    description: `The ${pages.length} systems Duckle, open-source ETL on DuckDB, reads from and writes to: databases, warehouses, lakehouses, files, streams and SaaS apps, one page each.`,
     side: SITE_LINKS,
     main: [
         '<span class="eyebrow">Connectors</span>',

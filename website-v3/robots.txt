@@ -1,4 +1,4 @@
-# Duckle - open-source, local-first ETL on DuckDB
+# Duckle - open-source ETL on DuckDB for every environment
 User-agent: *
 Allow: /
 

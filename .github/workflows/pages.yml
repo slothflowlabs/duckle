@@ -30,6 +30,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          # History without file contents, so the steps below can ask git when each
+          # page last changed and what this push changed.
+          fetch-depth: 0
+          filter: blob:none
 
       - name: Set up Node
         uses: actions/setup-node@v7
@@ -42,6 +47,9 @@ jobs:
         run: |
           npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/esbuild" esbuild@0.28.2
           NODE_PATH="$RUNNER_TEMP/esbuild/node_modules" node website-v3/scripts/minify.mjs "$RUNNER_TEMP/site"
+
+      - name: Date each page in the sitemap
+        run: node website-v3/scripts/sitemap-dates.mjs "$RUNNER_TEMP/site/sitemap.xml"
 
       - name: Configure Pages
         uses: actions/configure-pages@v6
@@ -59,3 +67,12 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+
+      # IndexNow: Bing (the index ChatGPT search and Copilot answer from), Yandex, Seznam,
+      # Naver and Yep crawl the pages this push changed within hours. The deploy is done
+      # by now, so a failure here is reported without failing the run.
+      - name: Tell search engines what changed
+        continue-on-error: true
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: node website-v3/scripts/indexnow.mjs "$BEFORE"

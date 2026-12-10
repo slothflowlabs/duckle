@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Duckle - Open-source ETL for every environment, built on DuckDB</title>
-<meta name="description" content="Open-source ETL on DuckDB for every environment. Author on a canvas, in Python or in SQL, then run the same file on your servers, in Docker or Kubernetes, in any cloud account or air-gapped. No lock-in, no per-row billing." />
+<title>Duckle - Open-source ETL on DuckDB for every environment</title>
+<meta name="description" content="Open-source ETL on DuckDB for every environment. Author on a canvas, in Python or in SQL, then run the same file on your servers, in Docker or in any cloud." />
 <meta name="keywords" content="open source ETL, DuckDB ETL, visual ETL tool, ELT tool, Python ETL, self-hosted ETL, data pipeline builder, ETL for AI agents, MCP ETL, dbt on DuckDB, DuckLake, change data capture, data quality, Talend Open Studio alternative, ETL on Kubernetes, air-gapped ETL, on-premise ETL" />
 <meta property="og:title" content="Duckle - Open-source ETL for every environment" />
 <meta property="og:description" content="Open-source ETL for every environment. Author on a canvas, in Python or in SQL, then run the same file on your servers, in Docker or Kubernetes, in any cloud account or air-gapped. 96M rows Postgres to Parquet in 39.9 s." />
@@ -45,7 +45,8 @@
       "url": "https://duckle.org/",
       "logo": "https://duckle.org/assets/img/duckle-mark.v4.svg",
       "sameAs": [
-        "https://github.com/slothflowlabs/duckle"
+        "https://github.com/slothflowlabs",
+        "https://discord.gg/rUeAStJbWb"
       ]
     },
     {
@@ -53,26 +54,55 @@
       "@id": "https://duckle.org/#website",
       "name": "Duckle",
       "url": "https://duckle.org/",
+      "inLanguage": "en",
       "publisher": {
         "@id": "https://duckle.org/#org"
+      },
+      "about": {
+        "@id": "https://duckle.org/#software"
       }
     },
     {
       "@type": "SoftwareApplication",
+      "@id": "https://duckle.org/#software",
       "name": "Duckle",
       "applicationCategory": "DeveloperApplication",
+      "applicationSubCategory": "ETL and data integration",
       "operatingSystem": "Windows, macOS, Linux",
-      "description": "Duckle is the open ETL stack built on DuckDB. Build as many pipelines as you need: write them in Python, wire them from 236 connectors and 446 components, or draw them on a canvas, with an MCP server for AI agents. Pipelines call, schedule and retry each other, and run anywhere - laptop, CI, headless, or browser.",
+      "description": "Duckle is a free, open-source ETL/ELT platform built on DuckDB, for every environment. Author a pipeline on a visual canvas, in Python or in SQL, then run the same file on servers or VMs you own, in Docker or Kubernetes, in your own AWS, Azure or Google Cloud account, in CI, on an air-gapped network or on a workstation. Every pipeline is one file in git that compiles to readable DuckDB SQL.",
       "url": "https://duckle.org/",
+      "image": "https://duckle.org/assets/img/og-card.png",
+      "screenshot": [
+        "https://duckle.org/assets/img/screens/pipeline-join.png",
+        "https://duckle.org/assets/img/screens/visual-mapper.png"
+      ],
       "downloadUrl": "https://github.com/slothflowlabs/duckle/releases/latest",
+      "installUrl": "https://duckle.org/docs/getting-started.html",
+      "softwareHelp": {
+        "@type": "CreativeWork",
+        "url": "https://duckle.org/docs/index.html"
+      },
       "softwareVersion": "0.9.2",
-      "license": "MIT OR Apache-2.0",
+      "license": [
+        "https://opensource.org/license/mit",
+        "https://www.apache.org/licenses/LICENSE-2.0"
+      ],
       "isAccessibleForFree": true,
       "offers": {
         "@type": "Offer",
         "price": "0",
         "priceCurrency": "USD"
       },
+      "featureList": [
+        "Visual pipeline canvas, Python API and SQL, all compiling to DuckDB SQL",
+        "Runs on servers you own, Docker, Kubernetes, AWS, Azure, Google Cloud, CI and air-gapped networks",
+        "Headless scheduler with a web console, roles, alerts and an audit log",
+        "Change data capture and incremental loads",
+        "Runs dbt on DuckDB",
+        "Data-quality checks",
+        "MCP server for AI agents",
+        "Imports Talend Open Studio jobs"
+      ],
       "author": {
         "@type": "Person",
         "name": "Sourav Roy"
@@ -80,8 +110,29 @@
       "publisher": {
         "@id": "https://duckle.org/#org"
       },
+      "sameAs": [
+        "https://github.com/slothflowlabs/duckle",
+        "https://pypi.org/project/duckle/"
+      ],
+      "keywords": "ETL, ELT, DuckDB, DuckLake, data pipeline, visual ETL, Python ETL, AI agents, MCP, self-hosted ETL, dbt, CDC, Talend Open Studio alternative, open source"
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "@id": "https://duckle.org/#source",
+      "name": "Duckle",
       "codeRepository": "https://github.com/slothflowlabs/duckle",
-      "keywords": "ETL, ELT, DuckDB, DuckLake, data pipeline, code-first, Python ETL, AI agents, MCP, self-hosted, local-first, dbt, CDC, open source"
+      "programmingLanguage": [
+        "Rust",
+        "TypeScript",
+        "Python"
+      ],
+      "license": [
+        "https://opensource.org/license/mit",
+        "https://www.apache.org/licenses/LICENSE-2.0"
+      ],
+      "targetProduct": {
+        "@id": "https://duckle.org/#software"
+      }
     }
   ]
 }
@@ -192,7 +243,7 @@
       "name": "What replaced Talend Open Studio after it was discontinued?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Talend Open Studio reached end of life on 31 January 2024 and its free downloads were withdrawn, so teams still running it need a migration path. Duckle covers the same ground for the visual-pipeline user: a canvas of sources, transforms and destinations, a tMap-style visual mapper for joins and expression mapping, control-flow nodes for branching and iteration, and scheduled or headless execution. The differences are that pipelines compile to readable SQL on DuckDB rather than generated Java, the whole thing is one download with no Studio install, and it is free under MIT OR Apache-2.0."
+        "text": "Talend Open Studio reached end of life on 31 January 2024 and its free downloads were withdrawn, so teams still running it need a migration path. Duckle covers the same ground for the visual-pipeline user: a canvas of sources, transforms and destinations, a tMap-style visual mapper for joins and expression mapping, control-flow nodes for branching and iteration, and scheduled or headless execution. The differences are that pipelines compile to readable SQL on DuckDB rather than generated Java, the whole thing is one download with no Studio install, and it is free under MIT OR Apache-2.0. Duckle also imports Talend jobs directly, one in the editor or a whole repository with duckle-runner import."
       }
     },
     {
@@ -684,7 +735,7 @@
       </details>
       <details class="fq more" data-rv>
         <summary><span class="fq-q" aria-hidden="true">?</span><h3>What replaced Talend Open Studio after it was discontinued?</h3><span class="fq-p" aria-hidden="true"></span></summary>
-        <div class="fq-a"><p>Talend Open Studio reached end of life on 31 January 2024 and its free downloads were withdrawn, so teams still running it need a migration path. Duckle covers the same ground for the visual-pipeline user: a canvas of sources, transforms and destinations, a tMap-style visual mapper for joins and expression mapping, control-flow nodes for branching and iteration, and scheduled or headless execution. The differences are that pipelines compile to readable SQL on DuckDB rather than generated Java, the whole thing is one download with no Studio install, and it is free under MIT OR Apache-2.0.</p></div>
+        <div class="fq-a"><p>Talend Open Studio reached end of life on 31 January 2024 and its free downloads were withdrawn, so teams still running it need a migration path. Duckle covers the same ground for the visual-pipeline user: a canvas of sources, transforms and destinations, a tMap-style visual mapper for joins and expression mapping, control-flow nodes for branching and iteration, and scheduled or headless execution. The differences are that pipelines compile to readable SQL on DuckDB rather than generated Java, the whole thing is one download with no Studio install, and it is free under MIT OR Apache-2.0. Duckle also imports Talend jobs directly, one in the editor or a whole repository with <code>duckle-runner import</code>: see <a href="docs/migrate-from-talend.html">Migrate from Talend Open Studio</a>.</p></div>
       </details>
       <details class="fq more" data-rv>
         <summary><span class="fq-q" aria-hidden="true">?</span><h3>Can I run ETL without writing code?</h3><span class="fq-p" aria-hidden="true"></span></summary>

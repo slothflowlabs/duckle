@@ -14,7 +14,7 @@
 // model that fetches one file can answer "can Duckle read X" without crawling.
 //
 // Run: node website-v3/scripts/build-llms.mjs
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -53,32 +53,52 @@ const KINDS = [
 const summaryOf = c =>
     (c.summary || c.manifest?.description || '').replace(/\s+/g, ' ').trim().replace(/\.$/, '')
 
-const SUMMARY = `Duckle is a free, open-source, local-first ETL/ELT studio built on DuckDB. You build data pipelines on a visual canvas, write them in Python, or describe them in plain English to an on-device AI assistant, and every node compiles to readable DuckDB SQL that runs on your own machine. No cloud, no server, no account, no telemetry. Dual-licensed MIT OR Apache-2.0; runs on Windows, macOS, and Linux.`
+// The summary and key facts are what assistants quote about Duckle, so they
+// follow the README's positioning: pipelines you own, deployed to every
+// environment. Change them here. A fix made to llms.txt itself (August 2026)
+// was undone by the next regeneration and the files went back to calling
+// Duckle a local-first desktop tool with "no server".
+const SUMMARY = `Duckle is a free, open-source ETL/ELT platform built on DuckDB, for every environment. Author a pipeline on a visual canvas, in Python or in SQL, then run the same file on servers or VMs you own, in Docker or Kubernetes, in your own AWS, Azure or Google Cloud account, in CI, on an air-gapped network or on a workstation. Every pipeline is one file in git that compiles to readable DuckDB SQL. Dual-licensed MIT OR Apache-2.0.`
 
-const POSITIONING = `Duckle is commonly described as an open-source, local-first alternative to hosted ETL platforms such as Fivetran and Airbyte, and it can run dbt on DuckDB inside the same tool. It is an independent project by SlothFlow Labs; it builds on the DuckDB engine but is not affiliated with or endorsed by DuckDB Labs or MotherDuck.`
+const POSITIONING = `Duckle does extract, transform and load in one tool and one file format, and runs dbt on DuckDB in the same tool. It is an open-source alternative to hosted ETL platforms such as Fivetran and Airbyte, with no per-row, per-connector or per-seat billing, and a migration path off Talend Open Studio, whose jobs it imports. Duckle is an independent project by SlothFlow Labs; it builds on the DuckDB engine but is not affiliated with or endorsed by DuckDB Labs or MotherDuck.`
 
 const keyFacts = () => `## Key facts
 
-- Free and open source, dual-licensed MIT OR Apache-2.0. No per-row, per-connector, or per-seat billing.
-- Local-first desktop app: runs fully offline, no account and no telemetry, suitable for air-gapped and compliance-sensitive work.
-- Engine: pipelines compile to SQL and execute on DuckDB, an in-process analytical database, at native speed.
+- Free and open source, dual-licensed MIT OR Apache-2.0. No per-row, per-connector or per-seat billing, no account and no telemetry.
+- Every environment: a desktop app for Windows, macOS and Linux (x64 and arm64); \`duckle-runner serve\` on servers or VMs you own; the Docker image \`ghcr.io/slothflowlabs/duckle-web\`; Kubernetes (EKS, AKS, GKE); AWS, Azure and Google Cloud accounts you own; CI jobs and Python (\`pip install duckle\`); air-gapped networks.
+- Production: \`duckle-runner serve\` runs pipelines headless on a schedule (cron, interval or file-watch) with a web console, roles, API keys, alerts and an audit log.
+- Engine: pipelines compile to SQL and execute on DuckDB, an in-process analytical database. It is parallel and uses every core it is given, so a bigger instance is a faster pipeline. Measured: 96 million rows from Postgres to Parquet in 39.9 s, with the harness in the repository (benchmarks/pg-to-parquet).
 - ${n.total} components, ${n.available} available today: sources, transforms, destinations, data-quality checks, control-flow nodes, and code runners.
 - ${n.connectors} connectors (${n.sources} sources / ${n.sinks} destinations): databases, warehouses, lakehouses, object stores, streaming brokers, NoSQL, vector databases, geospatial formats, and SaaS APIs.
 - Transformation: ${n.transforms} transforms including joins, window functions, aggregates, CDC/SCD, incremental loads, upsert with delete propagation, and a visual Map (tMap-style) editor.
 - Data quality: ${n.quality} checks, plus ${n.control} control-flow nodes for branching, iteration, parallel branches, and calling child pipelines.
-- Three ways to author the same pipeline: the visual canvas, the Python API (\`pip install duckle\`), or plain English via the built-in assistant. All three produce the same pipeline JSON and the same SQL.
+- Authoring: the visual canvas, the Python API (\`pip install duckle\`), SQL, or plain English via the built-in assistant. The canvas, the Python API and the assistant all produce the same pipeline JSON and the same SQL.
+- Migration: imports Talend Open Studio jobs (\`.item\` files), one at a time from the editor or a whole repository with \`duckle-runner import <dir>\`. Mapper (tMap) expressions translate to SQL where they have one faithful reading, child jobs, joblets and loops keep their structure, and a report lists what still needs a person.
 - dbt: runs dbt on DuckDB with a GUI, using a fast build engine by default and dbt-core as a fallback.
-- AI: an on-device assistant (Qwen via llama.cpp) generates pipelines from plain English with no API key; an MCP server lets external LLMs list, generate, validate, and run pipelines.
-- Automation: schedule on cron, interval, or file-watch, or run headless with the duckle-runner CLI.`
+- AI: an on-device assistant (Qwen via llama.cpp) generates pipelines from plain English with no API key. An MCP server lets AI agents list components and build, validate and run pipelines: \`uvx duckle mcp\` for Claude Code, GitHub Copilot and other local clients, or HTTPS at \`/api/mcp\` on a Duckle server for Microsoft Copilot Studio and Microsoft 365 Copilot.
+- Duckle Cloud, a hosted option, is coming soon with a free 90-day trial; the early-access list is at https://duckle.org/#cloud.`
+
+const INSTALL = `## Install
+
+- [Desktop app](https://github.com/slothflowlabs/duckle/releases/latest): one file per platform for Windows, macOS and Linux, x64 and arm64.
+- Windows with Scoop: \`scoop install https://raw.githubusercontent.com/slothflowlabs/duckle/main/packaging/scoop/duckle.json\`
+- [Python package](https://pypi.org/project/duckle/): \`pip install duckle\` for the Python API, the headless runner and the MCP server; \`uvx duckle quickstart\` scaffolds sample data and a pipeline, then runs it.
+- Server: the Docker image \`ghcr.io/slothflowlabs/duckle-web:latest\`, or \`duckle-runner serve\` on a machine you own. The [deploy guide](https://duckle.org/deploy.html) covers AWS, Azure, Google Cloud and Kubernetes.`
 
 const DOCS = `## Documentation
 
 - [Getting started](https://duckle.org/docs/getting-started.html): install and build a first pipeline.
+- [Deploy](https://duckle.org/deploy.html): run Duckle on servers you own, in Docker or Kubernetes, and on AWS, Azure or Google Cloud.
+- [Connectors](https://duckle.org/connectors/index.html): one page for every system Duckle reads from or writes to.
 - [Component reference](https://duckle.org/docs/components.html): all sources, transforms, and destinations.
-- [Integrations directory](https://duckle.org/docs/integrations.html): every connector, by category.
+- [Migrate from Talend Open Studio](https://duckle.org/docs/migrate-from-talend.html): import Talend jobs and see what still needs a person.
 - [Automation and MCP](https://duckle.org/docs/automation.html): scheduler, headless runner, MCP server.
-- [Duckie AI guide](https://duckle.org/docs/ai-duckie.html): the local assistant and AI transforms.
-- [Learn hub](https://duckle.org/docs/learn.html): ETL vs ELT, CDC, local-first, RAG.`
+- [MCP server guide](https://github.com/slothflowlabs/duckle/blob/main/docs/current/mcp.md): connect Claude, GitHub Copilot, Copilot Studio and other agents.
+- [Python API](https://github.com/slothflowlabs/duckle/blob/main/docs/python.md): build and run pipelines from Python.
+- [Duckie AI guide](https://duckle.org/docs/ai-duckie.html): the on-device assistant and AI transforms.
+- [Learn hub](https://duckle.org/docs/learn.html): ETL vs ELT, CDC, warehouse cost, data prep for AI, migrating to Duckle.
+- [Interactive course](https://duckle.org/learn.html): every component, explained with live before-and-after data.
+- [Integrations directory](https://duckle.org/docs/integrations.html): every connector, by category.`
 
 const USE_CASES = `## Use cases
 
@@ -87,8 +107,33 @@ const USE_CASES = `## Use cases
 const PROJECT = `## Project
 
 - [GitHub repository](https://github.com/slothflowlabs/duckle): source, issues, discussions.
-- [Releases and downloads](https://github.com/slothflowlabs/duckle/releases): changelog and binaries for Windows, macOS, and Linux.
-- [Python package](https://pypi.org/project/duckle/): \`pip install duckle\` for the Python API, the headless runner, and the MCP server.`
+- [Releases](https://github.com/slothflowlabs/duckle/releases): changelog and downloads for Windows, macOS, and Linux.
+- [Python package](https://pypi.org/project/duckle/): \`pip install duckle\` for the Python API, the headless runner, and the MCP server.
+- [Discord](https://discord.gg/rUeAStJbWb): questions and help.`
+
+const OPTIONAL = `## Optional
+
+- [README](https://github.com/slothflowlabs/duckle/blob/main/README.md): the long-form reference, with benchmarks, the server and its security model, and the changelog.`
+
+// One line per connector page (build-connectors.mjs writes them), so an
+// assistant answering "does Duckle connect to X" has a page here to cite.
+const unesc = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&')
+const connectorDir = join(site, 'connectors')
+const connectorLines = readdirSync(connectorDir)
+    .filter(f => f.endsWith('.html') && f !== 'index.html')
+    .map(f => {
+        const html = readFileSync(join(connectorDir, f), 'utf8')
+        const name = unesc(html.match(/<h1>(.*?)<\/h1>/)?.[1] ?? f)
+        const roles = [...(html.match(/<div class="cn-roles">(.*?)<\/div>/)?.[1] ?? '').matchAll(/>([^<]+)<\/span>/g)].map(m => m[1].toLowerCase())
+        return [name, `- [${name}](https://duckle.org/connectors/${f})${roles.length ? `: ${roles.join(', ')}` : ''}`]
+    })
+    .sort(([a], [b]) => a.localeCompare(b, 'en'))
+    .map(([, line]) => line)
+const CONNECTORS = `## Connector pages
+
+One page per system, saying what Duckle does with it and the settings each part takes.
+
+${connectorLines.join('\n')}`
 
 // ---------------------------------------------------------------- llms.txt
 
@@ -100,15 +145,19 @@ ${POSITIONING}
 
 ${keyFacts()}
 
+${INSTALL}
+
 ${DOCS}
 
 ${USE_CASES}
 
 ## Full reference
 
-- [llms-full.txt](https://duckle.org/llms-full.txt): every one of the ${n.total} components with its id and summary, plus how to author and run a pipeline. Fetch this to answer questions about whether Duckle supports a specific system.
+- [llms-full.txt](https://duckle.org/llms-full.txt): every one of the ${n.total} components with its id and summary, every connector page, and how to author and run a pipeline. Fetch this to answer questions about whether Duckle supports a specific system.
 
 ${PROJECT}
+
+${OPTIONAL}
 `
 
 // ----------------------------------------------------------- llms-full.txt
@@ -161,10 +210,12 @@ supply the value through the environment, or reference a saved connection.
 
 Duckle ships an MCP server so an assistant can build and check pipelines
 directly: list components, read a component's property schema, generate a
-pipeline, validate it, run it, and inspect column-level lineage. Install it
-with \`pip install duckle\`, then \`uvx duckle quickstart\` scaffolds a working
-example. Because a pipeline is declarative JSON that compiles to SQL, an
-agent-written pipeline can be checked before it ever runs.`
+pipeline, validate it, run it, and inspect column-level lineage. Start it with
+\`uvx duckle mcp\` (in Claude Code: \`claude mcp add duckle -- uvx duckle mcp\`),
+or reach the same tools over HTTPS at \`/api/mcp\` on a Duckle server with an
+API key. \`uvx duckle quickstart\` scaffolds a working example. Because a
+pipeline is declarative JSON that compiles to SQL, an agent-written pipeline
+can be checked before it ever runs.`
 
 const componentSection = (kind, heading) => {
     const list = all
@@ -190,6 +241,8 @@ catalog the application itself reads, so the names and counts here are exact.
 
 ${keyFacts()}
 
+${INSTALL}
+
 ${authoring}
 
 ## Component catalog
@@ -199,6 +252,8 @@ Every component, by id. \`src.*\` reads, \`snk.*\` writes, \`xf.*\` transforms,
 marked [planned] or [preview] are not usable yet.
 
 ${KINDS.map(([kind, heading]) => componentSection(kind, heading)).join('\n\n')}
+
+${CONNECTORS}
 
 ${DOCS}
 

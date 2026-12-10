@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Talend Open Studio alternative: migrate your jobs - Duckle</title>
+<meta name="description" content="Talend Open Studio was retired in January 2024. Duckle is free, open-source ETL that imports your Talend jobs, one in the editor or a whole repository at once." />
+<meta name="keywords" content="Talend Open Studio alternative, Talend Open Studio replacement, migrate from Talend, Talend migration, import Talend jobs, tMap alternative, open source ETL, DuckDB ETL" />
+<link rel="icon" href="../assets/img/duckle-mark.v4.svg" />
+<!-- v3:head -->
+<link rel="preload" href="../assets/fonts/anybody-wide.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="../assets/fonts/outfit-var.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="stylesheet" href="../assets/css/v3.css" />
+<script>(function(){var d=document.documentElement;d.setAttribute("data-theme","dark");if(!(window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches))d.classList.add("motion")})();</script>
+<!-- /v3:head -->
+<link rel="canonical" href="https://duckle.org/docs/migrate-from-talend.html" />
+<meta name="robots" content="index, follow" />
+<meta name="author" content="Duckle" />
+<meta property="og:type" content="article" />
+<meta property="og:site_name" content="Duckle" />
+<meta property="og:url" content="https://duckle.org/docs/migrate-from-talend.html" />
+<meta property="og:title" content="Migrate from Talend Open Studio to Duckle" />
+<meta property="og:description" content="Talend Open Studio was retired in January 2024. Duckle is free, open-source ETL that imports your Talend jobs, one in the editor or a whole repository at once." />
+<meta property="og:image" content="https://duckle.org/assets/img/og-card.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:url" content="https://duckle.org/docs/migrate-from-talend.html" />
+<meta name="twitter:title" content="Migrate from Talend Open Studio to Duckle" />
+<meta name="twitter:description" content="Talend Open Studio was retired in January 2024. Duckle is free, open-source ETL that imports your Talend jobs, one in the editor or a whole repository at once." />
+<meta name="twitter:image" content="https://duckle.org/assets/img/og-card.png" />
+<meta name="theme-color" content="#07090f" />
+<link rel="apple-touch-icon" href="../assets/img/duckle-mark.v4.svg" />
+<link rel="manifest" href="../site.webmanifest" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://duckle.org/" },
+    { "@type": "ListItem", "position": 2, "name": "Docs", "item": "https://duckle.org/docs/index.html" },
+    { "@type": "ListItem", "position": 3, "name": "Migrate from Talend Open Studio", "item": "https://duckle.org/docs/migrate-from-talend.html" }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Migrate from Talend Open Studio to Duckle",
+  "description": "Talend Open Studio was retired in January 2024. Duckle is free, open-source ETL that imports your Talend jobs, one in the editor or a whole repository at once.",
+  "author": { "@type": "Organization", "name": "SlothFlow Labs" },
+  "publisher": { "@type": "Organization", "name": "SlothFlow Labs", "logo": { "@type": "ImageObject", "url": "https://duckle.org/assets/img/duckle-mark.v4.svg" } },
+  "datePublished": "2026-12-10",
+  "dateModified": "2026-12-10",
+  "mainEntityOfPage": "https://duckle.org/docs/migrate-from-talend.html",
+  "about": { "@id": "https://duckle.org/#software" },
+  "image": "https://duckle.org/assets/img/og-card.png"
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Is Talend Open Studio still available?",
+      "acceptedAnswer": { "@type": "Answer", "text": "No. Qlik retired Talend Open Studio on 31 January 2024 and no longer hosts or updates it. Copies already installed still run, but they get no fixes." }
+    },
+    {
+      "@type": "Question",
+      "name": "Can Duckle open Talend .item files?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Yes. Import one job from the editor, or a whole repository with duckle-runner import. Both read the .item job files Talend Studio saves, and a report lists what still needs a person." }
+    },
+    {
+      "@type": "Question",
+      "name": "Does Duckle run my Talend Java code?",
+      "acceptedAnswer": { "@type": "Answer", "text": "No. Duckle runs SQL on DuckDB. A tJava or tJavaRow body is listed in the import report for a person to port, and a pipeline that still has one refuses to run rather than skipping it. A body that only sets context values comes across as Set Run Variable nodes." }
+    },
+    {
+      "@type": "Question",
+      "name": "Is Duckle free?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Yes. Duckle is open source under MIT OR Apache-2.0, with no per-seat, per-row or per-connector billing." }
+    },
+    {
+      "@type": "Question",
+      "name": "Where do migrated pipelines run?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Wherever you need them: the desktop app on Windows, macOS or Linux, duckle-runner serve on servers you own, Docker, Kubernetes, or your own AWS, Azure or Google Cloud account." }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+
+<!-- v3:header -->
+<a class="skip" href="#main">Skip to content</a>
+<div class="loadbar" aria-hidden="true"></div>
+<header class="nav" id="nav">
+  <div class="nav-inner">
+    <a class="brand" href="../index.html" aria-label="Duckle home"><img src="../assets/img/duckle-mark.v4.svg" alt="" width="46" height="46" /><span>Duckle</span></a>
+    <a class="tab js-cloud" href="../index.html#cloud" aria-label="Try Duckle Cloud free for 90 days"><span>Try</span><span>Cloud</span><span>Free</span></a>
+    <button class="burger" id="menuBtn" type="button" aria-label="Open the menu" aria-controls="menu" aria-expanded="false"><i></i><i></i><i></i></button>
+  </div>
+</header>
+<div class="menu" id="menu">
+  <nav class="menu-big" aria-label="Main">
+    <a href="../index.html" style="--i:0">Home</a>
+    <a href="../use-cases.html" style="--i:1">Use cases</a>
+    <a href="../connectors/index.html" style="--i:2">Connectors</a>
+    <a href="../deploy.html" style="--i:3">Deploy</a>
+    <a href="../docs/index.html" style="--i:4">Docs</a>
+    <a href="https://github.com/slothflowlabs/duckle/releases/latest" target="_blank" rel="noopener" style="--i:5">Download</a>
+  </nav>
+  <div class="menu-small"><a href="https://github.com/slothflowlabs/duckle/blob/main/docs/python.md" target="_blank" rel="noopener">Python API</a><a href="../docs/ai-duckie.html">Duckie AI</a><a href="../docs/components.html">Components</a><a href="../docs/automation.html">Automation and MCP</a><a href="../docs/integrations.html">Integrations</a><a href="../docs/learn.html">Learn</a><a href="../learn.html">Interactive course</a><a href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/slothflowlabs/duckle/releases" target="_blank" rel="noopener">Releases</a><a href="#contact" class="js-contact">Contact</a></div>
+</div>
+<div class="fly" id="fly" aria-hidden="true" hidden>
+  <div class="fly-in">
+    <button class="fly-x" type="button" tabindex="-1" title="Stop the banner">&times;</button>
+    <a class="fly-go js-cloud" href="../index.html#cloud" tabindex="-1"><span class="fly-banner">Duckle Cloud is coming <i>&#10033;</i> Sign up for a free 90-day trial <b>&rarr;</b></span><span class="fly-rope"></span><img class="fly-cloud" src="../assets/img/cloud.svg" alt="" width="124" height="80" /></a>
+  </div>
+</div>
+<!-- /v3:header -->
+
+<div id="main" class="wrap section">
+  <div class="docs-shell">
+    <aside class="docs-side">
+      <h4>On this page</h4>
+      <a href="#what-happened">What happened to Talend Open Studio</a>
+      <a href="#why-duckle">Why Duckle fits</a>
+      <a href="#one-job">Import one job</a>
+      <a href="#repository">Convert a repository</a>
+      <a href="#mapping">What maps to what</a>
+      <a href="#needs-a-person">What needs a person</a>
+      <a href="#measured">How well it converts</a>
+      <a href="#questions">Questions</a>
+      <h4>Docs</h4>
+      <a href="index.html">Overview</a>
+      <a href="getting-started.html">Install &amp; quickstart</a>
+      <a href="components.html">Component reference</a>
+      <a href="../deploy.html">Deploy</a>
+      <a href="learn.html">Learn hub</a>
+      <h4>Project</h4>
+      <a href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/slothflowlabs/duckle/releases/latest" target="_blank" rel="noopener">Download</a>
+    </aside>
+    <main class="docs-main">
+<span class="eyebrow">Migration</span>
+<h1>Migrate from Talend Open Studio</h1>
+<p class="lead">Talend Open Studio was retired on 31 January 2024 and is no longer hosted or updated. Duckle is a free, open-source ETL tool with the same visual way of working, and it imports your Talend jobs: one at a time in the editor, or a whole repository from the terminal.</p>
+
+<h2 id="what-happened">What happened to Talend Open Studio</h2>
+<p>Qlik, which owns Talend, retired the open-source edition of Talend Studio on 31 January 2024. It is no longer hosted or updated, and the installers are no longer handed out, so copies already installed keep running but get no fixes. Source: <a href="https://www.qlik.com/us/products/talend-open-studio" target="_blank" rel="noopener">Qlik's Talend Open Studio page</a>.</p>
+
+<h2 id="why-duckle">Why Duckle fits a Talend team</h2>
+<ul>
+  <li><b>The same way of working.</b> A canvas of sources, transforms and destinations, with a <b>Map</b> node that works like tMap: a main input, up to three lookups, typed expressions and an inline filter.</li>
+  <li><b>SQL you can read instead of generated Java.</b> Every pipeline compiles to SQL and runs on DuckDB. Open the Plan tab to see the SQL for each stage.</li>
+  <li><b>One file per pipeline, in git.</b> Diff it, review it and roll it back like code.</li>
+  <li><b>Runs where your jobs ran.</b> <code>duckle-runner serve</code> schedules pipelines headless on servers you own, in Docker or Kubernetes, or in your AWS, Azure or Google Cloud account, with a web console, roles, alerts and an audit log. See <a href="../deploy.html">Deploy</a>.</li>
+  <li><b>Free.</b> Open source under MIT OR Apache-2.0, with no per-seat, per-row or per-connector billing.</li>
+</ul>
+
+<h2 id="one-job">Import one job in the editor</h2>
+<ol>
+  <li><a href="https://github.com/slothflowlabs/duckle/releases/latest" target="_blank" rel="noopener">Download Duckle</a> and open a workspace (the <a href="getting-started.html">quickstart</a> walks through it).</li>
+  <li>Click <b>Talend</b> in the project sidebar, next to New Pipeline and New Folder, or choose <b>Import Talend job...</b> from the editor's <b>&#8943;</b> menu.</li>
+  <li>Pick a job's <code>.item</code> file. It opens as a new pipeline tab, laid out where the job's components were drawn.</li>
+  <li>Read the import report. It leads with how many components translated, then lists everything still to resolve.</li>
+  <li>Save when it looks right. Nothing is written to your workspace until you do, so a job that translates badly costs a closed tab.</li>
+</ol>
+
+<h2 id="repository">Convert a whole repository</h2>
+<p>Nobody has one job. Point the runner at a checkout of your Talend project and it converts every job it finds:</p>
+<pre><code>duckle-runner import ./legacy-jobs                    # convert the tree into ./imported
+duckle-runner import ./legacy-jobs --out ./pipelines  # write somewhere else
+duckle-runner import ./legacy-jobs --json             # for a migration script
+duckle-runner import ./legacy-jobs --strict           # CI gate: exits 1 if anything needs a person</code></pre>
+<ul>
+  <li><b>The folder layout is mirrored,</b> so two jobs with the same name in different folders do not overwrite each other.</li>
+  <li><b>Routines, contexts and SQL templates</b> share the <code>.item</code> extension. They are reported separately rather than counted as converted jobs.</li>
+  <li><b>The job graph survives.</b> Child jobs and joblets resolve to the pipelines they became, and a loop body becomes its own pipeline that the parent calls.</li>
+  <li><b>The closing tally is the number to decide on:</b> how many jobs came across clean, how many need a person, and which components have no equivalent yet, most frequent first.</li>
+</ul>
+
+<h2 id="mapping">What maps to what</h2>
+<p>The main Talend components and the Duckle nodes they become:</p>
+<div style="overflow-x:auto">
+<table>
+  <thead><tr><th>Talend</th><th>Duckle</th></tr></thead>
+  <tbody>
+    <tr><td>tMap</td><td>Map: main input, up to three lookups, expressions and a filter</td></tr>
+    <tr><td>tRunJob, joblets</td><td>Run Job, calling the pipeline the child became</td></tr>
+    <tr><td>tFlowToIterate</td><td>For Each</td></tr>
+    <tr><td>tLoop</td><td>Iterate</td></tr>
+    <tr><td>tMysqlInput, tOracleInput, tMSSqlInput, tPostgresqlInput and their Output components</td><td>MySQL, Oracle, SQL Server and PostgreSQL sources and destinations</td></tr>
+    <tr><td>tSnowflakeInput, tSnowflakeOutput</td><td>Snowflake source and destination</td></tr>
+    <tr><td>tFileInputDelimited, tFileOutputDelimited</td><td>CSV source and destination</td></tr>
+    <tr><td>tFileInputExcel, tFileOutputExcel</td><td>Excel (XLSX) source and destination</td></tr>
+    <tr><td>tMysqlSCD, tOracleSCD, tMSSqlSCD, tPostgresqlSCD</td><td>SCD Type 2</td></tr>
+    <tr><td>tSortRow, tUniqRow, tConvertType</td><td>Sort, Uniqueness Check, Cast / Convert Type</td></tr>
+    <tr><td>tAssert, tAssertCatcher, tLogCatcher</td><td>Assert, and Run Events for what the run did</td></tr>
+    <tr><td>tFixedFlowInput, tRowGenerator</td><td>Inline Rows, Data Generator</td></tr>
+    <tr><td>tFileList, tFileExist, tFileCopy, tFileDelete, tFileArchive</td><td>File List, File Operation</td></tr>
+    <tr><td>tSendMail, tLogRow</td><td>Email (SMTP), Log Rows</td></tr>
+    <tr><td>tDBRow and the per-database Row components</td><td>Inline SQL</td></tr>
+    <tr><td>tPrejob, tPostjob, tParallelize, connection open and close</td><td>Sequence Anchor, which keeps the order the job ran in</td></tr>
+    <tr><td>tJava, tJavaRow</td><td>Inline SQL with no SQL yet, which fails until a person ports the rule (see below)</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="needs-a-person">What still needs a person</h2>
+<ul>
+  <li><b>Java.</b> A tJava or tJavaRow body is business logic, and Duckle runs SQL, so it is never turned into something that compiles. It imports as an Inline SQL node with no SQL, which fails until the rule is ported. That is deliberate: a pipeline that ran while quietly skipping the rules would be worse than one that stops. A body that only sets context values is the exception, and comes across as one Set Run Variable node per value.</li>
+  <li><b>Some mapper expressions.</b> An expression translates when it has one faithful SQL reading: a literal, a cast, a character function, a comparison, a choice or arithmetic. One whose meaning depends on a Java type the job file does not record stays in the report rather than being guessed.</li>
+  <li><b>Credentials.</b> Job files hold encrypted passwords, never usable ones. They arrive as <code>${ENV:...}</code> placeholders, and connections defined outside the job are named so you can point them at a saved connection.</li>
+  <li><b>Custom components.</b> A component with no Duckle equivalent is imported as a labelled placeholder, so the shape of the job survives instead of quietly losing a step.</li>
+</ul>
+
+<h2 id="measured">How well it converts</h2>
+<p>On a real 125-file Talend repository, 42 files held a job. All 42 converted, and exactly one component across the whole repository, a site-specific custom one, had no equivalent. What remained was credentials that were never in the job files: 119 encrypted passwords and 75 connections defined outside the jobs.</p>
+<p>On a 44-job corpus imported one at a time through the editor, all 44 parsed and 211 of 216 components mapped.</p>
+
+<h2 id="questions">Questions</h2>
+<h3>Is Talend Open Studio still available?</h3>
+<p>No. Qlik retired Talend Open Studio on 31 January 2024 and no longer hosts or updates it. Copies already installed still run, but they get no fixes.</p>
+<h3>Can Duckle open Talend .item files?</h3>
+<p>Yes. Import one job from the editor, or a whole repository with <code>duckle-runner import</code>. Both read the <code>.item</code> job files Talend Studio saves, and a report lists what still needs a person.</p>
+<h3>Does Duckle run my Talend Java code?</h3>
+<p>No. Duckle runs SQL on DuckDB. A tJava or tJavaRow body is listed in the import report for a person to port, and a pipeline that still has one refuses to run rather than skipping it. A body that only sets context values comes across as Set Run Variable nodes.</p>
+<h3>Is Duckle free?</h3>
+<p>Yes. Duckle is open source under MIT OR Apache-2.0, with no per-seat, per-row or per-connector billing.</p>
+<h3>Where do migrated pipelines run?</h3>
+<p>Wherever you need them: the desktop app on Windows, macOS or Linux, <code>duckle-runner serve</code> on servers you own, Docker, Kubernetes, or your own AWS, Azure or Google Cloud account.</p>
+
+<div class="note" style="margin-top:32px;"><b>Start with one job.</b> <a href="https://github.com/slothflowlabs/duckle/releases/latest" target="_blank" rel="noopener">Download Duckle</a>, import a job you know well, and compare its output with the old run. Then convert the repository.</div>
+<p style="margin-top:24px;font-size:14px;opacity:.7;">Talend and Talend Open Studio are trademarks of their owner. Duckle is an independent project by SlothFlow Labs and is not affiliated with or endorsed by Qlik or Talend.</p>
+    </main>
+  </div>
+</div>
+
+<!-- v3:footer -->
+<section class="sec cta-sec" aria-labelledby="closingLine">
+  <div class="wrap">
+    <div class="cta-box" data-rv>
+      <p class="cta-h" id="closingLine"><span>Duckle Cloud</span> <span>is coming.</span> <span class="k">Get ready.</span></p>
+      <div class="cta-r">
+        <p>Get ready for a free 90-day trial. Join the early-access list and we will tell you when it opens.</p>
+        <a class="pill-btn pill-sm js-cloud" href="../index.html#cloud">Get early access <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+      </div>
+      <img class="cta-obj" src="../assets/img/duckle-mark.v4.svg" alt="" width="190" height="190" />
+    </div>
+  </div>
+</section>
+<footer class="footer" data-nav="red">
+  <div class="wrap">
+    <div class="ft-top">
+      <div class="ft-legal">
+        <p>&copy; 2026 Duckle by SlothFlowLabs. MIT OR Apache-2.0.<br />Direct any questions to: <a class="js-contact" href="#contact">the contact form</a></p>
+        <ul class="ft-list"><li><a href="https://github.com/slothflowlabs/duckle/blob/main/CODE_SIGNING_POLICY.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Code signing policy</a></li><li><a href="https://github.com/slothflowlabs/duckle/blob/main/SECURITY.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Security</a></li></ul>
+      </div>
+      <div class="ft-cols">
+        <ul class="ft-list"><li><a href="../index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Home</a></li><li><a href="../use-cases.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Use cases</a></li><li><a href="../connectors/index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Connectors</a></li><li><a href="../deploy.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Deploy</a></li><li><a href="../docs/index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Docs</a></li></ul>
+        <ul class="ft-list"><li><a href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>GitHub</a></li><li><a href="https://github.com/slothflowlabs/duckle/releases" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Releases</a></li><li><a href="https://discord.gg/rUeAStJbWb" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Discord</a></li><li><a href="https://github.com/slothflowlabs/duckle/blob/main/docs/python.md" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Python API</a></li><li><a href="../docs/learn.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Learn</a></li></ul>
+      </div>
+      <a class="ft-up" href="#"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></span>Back to Top</a>
+    </div>
+    <div class="ft-cards">
+      <div class="fc fc-dark" data-rv>
+        <p class="fc-n">236<i class="pl"><span class="sr-only">+</span></i></p>
+        <p>Connectors, from databases to SaaS APIs.</p>
+        <div class="fc-logos"><span><img src="../assets/img/logos/postgresql.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/snowflake.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/kafka.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/amazon-s3.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/bigquery.svg" alt="" width="20" height="20" /></span><span><img src="../assets/img/logos/salesforce.svg" alt="" width="20" height="20" /></span></div>
+      </div>
+      <div class="fc fc-light" data-rv style="--i:1">
+        <p class="fc-n">446</p>
+        <p>Components, every one on the same canvas.</p>
+        <div class="fc-tags"><span>Sources</span><span>Transforms</span><span>Sinks</span><span>Quality checks</span></div>
+      </div>
+      <a class="fc fc-dark fc-gh" href="https://github.com/slothflowlabs/duckle" target="_blank" rel="noopener" data-rv style="--i:2">
+        <span class="fc-ghl"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.83 1.24 1.83 1.24 1.07 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3"/></svg>GitHub</span>
+        <span class="fc-stars" id="ghCount">&#9733;</span>
+        <span class="fc-ghs">Star the repository</span>
+        <span class="tapes" aria-hidden="true"><span><b>open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> </b></span><span><b>open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> open source <i>&#10033;</i> pipelines you own <i>&#10033;</i> </b></span></span>
+      </a>
+      <div class="fc fc-light fc-obj" data-rv style="--i:3">
+        <p class="fc-n">100<i>%</i></p>
+        <p>Open source, MIT OR Apache-2.0.</p>
+        <img src="../assets/img/duckle-mark.v4.svg" alt="" width="120" height="120" />
+      </div>
+    </div>
+    <p class="ft-note">Duckle is an independent project, not part of, affiliated with, or endorsed by DuckDB Labs or MotherDuck.</p>
+  </div>
+  <p class="ft-word" aria-hidden="true"><span>Duckle</span><img src="../assets/img/duckle-mark.v4.svg" alt="" width="200" height="200" /></p>
+</footer>
+<!-- /v3:footer -->
+<!-- v3:scripts -->
+<script src="../assets/js/guard.js"></script>
+<script src="../assets/js/site.js"></script>
+<script src="../assets/js/motion.js" defer onerror="document.documentElement.classList.remove('motion')"></script>
+<!-- /v3:scripts -->
+</body>
+</html>

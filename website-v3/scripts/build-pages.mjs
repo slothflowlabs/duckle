@@ -13,7 +13,8 @@ import { head, header, footer, scripts } from './chrome.mjs';
 
 const site = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PAGES = ['index.html', 'use-cases.html', 'deploy.html', 'docs/index.html', 'docs/getting-started.html',
-    'docs/integrations.html', 'docs/components.html', 'docs/learn.html', 'docs/automation.html', 'docs/ai-duckie.html'];
+    'docs/integrations.html', 'docs/components.html', 'docs/learn.html', 'docs/automation.html', 'docs/ai-duckie.html',
+    'docs/migrate-from-talend.html'];
 
 const block = (name, html, body) => {
     const re = new RegExp(`<!-- v3:${name} -->[\\s\\S]*?<!-- /v3:${name} -->`);
