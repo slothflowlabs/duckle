@@ -8802,6 +8802,68 @@ fn ctl_foreach_runs_subpipeline_per_upstream_row_with_iter_item() {
     }
 }
 
+/// One child pipeline, many table shapes: For Each fills the child's settings
+/// from each row, and a LIST column fills a list setting as a list. Text
+/// placeholders cannot do this - `${ITER_ITEM_COLS}` would put the text
+/// `["id","amount"]` where a list belongs, and the step would keep every column.
+#[test]
+fn foreach_fills_a_template_childs_settings_from_each_row() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().to_string_lossy().replace('\\', "/");
+    write_file(tmp.path(), "orders.csv", "id,amount,note\n1,10,x\n2,20,y\n");
+    write_file(tmp.path(), "users.csv", "id,name,email\n1,Ann,a@x.org\n");
+    let child = json!({
+        "nodes": [
+            node("s", "src.csv", json!({ "path": format!("{dir}/${{ITER_ITEM_TBL}}.csv"), "hasHeader": true })),
+            node("keep", "xf.project", json!({})),
+            // Found by its name: a template's author knows the step as what it says.
+            {
+                "id": "k", "type": "sink", "position": { "x": 0, "y": 0 },
+                "data": { "label": "Write it", "componentId": "snk.csv", "properties": { "path": "", "hasHeader": true } }
+            },
+        ],
+        "edges": [main_edge("e1", "s", "keep"), main_edge("e2", "keep", "k")],
+    });
+    let child_path = out_path(tmp.path(), "load-one-table.json");
+    std::fs::write(&child_path, serde_json::to_string(&child).unwrap()).unwrap();
+
+    let tables = format!(
+        "SELECT * FROM (VALUES ('orders', ['id', 'amount'], '{dir}/out_orders.csv'), \
+         ('users', ['id', 'name'], '{dir}/out_users.csv')) t(tbl, cols, out)"
+    );
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("m", "src.sql", json!({ "sql": tables })),
+            node("fe", "ctl.foreach", json!({
+                "pipelineRef": child_path,
+                "itemKey": "tbl",
+                "settings": { "keep.columns": "cols", "Write it.path": "out" },
+            })),
+        ]),
+        json!([main_edge("e", "m", "fe")]),
+    ));
+    assert_eq!(r.status, "ok", "{:?} {:?}", r.error, r.nodes);
+    for (table, header) in [("orders", "id,amount"), ("users", "id,name")] {
+        let out = std::fs::read_to_string(format!("{dir}/out_{table}.csv")).unwrap();
+        assert_eq!(out.lines().next(), Some(header), "{table}: {out}");
+    }
+
+    // A column the rows do not have fails the run, naming the ones they do.
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("m", "src.sql", json!({ "sql": tables })),
+            node("fe", "ctl.foreach", json!({
+                "pipelineRef": child_path,
+                "settings": { "keep.columns": "columns" },
+            })),
+        ]),
+        json!([main_edge("e", "m", "fe")]),
+    ));
+    let err = r.error.unwrap_or_default();
+    assert!(err.contains("'columns'") && err.contains("tbl, cols, out"), "{err}");
+}
+
 #[test]
 fn foreach_dispatch_queue_writes_a_batch_and_runs_nothing() {
     // dispatch: "queue" is the difference between one machine and several: the

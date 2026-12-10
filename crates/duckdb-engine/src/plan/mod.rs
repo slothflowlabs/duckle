@@ -57,6 +57,14 @@ fn is_zero(v: &u32) -> bool {
     *v == 0
 }
 
+/// A For Each setting target, `<step>.<setting>`, split at its last dot: a
+/// setting's key has none, and a step's name may ("Load v1.2").
+pub(crate) fn setting_target(target: &str) -> Option<(&str, &str)> {
+    let (step, setting) = target.rsplit_once('.')?;
+    let (step, setting) = (step.trim(), setting.trim());
+    (!step.is_empty() && !setting.is_empty()).then_some((step, setting))
+}
+
 /// See [`Stage::sink_count`].
 #[derive(Debug)]
 pub enum SinkCount {
@@ -876,6 +884,10 @@ pub enum RuntimeSpec {
         /// Written into each queued item, so workers know how long to keep
         /// retrying it without having to read the pipeline that queued it.
         retry: Option<crate::batch::RetryPolicy>,
+        /// The child's settings each row fills: `<step>.<setting>`, and the
+        /// column whose value goes in as the row holds it, so a LIST column
+        /// fills a list setting. Text placeholders can only put text in.
+        settings: Vec<(String, String)>,
     },
     Parallelize(ParallelizeSpec),
     /// ctl.log / ctl.warn: emit a log line at `level` ("info" / "warn")
@@ -2591,6 +2603,7 @@ fn build_stage(
     let mut foreach_item_key: Option<String> = None;
     let mut foreach_queue = false;
     let mut foreach_retry: Option<crate::batch::RetryPolicy> = None;
+    let mut foreach_settings: Vec<(String, String)> = Vec::new();
     // (level, message) for ctl.log / ctl.warn; (message, condition) for ctl.die.
     let mut log_spec: Option<(String, String)> = None;
     let mut die_spec: Option<(String, String)> = None;
@@ -4852,6 +4865,27 @@ fn build_stage(
         foreach_queue = string_prop(&props, "dispatch")
             .map(|d| d.trim().eq_ignore_ascii_case("queue"))
             .unwrap_or(false);
+        // The child's settings each row fills, `<step>.<setting>` = column.
+        // Checked here so a typo fails the run before any row has.
+        foreach_settings = builders::kv_pairs(&props, "settings")
+            .into_iter()
+            .filter(|(_, column)| !column.trim().is_empty())
+            .map(|(target, column)| match setting_target(&target) {
+                Some(_) => Ok((target, column.trim().to_string())),
+                None => Err(EngineError::Config(format!(
+                    "{}: Settings from columns: '{}' must be <step>.<setting>, the step's id or name in the child and the setting's key",
+                    component_id, target
+                ))),
+            })
+            .collect::<Result<_, _>>()?;
+        // A queued item carries its values as text for a worker to put in, and
+        // a worker that does not know these would run the child unfilled.
+        if foreach_queue && !foreach_settings.is_empty() {
+            return Err(EngineError::Config(format!(
+                "{}: Settings from columns run with Dispatch set to Run here, not queued for workers",
+                component_id
+            )));
+        }
         foreach_concurrency = props
             .get("concurrency")
             .and_then(|v| {
@@ -8877,6 +8911,7 @@ fn build_stage(
                 item_key: foreach_item_key.clone(),
                 queue: foreach_queue,
                 retry: foreach_retry.clone(),
+                settings: foreach_settings.clone(),
             }))
         .or_else(|| log_spec.map(|(level, message)| RuntimeSpec::Log { level, message }))
         .or_else(|| die_spec.map(|(message, condition)| RuntimeSpec::Die { message, condition }))

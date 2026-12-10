@@ -2614,6 +2614,7 @@ impl DuckdbEngine {
                     item_key,
                     queue,
                     retry,
+                    settings,
                 }) =
                     stage.runtime.as_ref()
                 {
@@ -2669,6 +2670,34 @@ impl DuckdbEngine {
                             (subs, item)
                         })
                         .collect();
+                    // Each row's values for the child's settings, as the row holds
+                    // them. A column the rows do not have fails here, before any
+                    // child runs half-filled.
+                    let mut fills: Vec<Vec<(String, JsonValue)>> = Vec::with_capacity(rows.len());
+                    let mut missing: Option<String> = None;
+                    for row in &rows {
+                        let mut each = Vec::with_capacity(settings.len());
+                        for (target, column) in settings {
+                            match row.get(column) {
+                                Some(v) => each.push((target.clone(), v.clone())),
+                                None => {
+                                    let has: Vec<&str> = row
+                                        .as_object()
+                                        .map(|o| o.keys().map(String::as_str).collect())
+                                        .unwrap_or_default();
+                                    missing.get_or_insert_with(|| format!(
+                                        "ctl.foreach({}): Settings from columns: the rows have no column '{}' for {} (they have: {})",
+                                        each_path, column, target, has.join(", ")
+                                    ));
+                                }
+                            }
+                        }
+                        fills.push(each);
+                    }
+                    if let Some(e) = missing {
+                        result = Err(EngineError::Query(e));
+                        continue;
+                    }
 
                     // dispatch: "queue" - write the work out and return. The
                     // rows become a file any number of workers can claim from,
@@ -2689,7 +2718,7 @@ impl DuckdbEngine {
                         // Sequential: stop at the first failing row.
                         for (i, (subs, item)) in per_row.iter().enumerate() {
                             if let Err(e) =
-                                self.run_subpipeline_as(each_path, subs, item.as_deref())
+                                self.run_subpipeline_as(each_path, subs, item.as_deref(), &fills[i])
                             {
                                 each_err =
                                     Some(format!("ctl.foreach({})[row {}]: {}", each_path, i, e));
@@ -2703,20 +2732,21 @@ impl DuckdbEngine {
                         // write to independent targets, so there is no shared
                         // write state. Report the first error by row index.
                         let wave = (*concurrency).min(per_row.len().max(1));
-                        'waves: for chunk in per_row.chunks(wave) {
+                        'waves: for (chunk, chunk_fills) in per_row.chunks(wave).zip(fills.chunks(wave)) {
                             let mut handles = Vec::with_capacity(chunk.len());
-                            for (subs, item) in chunk {
+                            for ((subs, item), fill) in chunk.iter().zip(chunk_fills) {
                                 let engine = self.clone();
                                 let path = each_path.clone();
                                 let subs = subs.clone();
                                 let item = item.clone();
+                                let fill = fill.clone();
                                 let idx = subs
                                     .get("ITER_INDEX")
                                     .cloned()
                                     .unwrap_or_default();
                                 handles.push(std::thread::spawn(move || {
                                     engine
-                                        .run_subpipeline_as(&path, &subs, item.as_deref())
+                                        .run_subpipeline_as(&path, &subs, item.as_deref(), &fill)
                                         .map_err(|e| (idx, e))
                                 }));
                             }

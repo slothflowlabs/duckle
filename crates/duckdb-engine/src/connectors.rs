@@ -18059,7 +18059,7 @@ impl DuckdbEngine {
         path: &str,
         subs: &std::collections::HashMap<String, String>,
     ) -> Result<(), EngineError> {
-        self.run_subpipeline_as(path, subs, None)
+        self.run_subpipeline_as(path, subs, None, &[])
     }
 
     /// Write a `ctl.foreach`'s rows out as a batch instead of running them.
@@ -18136,7 +18136,7 @@ impl DuckdbEngine {
     ) -> Result<(), EngineError> {
         let subs: std::collections::HashMap<String, String> =
             vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        self.run_subpipeline_as(child, &subs, item)
+        self.run_subpipeline_as(child, &subs, item, &[])
     }
 
     /// Run a sub-pipeline under a name that also identifies the ITEM.
@@ -18151,11 +18151,15 @@ impl DuckdbEngine {
     /// `None` keeps the whole child as one run, which is right when the
     /// iterations really are the same load and is the behaviour that predates
     /// `itemKey`.
+    ///
+    /// `settings` are For Each's: put into the child once it is read, before it
+    /// runs ([`fill_settings`]).
     pub(crate) fn run_subpipeline_as(
         &self,
         path: &str,
         subs: &std::collections::HashMap<String, String>,
         item: Option<&str>,
+        settings: &[(String, serde_json::Value)],
     ) -> Result<(), EngineError> {
         // What this job was handed flows on to whatever it runs, so a value named by a
         // caller still reaches a body lifted out further down. The call's own variables
@@ -18166,7 +18170,9 @@ impl DuckdbEngine {
                 subs.iter().map(|(k, v)| (k.clone(), v.clone()))
             ).collect()
         };
-        let (resolved, sub_doc) = load_child_pipeline(path, &merged)?;
+        let (resolved, mut sub_doc) = load_child_pipeline(path, &merged)?;
+        fill_settings(&mut sub_doc, settings)
+            .map_err(|e| EngineError::Config(format!("sub-pipeline '{}': {}", path, e)))?;
         // Run it under the CHILD's own name. Unnamed, every sub-pipeline shared
         // one run-log folder and - far worse - one `xf.incremental` watermark
         // file per node id, so three different children driven by ctl.foreach
@@ -22308,6 +22314,110 @@ pub(crate) fn load_child_pipeline(
             .map_err(|e| EngineError::Config(format!("sub-pipeline '{}': {}", reference, e)))?;
     }
     Ok((resolved, doc))
+}
+
+/// Set a child's step settings to values from one For Each row, before it runs.
+///
+/// `<step>.<setting>` names the step by its id, or by its name when no id
+/// matches, and the value goes in as the row holds it: a LIST column fills a
+/// list setting, a STRUCT an object. A `${...}` placeholder can only put text
+/// in, so a setting that is a list - the columns a projection keeps - could not
+/// be driven from metadata at all. A step that is not there, or a name two steps
+/// share, is an error rather than a setting quietly left as it was.
+pub(crate) fn fill_settings(
+    doc: &mut plan::PipelineDoc,
+    settings: &[(String, serde_json::Value)],
+) -> Result<(), String> {
+    for (target, value) in settings {
+        let (step, setting) = plan::setting_target(target)
+            .ok_or_else(|| format!("setting '{target}' must be <step>.<setting>"))?;
+        let ids = |at: &[usize]| at.iter().map(|&i| doc.nodes[i].id.as_str()).collect::<Vec<_>>().join(", ");
+        let at = match doc.nodes.iter().position(|n| n.id == step) {
+            Some(i) => i,
+            None => {
+                let named: Vec<usize> =
+                    (0..doc.nodes.len()).filter(|&i| doc.nodes[i].data.label.trim() == step).collect();
+                match named[..] {
+                    [i] => i,
+                    [] => {
+                        let all: Vec<usize> = (0..doc.nodes.len()).collect();
+                        return Err(format!("setting '{target}': the child has no step '{step}' (its steps: {})", ids(&all)));
+                    }
+                    _ => {
+                        return Err(format!(
+                            "setting '{target}': {} steps are named '{step}', so name the one meant by its id ({})",
+                            named.len(),
+                            ids(&named)
+                        ))
+                    }
+                }
+            }
+        };
+        let props = doc.nodes[at].data.properties.get_or_insert_with(|| serde_json::Value::Object(Default::default()));
+        let Some(map) = props.as_object_mut() else {
+            return Err(format!("setting '{target}': step '{step}' has settings that are not an object"));
+        };
+        map.insert(setting.to_string(), value.clone());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod fill_settings_tests {
+    use super::fill_settings;
+    use serde_json::json;
+
+    fn child() -> crate::plan::PipelineDoc {
+        serde_json::from_value(json!({
+            "nodes": [
+                {"id": "s", "position": {"x": 0, "y": 0}, "data": {"label": "Read", "componentId": "src.csv",
+                    "properties": {"path": "/in/x.csv"}}},
+                {"id": "keep", "position": {"x": 0, "y": 0}, "data": {"label": "Keep", "componentId": "xf.project"}},
+                {"id": "k", "position": {"x": 0, "y": 0}, "data": {"label": "Write it", "componentId": "snk.csv",
+                    "properties": {"path": "", "hasHeader": true}}}
+            ],
+            "edges": []
+        }))
+        .unwrap()
+    }
+
+    fn props(doc: &crate::plan::PipelineDoc, id: &str) -> serde_json::Value {
+        doc.nodes.iter().find(|n| n.id == id).unwrap().data.properties.clone().unwrap()
+    }
+
+    /// A LIST column fills a list setting as a list: the whole point, since a
+    /// `${...}` placeholder can only ever put text in.
+    #[test]
+    fn a_setting_goes_in_as_the_row_holds_it_by_step_id_or_name() {
+        let mut doc = child();
+        fill_settings(
+            &mut doc,
+            &[
+                ("keep.columns".into(), json!(["id", "amount"])),
+                ("Write it.path".into(), json!("/out/orders.csv")),
+            ],
+        )
+        .unwrap();
+        assert_eq!(props(&doc, "keep")["columns"], json!(["id", "amount"]), "a step with no settings yet gets them");
+        assert_eq!(props(&doc, "k")["path"], json!("/out/orders.csv"));
+        assert_eq!(props(&doc, "k")["hasHeader"], json!(true), "the step's other settings stay as they were");
+    }
+
+    #[test]
+    fn a_step_the_child_does_not_have_is_an_error_naming_the_ones_it_has() {
+        let err = fill_settings(&mut child(), &[("nope.path".into(), json!("x"))]).unwrap_err();
+        assert!(err.contains("'nope'") && err.contains("s, keep, k"), "{err}");
+    }
+
+    /// Two steps of one name: picking either would fill the wrong one half the
+    /// time, silently.
+    #[test]
+    fn a_name_two_steps_share_is_refused_for_the_step_id() {
+        let mut doc = child();
+        doc.nodes[0].data.label = "Write it".into();
+        let err = fill_settings(&mut doc, &[("Write it.path".into(), json!("x"))]).unwrap_err();
+        assert!(err.contains("2 steps are named 'Write it'") && err.contains("s, k"), "{err}");
+    }
 }
 
 /// The name a sub-pipeline run goes under: `<child>` or `<child>@<item>`.

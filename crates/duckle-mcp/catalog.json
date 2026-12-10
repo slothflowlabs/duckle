@@ -45907,6 +45907,12 @@
                 "description": "Column whose value names each row's run, e.g. table_name. The child then runs as <pipeline>@<value>, so every row gets its own run log AND its own Incremental Load watermark. Leave blank and all rows share one watermark, which silently skips rows when each row is a different table. Never guessed: keying on row position would break when the driving query is reordered."
               },
               {
+                "key": "settings",
+                "label": "Settings from columns",
+                "kind": "key-value",
+                "description": "Fill a step's setting in the child from a column of each row, so one child pipeline can load tables of different shapes. Key: <step>.<setting>, the step's id or name in the child and the setting's key, e.g. keep.columns. Value: the column. The value goes in as the column holds it: a LIST column fills a list setting such as the columns a projection keeps, a STRUCT an object, text text. Build a list with list(...) or a JSON value with ::JSON in the query that feeds this step. Runs with Dispatch set to Run here."
+              },
+              {
                 "key": "concurrency",
                 "label": "Concurrency",
                 "kind": "integer",

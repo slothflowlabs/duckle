@@ -9444,3 +9444,61 @@ mod influxdb {
         assert!(!printed.contains("s3cr3t"), "{printed}");
     }
 }
+
+    /// For Each filling a child's settings from each row's columns.
+    mod for_each_settings {
+        use super::*;
+        use serde_json::json;
+
+        fn for_each(props: serde_json::Value) -> Result<CompiledPipeline, crate::EngineError> {
+            let mut fe = json!({ "pipelineRef": "child.json" });
+            fe.as_object_mut().unwrap().extend(props.as_object().unwrap().clone());
+            compile(&pipeline_from_json(
+                &json!({
+                    "nodes": [
+                        {"id": "s", "position": {"x": 0, "y": 0}, "data": {
+                            "label": "Tables", "componentId": "src.csv",
+                            "properties": {"path": "/tmp/tables.csv", "hasHeader": true}}},
+                        {"id": "fe", "position": {"x": 0, "y": 0}, "data": {
+                            "label": "Each table", "componentId": "ctl.foreach", "properties": fe}}
+                    ],
+                    "edges": [{"id": "e", "source": "s", "target": "fe", "data": {"connectionType": "main"}}]
+                })
+                .to_string(),
+            ))
+        }
+
+        fn settings_of(compiled: &CompiledPipeline) -> Vec<(String, String)> {
+            match compiled.stages.iter().find(|s| s.node_id == "fe").and_then(|s| s.runtime.as_ref()) {
+                Some(RuntimeSpec::Foreach { settings, .. }) => settings.clone(),
+                other => panic!("not a For Each: {other:?}"),
+            }
+        }
+
+        #[test]
+        fn each_setting_names_a_step_and_the_column_that_fills_it() {
+            let compiled = for_each(json!({ "settings": { "keep.columns": "cols", "Write it.path": "out" } })).unwrap();
+            assert_eq!(
+                settings_of(&compiled),
+                vec![("keep.columns".to_string(), "cols".to_string()), ("Write it.path".to_string(), "out".to_string())]
+            );
+            assert!(settings_of(&for_each(json!({})).unwrap()).is_empty(), "none asked for, none filled");
+        }
+
+        #[test]
+        fn a_setting_that_names_no_step_is_refused_before_any_row_runs() {
+            let err = for_each(json!({ "settings": { "columns": "cols" } })).unwrap_err().to_string();
+            assert!(err.contains("columns") && err.contains("<step>.<setting>"), "{err}");
+        }
+
+        /// A queued item carries its values as text for a worker to put in, and
+        /// a worker that does not know these would run the child unfilled.
+        #[test]
+        fn settings_from_columns_are_not_queued_for_workers() {
+            let err = for_each(json!({ "settings": { "keep.columns": "cols" }, "dispatch": "queue" }))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("Settings from columns") && err.contains("Run here"), "{err}");
+            for_each(json!({ "dispatch": "queue" })).expect("queueing without settings is unchanged");
+        }
+    }

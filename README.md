@@ -4054,7 +4054,7 @@ Database sinks support an optional **dead-letter (validate-before-insert)** step
 | **Parallelize** | Run the downstream branches wired to its outputs concurrently; branches are unlimited (`ctl.parallelize`) |
 | **Sequence Anchor** | Does no work itself: ordering links attach to it, to say what runs after it or what must finish first. It never joins the data flow (`ctl.anchor`) |
 | **Iterate** | Run a sub-pipeline N times with `${ITER_INDEX}` substitution |
-| **For Each** | Run a sub-pipeline once per input row with `${ITER_ITEM_<FIELD>}` substitution; an optional item key column names each run so per-row watermarks stay separate |
+| **For Each** | Run a sub-pipeline once per input row with `${ITER_ITEM_<FIELD>}` substitution; an optional item key column names each run so per-row watermarks stay separate, and settings from columns fill the child's settings, lists included, so one child serves many table shapes |
 | **Try / Catch** | Install a fallback sub-pipeline if the wrapped stage fails |
 | **Retry** | Per-stage retry policy (configure on Advanced tab) |
 | **Log Message** | Emit an info log line (`{rows}` = upstream count), pass rows through (`ctl.log`) |
@@ -4103,6 +4103,29 @@ Leave it blank and every row shares a single mark, which silently skips rows
 when each row is a different table. It is never inferred from the row's
 position, because that would move every watermark the moment the driving query
 is reordered.
+
+Set **For Each -> Settings from columns** to fill the child's settings from each
+row, so one child pipeline loads tables of different shapes. Each pair is
+`<step>.<setting>`, the step's id or its name in the child, and the column that
+fills it. The value goes in as the column holds it: a `LIST` fills a list setting
+such as the columns a projection keeps, a `STRUCT` an object, text text. A
+`${ITER_ITEM_<COLUMN>}` placeholder can only put text in, so a list setting
+could not be driven from metadata before. Build the lists in the query that
+feeds the For Each, from a mapping kept as one row per column:
+
+```sql
+SELECT table_name,
+       list(column_name ORDER BY position) AS keep_columns,
+       'out/' || table_name || '.parquet'  AS target
+FROM read_csv('mapping.csv')
+GROUP BY table_name
+```
+
+and pair `keep.columns` with `keep_columns` and `write.path` with `target`. A
+setting that names no step, a step the child does not have, a name two steps
+share, or a column the rows lack fails the run before any child runs. It needs
+Dispatch set to *Run here*, because a queued item carries text for a worker to
+put in.
 
 Set **For Each -> Dispatch** to *Queue for workers* and the rows are written to
 `batches/<id>.ndjson` instead of being run, one JSON line per row carrying the

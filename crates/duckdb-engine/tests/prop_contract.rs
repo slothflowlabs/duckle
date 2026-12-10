@@ -1047,8 +1047,10 @@ fn every_field_the_form_calls_a_secret_is_one_the_redactor_knows() {
 /// neither refused at deploy nor scrubbed from a log, and nothing would say so.
 #[test]
 fn every_key_value_field_is_scanned_for_credentials_or_pairs_columns() {
-    // key = column, value = column / expression / check.
-    const PAIRS_COLUMNS: &[&str] = &["multipleKeys", "expressions", "columns", "rules", "branches"];
+    // key = column, value = column / expression / check. For Each's `settings` is
+    // key = a child step's setting, value = the column that fills it: a credential
+    // in one arrives as row data, and the child's run redacts it by its key.
+    const PAIRS_COLUMNS: &[&str] = &["multipleKeys", "expressions", "columns", "rules", "branches", "settings"];
 
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
