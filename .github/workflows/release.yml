@@ -401,6 +401,22 @@ jobs:
           asset="${{ matrix.asset }}"
           gh release upload "$REL_TAG" "_release/$asset" --clobber
 
+      # The same binary as Duckle.app in a .dmg, to install by dragging it to
+      # Applications and open from Finder. After the bare binary's upload, so
+      # a failure here cannot hold that back; the bare binary stays because
+      # the in-app updater fetches it by name, also into an installed app.
+      - name: Package Duckle.app in a .dmg and upload it (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          REL_TAG: ${{ github.event.inputs.release_tag || github.ref_name }}
+        run: |
+          asset="${{ matrix.asset }}"
+          bash packaging/macos/make-dmg.sh "_release/$asset" "${REL_TAG#v}" "_release/$asset.dmg"
+          gh release upload "$REL_TAG" "_release/$asset.dmg" --clobber
+
       # The exe SignPath signs, kept as this run's own artifact, so the signing
       # request shows the binary was built from source in this run (a SignPath
       # Foundation condition). Only while signing is switched on.
@@ -508,14 +524,16 @@ jobs:
           mkdir -p _sums && cd _sums
           gh release download "$REL_TAG" --clobber
           # Checksum the published binaries (not any prior SHA file): the 6
-          # desktop apps plus the headless runner, which CI downloads. The
-          # in-app self-updater verifies a downloaded build against this file
+          # desktop apps, the two macOS .dmg files and the headless runner,
+          # which CI downloads. The in-app self-updater verifies a downloaded
+          # build against this file
           # before swapping it in, and looks its own asset up by name, so the
           # extra line is safe.
           sha256sum \
             Duckle-linux-x64 Duckle-linux-arm64 \
             Duckle-macos-x64 Duckle-macos-arm64 \
             Duckle-windows-x64.exe Duckle-windows-arm64.exe \
+            Duckle-macos-x64.dmg Duckle-macos-arm64.dmg \
             duckle-runner-linux-x64 \
             > SHA256SUMS.txt
           cat SHA256SUMS.txt
@@ -543,5 +561,7 @@ jobs:
             _sums/Duckle-macos-arm64
             _sums/Duckle-windows-x64.exe
             _sums/Duckle-windows-arm64.exe
+            _sums/Duckle-macos-x64.dmg
+            _sums/Duckle-macos-arm64.dmg
             _sums/duckle-runner-linux-x64
             _sums/SHA256SUMS.txt

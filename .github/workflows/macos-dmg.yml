@@ -1,0 +1,80 @@
+name: macOS app bundle
+
+# Builds Duckle.app and its .dmg with packaging/macos/make-dmg.sh, the script
+# the release runs, around the latest released Apple Silicon binary. Then it
+# installs the app from the .dmg as a user does and checks that it opens, once
+# as installed and once more after the in-app updater has swapped the binary
+# inside it, which it does to every installed copy on each release.
+#
+# Scoped to its own files: it downloads a release asset, and nothing else in
+# the repo can break it.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packaging/macos/**'
+      - '.github/workflows/macos-dmg.yml'
+  pull_request:
+    paths:
+      - 'packaging/macos/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dmg:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The latest released Apple Silicon binary
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release view --repo "${{ github.repository }}" --json tagName -q .tagName)
+          gh release download "$tag" --repo "${{ github.repository }}" --pattern Duckle-macos-arm64 --dir rel
+          echo "VERSION=${tag#v}" >> "$GITHUB_ENV"
+
+      - name: Build the app and the .dmg
+        run: bash packaging/macos/make-dmg.sh rel/Duckle-macos-arm64 "$VERSION" Duckle-macos-arm64.dmg
+
+      - name: Install it from the .dmg
+        run: |
+          set -euo pipefail
+          mnt=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" Duckle-macos-arm64.dmg
+          test "$(readlink "$mnt/Applications")" = /Applications
+          mkdir -p installed
+          cp -R "$mnt/Duckle.app" installed/
+          hdiutil detach "$mnt"
+          # A broken signature is what macOS reports as "damaged", with no Open Anyway.
+          codesign --verify --deep --strict --verbose=2 installed/Duckle.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' installed/Duckle.app/Contents/Info.plist)" = "$VERSION"
+          # For the record: with no Developer ID, Gatekeeper refuses it until Open Anyway.
+          spctl --assess --type execute --verbose=4 installed/Duckle.app || true
+
+      - name: It opens, and opens again after an in-app update
+        run: |
+          set -euo pipefail
+          app="$PWD/installed/Duckle.app"
+          opens() {
+            open "$app"
+            sleep 20
+            if ! pgrep -f "$app/Contents/MacOS/duckle" > /dev/null; then
+              echo "::error::Duckle.app was not running 20 s after it was opened ($1)"
+              exit 1
+            fi
+            pkill -f "$app/Contents/MacOS/duckle"
+            sleep 3
+            echo "opened: $1"
+          }
+          opens "as installed"
+          # What apps/desktop/src/self_update.rs does: the release's bare
+          # binary, written beside the running one and renamed over it.
+          cp rel/Duckle-macos-arm64 "$app/Contents/MacOS/.duckle-update.tmp"
+          chmod 755 "$app/Contents/MacOS/.duckle-update.tmp"
+          mv "$app/Contents/MacOS/.duckle-update.tmp" "$app/Contents/MacOS/duckle"
+          opens "after an in-app update"
