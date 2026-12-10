@@ -618,6 +618,80 @@ fn a_fragment_whose_sql_holds_a_secret_value_runs_here() {
     );
 }
 
+/// A gate set to fail, after the step the servers end on, stops the run and is
+/// the step that failed - in both modes, with previews (an editor) and without
+/// (`duckle-runner`), straight into the sink or through a step between. Found
+/// recording a tutorial: in multi-server mode the run panel named the SINK as
+/// the failure and showed the gate ok, while a single-server run of the same
+/// file named the gate.
+#[test]
+fn a_failing_gate_after_the_servers_is_the_step_that_failed() {
+    let Some(bin) = bin() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    write_files(&bin, &data, 4, 1_000, "parquet");
+    let pattern = slash(&data.join("*.parquet"));
+    let (a, b) = (Server::start(&bin, ""), Server::start(&bin, ""));
+    let doc = |out: &str, between: bool| {
+        let mut nodes = vec![
+            node("s", "src.parquet", json!({ "path": pattern })),
+            node("f", "xf.filter", json!({ "predicate": "region <> 'west'" })),
+            aggregate(),
+            // Every group counts at least one row, so none is in range.
+            node(
+                "g",
+                "qa.range",
+                json!({ "column": "n", "max": 0, "onFail": "fail" }),
+            ),
+        ];
+        // With a step between, the sink counts that step instead of the gate,
+        // so the gate counts itself, and what that count failed with is the
+        // evidence. Straight into the sink, nothing ran the gate by itself.
+        if between {
+            nodes.push(node("v", "xf.filter", json!({ "predicate": "n >= 0" })));
+        }
+        nodes.push(duckdb_sink(out));
+        chain(nodes)
+    };
+    let cases = [
+        ("single", None, true),
+        ("single headless", None, false),
+        ("multi", servers(&[&a, &b]), true),
+        ("multi headless", servers(&[&a, &b]), false),
+    ];
+    for between in [false, true] {
+        for (mode, execution, previews) in &cases {
+            let mode = if between { format!("{mode}, a step between") } else { mode.to_string() };
+            let out = slash(&tmp.path().join(format!("{}.duckdb", mode.replace([' ', ','], "_"))));
+            let engine = DuckdbEngine::new(bin.clone().into()).with_execution(execution.clone());
+            let engine = if *previews { engine } else { engine.without_previews() };
+            let r = engine.execute_pipeline(&doc(&out, between));
+            if execution.is_some() {
+                assert!(
+                    note(&r, "s").contains("split by file over 2 server(s)"),
+                    "the fragment ran on the servers: {}",
+                    note(&r, "s")
+                );
+            }
+            assert_eq!(r.status, "error", "{mode}: {:?}", r.nodes);
+            assert_eq!(
+                r.nodes["g"].status, "error",
+                "{mode}: the gate is the step that failed: {:?}",
+                r.nodes
+            );
+            for after in ["v", "k"] {
+                assert_ne!(
+                    r.nodes.get(after).map(|n| n.status.as_str()),
+                    Some("error"),
+                    "{mode}: {after} did not fail, it never ran: {:?}",
+                    r.nodes
+                );
+            }
+        }
+    }
+}
+
 /// One database's connection, from the CI job's environment.
 struct Db {
     host: String,

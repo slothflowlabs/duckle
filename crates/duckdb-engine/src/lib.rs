@@ -2336,6 +2336,10 @@ impl DuckdbEngine {
         let direct_sink_sources: std::collections::HashSet<&str> =
             direct_sink_for.keys().map(|k| k.as_str()).collect();
         let counted_by_sink = views_counted_by_sink(&compiled.stages, &direct_sink_sources);
+        // What each view's own count or preview failed with, for naming the
+        // step that really failed ([`DuckdbEngine::culprit_of`]).
+        let mut view_failures: std::collections::HashMap<String, String> = Default::default();
+        let end = EndOfRun::from_doc(doc);
 
         let mut stopped_at: Option<BreakpointHit> = None;
         for stage in &compiled.stages {
@@ -2394,7 +2398,7 @@ impl DuckdbEngine {
                     label: stage.label.clone(),
                     kind: kind_label.into(),
                 });
-                let (rows, view_preview) = if done.relation {
+                let (rows, view_preview, _) = if done.relation {
                     self.count_and_preview(
                         &db_path,
                         &stage.node_id,
@@ -2403,7 +2407,7 @@ impl DuckdbEngine {
                         self.preview_limit(&stage.node_id, target),
                     )
                 } else {
-                    (done.rows, None)
+                    (done.rows, None, None)
                 };
                 nodes.insert(
                     stage.node_id.clone(),
@@ -3451,13 +3455,19 @@ impl DuckdbEngine {
                         // the figure arrives when that sink reports.
                         // A run with breakpoints can stop before the sink that
                         // would have counted this view, so it counts itself.
-                        StageKind::View => self.count_and_preview(
-                            &db_path,
-                            &stage.node_id,
-                            !counted_by_sink.contains(stage.node_id.as_str()) || !armed.is_empty(),
-                            counts_need_every_column,
-                            self.preview_limit(&stage.node_id, target),
-                        ),
+                        StageKind::View => {
+                            let (rows, preview, failed) = self.count_and_preview(
+                                &db_path,
+                                &stage.node_id,
+                                !counted_by_sink.contains(stage.node_id.as_str()) || !armed.is_empty(),
+                                counts_need_every_column,
+                                self.preview_limit(&stage.node_id, target),
+                            );
+                            if let Some(e) = failed {
+                                view_failures.insert(stage.node_id.clone(), e);
+                            }
+                            (rows, preview)
+                        }
                     };
                     nodes.insert(
                         stage.node_id.clone(),
@@ -3523,23 +3533,42 @@ impl DuckdbEngine {
                     break;
                 }
                 Err(err) => {
-                    let msg = redact_secret_values(&err.to_string(), &redact_secrets);
+                    let raw = err.to_string();
+                    // The step to name: this one, unless a view it reads raised
+                    // the error on being read.
+                    let named = self
+                        .culprit_of(
+                            &db_path,
+                            &compiled.stages,
+                            stage,
+                            &raw,
+                            &end.main_input,
+                            &view_failures,
+                            |id| counted_by_sink.contains(id) && armed.is_empty(),
+                        )
+                        .unwrap_or(stage);
+                    let (kind_label, elapsed_ms) = if named.node_id == stage.node_id {
+                        (kind_label, elapsed_ms)
+                    } else {
+                        ("view", nodes.get(&named.node_id).and_then(|n| n.duration_ms).unwrap_or(0))
+                    };
+                    let msg = redact_secret_values(&raw, &redact_secrets);
                     // #118: a binder error naming one of our own generated guards
                     // is about the column, not about `length`.
-                    let msg = sqldiag::explain_generated(&msg, &stage.sql, &stage.component_id)
+                    let msg = sqldiag::explain_generated(&msg, &named.sql, &named.component_id)
                         // and an empty JSON read is about the file, not about the
                         // transform that named a column it does not have.
-                        .or_else(|| sqldiag::explain_empty_json(&msg, &stage.sql))
-                        .map(|explained| format!("{}: {}", stage.node_id, explained))
+                        .or_else(|| sqldiag::explain_empty_json(&msg, &named.sql))
+                        .map(|explained| format!("{}: {}", named.node_id, explained))
                         .unwrap_or(msg);
                     let category = error_category::categorize_error(&msg);
-                    let failing_sql = Some(redact_secret_values(&stage.sql, &redact_secrets));
+                    let failing_sql = Some(redact_secret_values(&named.sql, &redact_secrets));
                     nodes.insert(
-                        stage.node_id.clone(),
+                        named.node_id.clone(),
                         NodeRunStatus {
                             status: "error".into(),
                             kind: Some(kind_label.into()),
-                            component: Some(stage.component_id.clone()),
+                            component: Some(named.component_id.clone()),
                             note: None,
                             rows: None,
                             duration_ms: Some(elapsed_ms),
@@ -3549,7 +3578,7 @@ impl DuckdbEngine {
                         },
                     );
                     on_event(PipelineEvent::StageFinished {
-                        node_id: stage.node_id.clone(),
+                        node_id: named.node_id.clone(),
                         kind: kind_label.into(),
                         status: "error".into(),
                         rows: None,
@@ -3565,14 +3594,14 @@ impl DuckdbEngine {
                         if let Err(fe) = self.run_subpipeline(&fallback) {
                             overall_error.get_or_insert(format!(
                                 "{}: {} (and fallback '{}' also failed: {})",
-                                stage.label, msg, fallback, fe
+                                named.label, msg, fallback, fe
                             ));
                             break;
                         }
                         // Fallback ran cleanly; still propagate the
                         // original error - this is "side-effect" semantics.
                     }
-                    overall_error.get_or_insert(format!("{}: {}", stage.label, msg));
+                    overall_error.get_or_insert(format!("{}: {}", named.label, msg));
                     // Allowed to fail is not the same as pretended to have
                     // worked: the stage stays recorded as failed and the run
                     // still ends failed. It only decides whether what comes
@@ -3748,7 +3777,7 @@ impl DuckdbEngine {
             }
         }
 
-        end_of_run(&compiled.stages, &mut nodes, &EndOfRun::from_doc(doc), &mut on_event);
+        end_of_run(&compiled.stages, &mut nodes, &end, &mut on_event);
         on_event(PipelineEvent::Finished {
             status: final_status.into(),
             duration_ms: total_start.elapsed().as_millis() as u64,
@@ -4318,11 +4347,31 @@ impl DuckdbEngine {
 
         if let Some(idx) = failed_stage_idx {
             if idx < stages.len() {
-                let stage = &stages[idx];
-                let kind = stage_kind_label(&stage.kind);
-                let elapsed =
-                    Instant::now().duration_since(stage_started_at[idx]).as_millis() as u64;
+                let failed = &stages[idx];
                 let stderr_str = String::from_utf8_lossy(&cli_stderr).trim().to_string();
+                // The step to name: this one, unless a view it reads raised the
+                // error on being read. The batch stops at the first stage that
+                // fails, so no view before it has a failure of its own on record.
+                let stage = Some(&stderr_str)
+                    .filter(|e| !e.is_empty())
+                    .and_then(|e| {
+                        self.culprit_of(
+                            db_path,
+                            stages,
+                            failed,
+                            e,
+                            &end.main_input,
+                            &Default::default(),
+                            |id| !counted.contains(id),
+                        )
+                    })
+                    .unwrap_or(failed);
+                let kind = stage_kind_label(&stage.kind);
+                let elapsed = if stage.node_id == failed.node_id {
+                    Instant::now().duration_since(stage_started_at[idx]).as_millis() as u64
+                } else {
+                    nodes.get(&stage.node_id).and_then(|n| n.duration_ms).unwrap_or(0)
+                };
                 let msg = if stderr_str.is_empty() {
                     "duckdb exited with error (no diagnostic on stderr)".to_string()
                 } else {
@@ -4666,6 +4715,14 @@ fn count_projection(every_column: bool) -> &'static str {
     /// `want_count` false means a self-counting sink downstream will supply this
     /// relation's figure, so paying a COUNT(*) here would be a second pass over
     /// the same rows. With previews also off there is nothing left to ask for.
+    /// A view's count and preview, with nothing to report when they fail.
+    ///
+    /// A failure is not the run's: `-bail` fails the invocation for a relation
+    /// a stage made under another name (ctl.switch), and that has nothing to
+    /// report. It is handed back beside the figures all the same, because it
+    /// can be the first time the view's body ran: when that body raises, the
+    /// step that reads the view next fails with the same text, and the view is
+    /// the step to name ([`DuckdbEngine::culprit_of`]).
     fn count_and_preview(
         &self,
         db: &Path,
@@ -4673,9 +4730,9 @@ fn count_projection(every_column: bool) -> &'static str {
         want_count: bool,
         every_column: bool,
         preview_rows: usize,
-    ) -> (Option<u64>, Option<NodePreview>) {
+    ) -> (Option<u64>, Option<NodePreview>, Option<String>) {
         if !want_count && !self.previews {
-            return (None, None);
+            return (None, None, None);
         }
         let q = plan::quote_ident(name);
         // Headless runs have no canvas, so the DESCRIBE and the preview SELECT
@@ -4699,7 +4756,7 @@ fn count_projection(every_column: bool) -> &'static str {
         // that as "nothing to report".
         let out = match self.run(Some(db), &sql, true) {
             Ok(o) => o,
-            Err(_) => return (None, None),
+            Err(e) => return (None, None, Some(e.to_string())),
         };
         let arrays = parse_json_arrays(&out);
         // One result array per statement. Dropping the count shifts the DESCRIBE
@@ -4725,7 +4782,71 @@ fn count_projection(every_column: bool) -> &'static str {
                 sql_types: schema_rows.iter().filter_map(describe_row_sql_type).collect(),
             }
         });
-        (count, preview)
+        (count, preview, None)
+    }
+
+    /// The step whose own SQL raised the error that `failed` stopped with,
+    /// when that is a view upstream of it rather than `failed` itself.
+    ///
+    /// A view runs where something reads it, so an error in its body - a
+    /// quality gate set to fail, a check that raises - can first happen inside
+    /// a later step, and that step was named as the failure while the view
+    /// read ok. Found recording a tutorial: a gate that stopped the run showed
+    /// ok, and the sink after it carried the gate's message.
+    ///
+    /// Only on evidence, so it never changes whether a run failed, only which
+    /// step it names. Up the main inputs from `failed`, earliest first: a view
+    /// whose own count or preview already failed with this error. Failing
+    /// that, a view that can raise and was never counted by itself (its count
+    /// left to the sink, or skipped as unsafe): it runs once, here, and is
+    /// named when it raises the same error alone. That is a pass after a
+    /// failure, never one on a run that succeeds.
+    fn culprit_of<'a>(
+        &self,
+        db: &Path,
+        stages: &'a [plan::Stage],
+        failed: &plan::Stage,
+        error: &str,
+        main_input: &std::collections::BTreeMap<String, String>,
+        view_failures: &std::collections::HashMap<String, String>,
+        never_counted: impl Fn(&str) -> bool,
+    ) -> Option<&'a plan::Stage> {
+        // Nearest first; a cycle cannot occur in a compiled plan, but a
+        // malformed edge list must not hang a failed run.
+        let mut chain: Vec<&'a plan::Stage> = Vec::new();
+        let mut next = main_input.get(&failed.node_id);
+        while let Some(id) = next {
+            if chain.len() > stages.len() {
+                break;
+            }
+            let Some(view) = stages.iter().find(|s| {
+                &s.node_id == id && matches!(s.kind, StageKind::View) && !s.no_output_relation
+            }) else {
+                break;
+            };
+            chain.push(view);
+            next = main_input.get(id);
+        }
+        if let Some(view) = chain
+            .iter()
+            .rev()
+            .find(|v| view_failures.get(&v.node_id).is_some_and(|e| same_failure(e, error)))
+        {
+            return Some(view);
+        }
+        chain
+            .iter()
+            .rev()
+            .filter(|v| never_counted(&v.node_id) && v.sql.to_ascii_lowercase().contains("error("))
+            .find(|v| {
+                let sql = format!(
+                    "SELECT COUNT(*) AS n{} FROM {};",
+                    Self::count_projection(true),
+                    plan::quote_ident(&v.node_id)
+                );
+                matches!(self.run_rows(Some(db), &sql), Err(e) if same_failure(&e.to_string(), error))
+            })
+            .copied()
     }
 
     /// #226: the columns a node really produces, worked out without running it.
@@ -7599,6 +7720,14 @@ fn views_counted_by_sink<'a>(
         .collect()
 }
 
+/// Whether `own` is the failure `error` reports: the first line DuckDB gave,
+/// without the engine's `query: ` prefix, appears in it.
+fn same_failure(own: &str, error: &str) -> bool {
+    let own = own.trim();
+    let line = own.strip_prefix("query: ").unwrap_or(own).lines().next().unwrap_or("").trim();
+    !line.is_empty() && error.contains(line)
+}
+
 fn is_local_path(p: &str) -> bool {
     let lower = p.to_ascii_lowercase();
     !["s3://", "gs://", "gcs://", "az://", "azure://", "http://", "https://"]
@@ -8709,6 +8838,9 @@ pub(crate) struct EndOfRun {
     log_row_count: std::collections::BTreeMap<String, String>,
     /// #101: quality checks whose failing rows leave the main output.
     reject_watch: std::collections::BTreeMap<String, RejectWatch>,
+    /// Each node's main input, from a main-to-main edge: the way up from a
+    /// failed step to the view whose body raised ([`DuckdbEngine::culprit_of`]).
+    main_input: std::collections::BTreeMap<String, String>,
 }
 
 struct RejectWatch {
@@ -8776,7 +8908,13 @@ impl EndOfRun {
                 Some((n.id.clone(), RejectWatch { label: n.data.label.clone(), input, wired }))
             })
             .collect();
-        Self { log_row_count, reject_watch }
+        let main_input = doc
+            .edges
+            .iter()
+            .filter(|e| main(&e.target_handle) && main(&e.source_handle))
+            .map(|e| (e.target.clone(), e.source.clone()))
+            .collect();
+        Self { log_row_count, reject_watch, main_input }
     }
 }
 
