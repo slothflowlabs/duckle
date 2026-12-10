@@ -1706,6 +1706,7 @@ output:
 
 not compared:
   source content hashes and data-quality results: not recorded per run yet.
+  execution mode: whether a run used several servers is not recorded per run yet.
 ```
 
 **Grouped by kind, because the grouping is the answer.** Code, runtime,

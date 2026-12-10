@@ -273,6 +273,9 @@ pub fn compare(
     not_compared.push(
         "source content hashes and data-quality results: not recorded per run yet.".into(),
     );
+    not_compared.push(
+        "execution mode: whether a run used several servers is not recorded per run yet.".into(),
+    );
 
     let side = |r: &RunReceipt, rec: Option<&RunRecord>| RunSide {
         run_id: r.run_id.clone(),
@@ -356,9 +359,13 @@ consequence of that rather than a cause of it."
                 .into(),
         );
     }
-    if !code && !runtime && !params && !inputs && !ended_differently && has("durationMs")
-        && !in_area(Area::Output)
-    {
+    // Every difference a duration, not merely none of the areas above: a node's
+    // rows are filed under execution, and passed for "only the time" beside the
+    // line saying they moved.
+    let only_time = differences
+        .iter()
+        .all(|d| d.field == "durationMs" || (d.field.starts_with("node.") && d.field.ends_with(".durationMs")));
+    if has("durationMs") && only_time {
         out.push(
             "Nothing about the run differs except how long it took: the same work, slower or \
              faster."
@@ -370,9 +377,25 @@ consequence of that rather than a cause of it."
     // depended on the history record and neither run had one. A node's row
     // count is a difference in what was produced, and the receipt alone carries
     // it.
-    if any("node.", ".rows") {
+    // Only where both runs counted it. A count on one side only is a step one
+    // run did not count - one its servers ran, for one - and absent is not zero.
+    let node_rows = |both_counted: bool| {
+        differences.iter().any(|d| {
+            d.field.starts_with("node.")
+                && d.field.ends_with(".rows")
+                && (d.a != "-" && d.b != "-") == both_counted
+        })
+    };
+    if node_rows(true) {
         out.push(
             "A node produced a different number of rows, which is visible from the receipts alone."
+                .into(),
+        );
+    }
+    if node_rows(false) {
+        out.push(
+            "A node's row count was recorded in only one of the runs, so it is not compared: a \
+             missing count is not a count of zero."
                 .into(),
         );
     }
@@ -562,6 +585,57 @@ mod tests {
             d.explanations.iter().any(|e| e.contains("the same work, slower or faster")),
             "{:?}",
             d.explanations
+        );
+    }
+
+    /// Found comparing a multi-server run with a single-server one: the reading
+    /// said nothing differed but the time, and in the next line that a node's
+    /// rows had changed. A node's rows are part of what the run did.
+    #[test]
+    fn a_slower_run_whose_node_rows_moved_is_not_only_slower() {
+        let a = receipt("a");
+        let mut b = receipt("b");
+        b.nodes.get_mut("load").unwrap().rows = Some(250);
+        let d = compare(&a, &b, Some(&record(100, 1_000)), Some(&record(100, 9_000)));
+        assert!(
+            d.explanations.iter().any(|e| e.contains("different number of rows")),
+            "{:?}",
+            d.explanations
+        );
+        assert!(
+            !d.explanations.iter().any(|e| e.contains("except how long it took")),
+            "the reading contradicts itself: {:?}",
+            d.explanations
+        );
+    }
+
+    /// A step a multi-server run sent to its servers has no count of its own,
+    /// and the reading called that a different number of rows.
+    #[test]
+    fn a_count_recorded_in_one_run_only_is_not_a_different_count() {
+        let a = receipt("a");
+        let mut b = receipt("b");
+        b.nodes.get_mut("load").unwrap().rows = None;
+        let d = compare(&a, &b, Some(&record(100, 1_000)), Some(&record(100, 9_000)));
+        assert!(
+            !d.explanations.iter().any(|e| e.contains("different number of rows")),
+            "no count is not a different count: {:?}",
+            d.explanations
+        );
+        assert!(
+            d.explanations.iter().any(|e| e.contains("recorded in only one of the runs")),
+            "{:?}",
+            d.explanations
+        );
+        assert!(
+            !d.explanations.iter().any(|e| e.contains("except how long it took")),
+            "{:?}",
+            d.explanations
+        );
+        assert!(
+            d.not_compared.iter().any(|n| n.contains("several servers")),
+            "what decides which steps have a count is not on record: {:?}",
+            d.not_compared
         );
     }
 
