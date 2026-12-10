@@ -179,7 +179,7 @@
       "name": "How many components does Duckle have?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Duckle ships 446 components, 441 available today, spanning sources, transforms, sinks, data-quality checks, control-flow nodes, and code runners for databases, warehouses, lakehouses, object storage, streaming, NoSQL, and SaaS APIs."
+        "text": "Duckle ships 449 components, 444 available today, spanning sources, transforms, sinks, data-quality checks, control-flow nodes, and code runners for databases, warehouses, lakehouses, object storage, streaming, NoSQL, and SaaS APIs."
       }
     },
     {
@@ -203,7 +203,7 @@
       "name": "Is there an open-source alternative to Fivetran or Airbyte?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Duckle is a free, open-source ETL/ELT tool that covers similar ground to hosted platforms like Fivetran and Airbyte, but runs on infrastructure you own. It moves data across 236 sources and destinations with no per-row, per-connector, or per-seat billing. Pipelines are built visually or from plain English and compile to readable DuckDB SQL."
+        "text": "Duckle is a free, open-source ETL/ELT tool that covers similar ground to hosted platforms like Fivetran and Airbyte, but runs on infrastructure you own. It moves data across 239 sources and destinations with no per-row, per-connector, or per-seat billing. Pipelines are built visually or from plain English and compile to readable DuckDB SQL."
       }
     },
     {
@@ -211,7 +211,7 @@
       "name": "Can I run ETL pipelines without the cloud or a data warehouse?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes. Duckle compiles pipelines to SQL and runs them on DuckDB, so there is no external warehouse to buy and no per-row bill. Deploy them to any environment you own and duckle-runner serve schedules them headless on hardware you provision, using every core you give it, so a bigger instance is a faster pipeline. It suits air-gapped, on-premise and compliance-sensitive work, and it still reads from and writes to cloud systems whenever you want."
+        "text": "Yes. Duckle compiles pipelines to SQL and runs them on DuckDB, so there is no external warehouse to buy and no per-row bill. Deploy them to any environment you own and duckle-runner serve schedules them headless on hardware you provision, using every core you give it, so a bigger instance is a faster pipeline, and multi-server mode splits a run across DuckDB servers when one machine is not enough. It suits air-gapped, on-premise and compliance-sensitive work, and it still reads from and writes to cloud systems whenever you want."
       }
     },
     {
@@ -227,7 +227,7 @@
       "name": "How is Duckle different from Airbyte and dbt?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Airbyte focuses on hosted extract-and-load connectors and dbt focuses on SQL transformation. Duckle is one open engine that does extract, transform, and load together - write it in Python, wire it from connectors, or draw it on a canvas - and it runs dbt on DuckDB inside the same tool. One format, one engine, deployed on your own infrastructure rather than a vendor's, with no per-row billing."
+        "text": "Airbyte focuses on hosted extract-and-load connectors and dbt focuses on SQL transformation. Duckle is one open tool that does extract, transform, and load together - write it in Python, wire it from connectors, or draw it on a canvas - and it runs dbt on DuckDB inside the same tool. One format, DuckDB on one server or many, deployed on your own infrastructure rather than a vendor's, with no per-row billing."
       }
     },
     {
@@ -454,7 +454,7 @@
       <li data-rv style="--i:11"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="m2 2 20 20"/></svg>Masking</li>
       <li data-rv style="--i:12"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/></svg>Docker and Kubernetes</li>
     </ul>
-    <p class="tick-lbl">236 connectors, one engine</p>
+    <p class="tick-lbl">239 connectors, one server or many</p>
   </div>
   <div class="ticker" aria-label="Some of the systems Duckle connects to">
     <div class="ticker-row">
@@ -609,7 +609,7 @@
       <article class="bd" data-rv style="--i:3">
         <span class="bd-ico" aria-hidden="true"><svg class="b" viewBox="0 0 100 100"><use href="#burst" fill="#fff"/></svg><img class="g" src="assets/img/logos/python.svg" alt="" width="34" height="34" /></span>
         <h3>CLI and Python</h3>
-        <p>About 20 MB. Brings the DuckDB engine with it and adds the Python API.</p>
+        <p>About 35 MB. Brings the DuckDB engine with it and adds the Python API.</p>
         <ul>
           <li><a href="https://pypi.org/project/duckle/" target="_blank" rel="noopener">PyPI</a></li>
           <li><a href="https://github.com/slothflowlabs/duckle/blob/main/docs/python.md" target="_blank" rel="noopener">Python API</a></li>
@@ -703,7 +703,7 @@
       </details>
       <details class="fq" data-rv>
         <summary><span class="fq-q" aria-hidden="true">?</span><h3>How many components does Duckle have?</h3><span class="fq-p" aria-hidden="true"></span></summary>
-        <div class="fq-a"><p>Duckle ships 446 components, 441 available today, spanning sources, transforms, sinks, data-quality checks, control-flow nodes, and code runners for databases, warehouses, lakehouses, object storage, streaming, NoSQL, and SaaS APIs.</p></div>
+        <div class="fq-a"><p>Duckle ships 449 components, 444 available today, spanning sources, transforms, sinks, data-quality checks, control-flow nodes, and code runners for databases, warehouses, lakehouses, object storage, streaming, NoSQL, and SaaS APIs.</p></div>
       </details>
       <details class="fq" data-rv>
         <summary><span class="fq-q" aria-hidden="true">?</span><h3>Can Duckle run dbt?</h3><span class="fq-p" aria-hidden="true"></span></summary>
@@ -715,11 +715,11 @@
       </details>
       <details class="fq more" data-rv>
         <summary><span class="fq-q" aria-hidden="true">?</span><h3>Is there an open-source alternative to Fivetran or Airbyte?</h3><span class="fq-p" aria-hidden="true"></span></summary>
-        <div class="fq-a"><p>Duckle is a free, open-source ETL/ELT tool that covers similar ground to hosted platforms like Fivetran and Airbyte, but runs on infrastructure you own. It moves data across 236 sources and destinations with no per-row, per-connector, or per-seat billing. Pipelines are built visually or from plain English and compile to readable DuckDB SQL.</p></div>
+        <div class="fq-a"><p>Duckle is a free, open-source ETL/ELT tool that covers similar ground to hosted platforms like Fivetran and Airbyte, but runs on infrastructure you own. It moves data across 239 sources and destinations with no per-row, per-connector, or per-seat billing. Pipelines are built visually or from plain English and compile to readable DuckDB SQL.</p></div>
       </details>
       <details class="fq more" data-rv>
         <summary><span class="fq-q" aria-hidden="true">?</span><h3>Can I run ETL pipelines without the cloud or a data warehouse?</h3><span class="fq-p" aria-hidden="true"></span></summary>
-        <div class="fq-a"><p>Yes. Duckle compiles pipelines to SQL and runs them on DuckDB, so there is no external warehouse to buy and no per-row bill. Deploy them to any environment you own and duckle-runner serve schedules them headless on hardware you provision, using every core you give it, so a bigger instance is a faster pipeline. It suits air-gapped, on-premise and compliance-sensitive work, and it still reads from and writes to cloud systems whenever you want.</p></div>
+        <div class="fq-a"><p>Yes. Duckle compiles pipelines to SQL and runs them on DuckDB, so there is no external warehouse to buy and no per-row bill. Deploy them to any environment you own and duckle-runner serve schedules them headless on hardware you provision, using every core you give it, so a bigger instance is a faster pipeline, and multi-server mode splits a run across DuckDB servers when one machine is not enough. It suits air-gapped, on-premise and compliance-sensitive work, and it still reads from and writes to cloud systems whenever you want.</p></div>
       </details>
       <details class="fq more" data-rv>
         <summary><span class="fq-q" aria-hidden="true">?</span><h3>What is a local-first ETL tool?</h3><span class="fq-p" aria-hidden="true"></span></summary>
@@ -727,7 +727,7 @@
       </details>
       <details class="fq more" data-rv>
         <summary><span class="fq-q" aria-hidden="true">?</span><h3>How is Duckle different from Airbyte and dbt?</h3><span class="fq-p" aria-hidden="true"></span></summary>
-        <div class="fq-a"><p>Airbyte focuses on hosted extract-and-load connectors and dbt focuses on SQL transformation. Duckle is one open engine that does extract, transform, and load together - write it in Python, wire it from connectors, or draw it on a canvas - and it runs dbt on DuckDB inside the same tool. One format, one engine, deployed on your own infrastructure rather than a vendor's, with no per-row billing.</p></div>
+        <div class="fq-a"><p>Airbyte focuses on hosted extract-and-load connectors and dbt focuses on SQL transformation. Duckle is one open tool that does extract, transform, and load together - write it in Python, wire it from connectors, or draw it on a canvas - and it runs dbt on DuckDB inside the same tool. One format, DuckDB on one server or many, deployed on your own infrastructure rather than a vendor's, with no per-row billing.</p></div>
       </details>
       <details class="fq more" data-rv>
         <summary><span class="fq-q" aria-hidden="true">?</span><h3>What is the best open-source ETL tool?</h3><span class="fq-p" aria-hidden="true"></span></summary>

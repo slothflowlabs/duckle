@@ -140,8 +140,8 @@
 
       <h2 id="etl-vs-elt">ETL vs ELT</h2>
       <p><b>ETL</b> (extract, transform, load) transforms data <i>before</i> it lands in the destination, usually on a separate processing tier. <b>ELT</b> (extract, load, transform) loads raw data first and transforms it <i>inside</i> the destination warehouse with SQL. ELT won as warehouses got cheap and fast, but it has a catch: every transformation, including the cheap ones, bills warehouse compute.</p>
-      <p>Duckle takes a third position. It runs a real columnar engine (<b>DuckDB</b>) <i>on your machine</i>, so you get ELT-style SQL transforms without renting a warehouse to run them. Extract from anywhere, transform locally at native speed, and load only the finished result into the warehouse, the lake, or a file. You read the generated SQL on every node, so it is never a black box.</p>
-      <div class="note"><b>Rule of thumb.</b> Do the heavy joins, filtering and aggregation locally in Duckle; push only the rows you actually need into the expensive system downstream.</div>
+      <p>Duckle takes a third position. It runs a real columnar engine (<b>DuckDB</b>) <i>on machines you own</i>, so you get ELT-style SQL transforms without renting a warehouse to run them. Extract from anywhere, transform at native speed on your own hardware, and load only the finished result into the warehouse, the lake, or a file. You read the generated SQL on every node, so it is never a black box.</p>
+      <div class="note"><b>Rule of thumb.</b> Do the heavy joins, filtering and aggregation in Duckle; push only the rows you actually need into the expensive system downstream.</div>
 
       <h2 id="cdc">Change data capture on DuckDB</h2>
       <p>Reprocessing an entire table every run is slow and expensive. Change data capture (CDC) and incremental patterns move only what changed. Duckle ships several:</p>
@@ -160,7 +160,7 @@
         <li><b>Privacy.</b> Your rows go where you send them and nowhere else. Duckle runs no service in the data path, so there is no vendor to trust with a copy, no third-party processor, and no telemetry.</li>
         <li><b>Speed.</b> No network round-trips between extract, transform and load. A vectorized engine on local NVMe is astonishingly fast: Duckle incremental-loads <b>5 million rows in about a second</b>.</li>
       </ul>
-      <p>When you outgrow one machine, point Duckle's output at the system that scales (a warehouse, an object store, a lakehouse). It will not pretend to be a cluster, and that honesty is the point.</p>
+      <p>When one machine is not enough, add machines. Multi-server mode splits a pipeline's scans, the row-by-row steps after them and the aggregates that combine from partials across DuckDB servers over Quack, and <code>duckle-runner work</code> spreads a batch over as many hosts as you like. What Duckle does not do is move rows between servers for a distributed join: for that, push the query down into a warehouse, or into Amazon Athena's DuckDB engine, and let Duckle orchestrate around it.</p>
 
       <h2 id="rag">Data prep for AI and RAG</h2>
       <p>Models inherit the quality of their inputs. RAG indexes quietly fill with duplicates, nulls, mixed encodings and PII. Duckle is built to scrub data before it reaches a vector store, on device:</p>

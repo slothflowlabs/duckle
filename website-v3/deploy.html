@@ -494,6 +494,10 @@ duckle-runner serve --host 0.0.0.0 --port 8080 --workspace /srv/duckle</code></p
       <tr><td><code>DUCKLE_ASYNC_THREADS</code></td><td>DuckDB 2.0 only. Caps the I/O threads object storage is read on, which <code>DUCKLE_THREADS</code> does not. Unset means 4 per core.</td></tr>
       <tr><td><code>DUCKLE_READ_AHEAD_DEPTH</code></td><td>DuckDB 2.0 only. How far ahead object storage is read: <code>0</code> off, <code>-1</code> automatic (the default), or a number of scan jobs.</td></tr>
       <tr><td><code>DUCKLE_MAX_CONCURRENT_RUNS</code></td><td>How many pipelines run at once. Defaults to 1, so an unattended server stays predictable.</td></tr>
+      <tr><td><code>DUCKLE_EXECUTION</code></td><td><code>multi</code> splits runs across the Quack servers below; <code>single</code>, the default, runs everything on this machine.</td></tr>
+      <tr><td><code>DUCKLE_QUACK_SERVERS</code></td><td>The Quack servers for multi-server mode, <code>host:port</code> separated by commas.</td></tr>
+      <tr><td><code>DUCKLE_QUACK_TOKEN</code></td><td>The token those servers were started with.</td></tr>
+      <tr><td><code>DUCKLE_QUACK_PLAIN_HTTP</code></td><td><code>1</code> for servers started with <code>--no-tls</code>, on a private network only.</td></tr>
       <tr><td><code>DUCKLE_TICK_INTERVAL</code></td><td>Scheduler poll cadence in seconds. Default 15.</td></tr>
       <tr><td><code>DUCKLE_TEMP_DIR</code></td><td>Spill directory for queries larger than memory. Point it at fast local disk.</td></tr>
       <tr><td><code>DUCKLE_DUCKDB_BIN</code></td><td>DuckDB CLI path. Already set inside the image.</td></tr>
@@ -874,7 +878,7 @@ az containerapp update --name duckle --resource-group data \
 <section class="section" id="scaling">
   <div class="wrap">
     <h2>Scaling</h2>
-    <p class="muted">Duckle scales up before it scales out, and that goes a long way: the engine is parallel and uses every core you give it, so a larger instance is a faster pipeline with no change to the pipeline.</p>
+    <p class="muted">Duckle scales up and out. The engine is parallel and uses every core you give it, so a larger instance is a faster pipeline with no change to the pipeline. Past one machine, multi-server mode splits a run across DuckDB servers over Quack, and workers spread a batch over as many hosts as you like.</p>
 
     <div class="warn">
       <b>Keep console replicas on one host.</b>
@@ -884,10 +888,11 @@ az containerapp update --name duckle --resource-group data \
     <h3 class="dep-h3">Adding capacity properly</h3>
     <table class="dep-table">
       <tr><th>You want</th><th>Do this</th></tr>
-      <tr><td>A single pipeline to finish faster</td><td>A bigger instance. The engine takes all cores by default.</td></tr>
+      <tr><td>A single pipeline to finish faster</td><td>A bigger instance: the engine takes all cores by default. Past one machine, switch the run to <a href="#multi-server">multi-server</a>.</td></tr>
       <tr><td>More pipelines at the same time</td><td>Raise <code>DUCKLE_MAX_CONCURRENT_RUNS</code> on the console.</td></tr>
+      <tr><td>One big file scan over many machines</td><td>The <b>Scale-out Scan</b> source (<code>src.scaleout</code>). Each DuckDB server reads its share of the Parquet, CSV or JSON files, filters it and pre-aggregates it, and the run combines the shares.</td></tr>
       <tr><td>A wide fan-out spread over machines</td><td>Queue the batch, then run <code>duckle-runner work</code> on as many hosts as you like. Each worker claims items under a lock, so nothing runs twice.</td></tr>
-      <tr><td>To process more than one machine can hold</td><td>Turn on pushdown. The query runs verbatim inside the source database and Duckle keeps the scheduling, lineage, data quality and alerting.</td></tr>
+      <tr><td>A query bigger than any box, joins included</td><td>Turn on pushdown: the query runs verbatim inside Postgres, Oracle, SQL Server or Snowflake, and Duckle keeps the scheduling, lineage, data quality and alerting. Or run it in Amazon Athena's DuckDB engine (DuckDB Scales) with the <b>Amazon Athena (DuckDB)</b> source or <b>Run in Athena</b>.</td></tr>
     </table>
 
     <p class="muted">Workers as a Kubernetes Deployment, which <i>can</i> scale freely because they pull work rather than schedule it:</p>
@@ -915,7 +920,17 @@ spec:
       <p>Workers coordinate with OS advisory locks. On a filesystem that silently ignores them, every worker takes every item and the whole batch runs as many times as you have workers. <code>duckle-runner work</code> refuses to start when it detects this, and you can check deliberately with <code>--check</code>. Do that once per cluster before trusting a fan-out.</p>
     </div>
 
-    <p class="muted">The one thing Duckle does not do is split a single query across a cluster. When a job needs that, push it down into the system that has it.</p>
+    <h3 class="dep-h3" id="multi-server">Multi-server mode</h3>
+    <p class="muted">One switch for a run. Start a Quack server on each machine. It runs this Duckle's DuckDB, so the release lines match, and <code>--init</code> runs SQL first (a <code>CREATE SECRET</code> for the bucket, say):</p>
+    <pre><code>DUCKLE_QUACK_TOKEN=&lt;token&gt; duckle-runner quack-serve --listen 0.0.0.0:9494 --no-tls</code></pre>
+    <p class="muted"><code>--no-tls</code> is for a private network, and the clients then set <code>DUCKLE_QUACK_PLAIN_HTTP=1</code>; elsewhere give the server <code>--tls-cert</code> and <code>--tls-key</code>. Point one run at the servers with <code>duckle-runner --execution multi --quack-servers w1:9494,w2:9494</code>, or set <code>DUCKLE_EXECUTION=multi</code> and <code>DUCKLE_QUACK_SERVERS</code> where <code>serve</code> runs, so every scheduled run uses them. The desktop has the same switch in Settings.</p>
+    <table class="dep-table">
+      <tr><th>Split across the servers</th><th>Runs here</th></tr>
+      <tr><td>Parquet, CSV, TSV, JSON and JSON Lines files, on disk or in object storage, split by file. Postgres, CockroachDB, MySQL, MariaDB and SQLite tables, split by ranges of a key column. Then the row-by-row steps after them, an aggregate that combines from partials (count, sum, min, max, avg), and a Parquet, CSV or JSON sink, written by every server as its own part.</td><td>Joins, sorts, windows, distinct and limits; the API, streaming, SaaS, NoSQL, warehouse and vector connectors; and a source whose rows nothing after it shrinks, because sending every row back costs more than reading it here. The run's log says which ran where, and why.</td></tr>
+    </table>
+    <p class="muted">No credential leaves this machine: each server reads files and opens databases with its own (an S3 secret in its <code>--init</code>, <code>PGPASSWORD</code> or <code>MYSQL_PWD</code> in its environment). A share whose server fails moves to the next server. Measured with three 4-thread servers on one machine, an aggregate over 120M rows of Parquet took 0.63 s against 0.88 s for one 4-thread DuckDB; on separate machines each server brings its own cores. Checking the servers adds about half a second, so a pipeline one machine finishes in a second or two is faster on a single server.</p>
+
+    <p class="muted">What Duckle splits across servers itself is work that shrinks the data: scans, filters, and aggregates that combine from partial results. It does not move rows between servers for a distributed join. When a job needs that, push it down into the system that has it, Amazon Athena's DuckDB engine included.</p>
   </div>
 </section>
 

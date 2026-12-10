@@ -54,7 +54,7 @@
   "@context": "https://schema.org",
   "@type": "Course",
   "name": "Learn Duckle: an interactive walkthrough",
-  "description": "A step-by-step course on Duckle: the mental model, all 446 components, every transform explained with live before-and-after data, the engine, real pipelines, and quizzes.",
+  "description": "A step-by-step course on Duckle: the mental model, all 449 components, every transform explained with live before-and-after data, the engine, real pipelines, and quizzes.",
   "provider": {
     "@type": "Organization",
     "name": "SlothFlow Labs",
@@ -131,7 +131,7 @@
       <p class="eyebrow" data-e>What you'll learn</p>
       <h2 class="h2" data-e>Ten chapters, start to finish.</h2>
       <div class="agenda">
-        <span data-e>The mental model</span><span data-e>All 446 components</span><span data-e>Every transform, explained</span>
+        <span data-e>The mental model</span><span data-e>All 449 components</span><span data-e>Every transform, explained</span>
         <span data-e>The engine internals</span><span data-e>The 7-crate codebase</span><span data-e>Real pipelines</span>
         <span data-e>Use cases</span><span data-e>Shipping</span><span data-e>The trust suite</span><span data-e>Quizzes along the way</span>
       </div>
@@ -147,7 +147,7 @@
       <p class="lead" data-e>Duckle runs DuckDB <b>in-process</b>. There is no vendor platform to upload rows to, and no warehouse bill for a preview. The compute is whatever you already run on - the chip on your desk, or the server you deploy to.</p>
       <ul class="beats">
         <li data-e><b>Read</b> from files, databases and APIs straight into memory on your own CPU.</li>
-        <li data-e><b>Transform</b> with DuckDB's vectorized engine - a billion rows on a laptop, no cluster.</li>
+        <li data-e><b>Transform</b> with DuckDB's vectorized engine - a billion rows on one machine, and split across servers over Quack when one is not enough.</li>
         <li data-e><b>Write</b> results wherever you choose. The bytes only travel if you send them.</li>
       </ul>
     </div>
@@ -196,11 +196,11 @@
         <div class="qtag" data-e>Quick check</div>
         <p class="qq" data-e>With Duckle, where does your data get processed?</p>
         <div class="q-opts" data-e>
-          <button class="q-opt" data-correct><span class="mk">A</span> In-process on your own machine</button>
+          <button class="q-opt" data-correct><span class="mk">A</span> On machines you own</button>
           <button class="q-opt"><span class="mk">B</span> Uploaded to a Duckle cloud first</button>
           <button class="q-opt"><span class="mk">C</span> On a rented Spark cluster</button>
         </div>
-        <div class="q-explain">Right - Duckle embeds <b>DuckDB in-process</b>. Data is read, transformed and written on your CPU; nothing is uploaded unless a sink sends it.</div>
+        <div class="q-explain">Right - Duckle runs <b>DuckDB on machines you own</b>: the one running the pipeline, and in multi-server mode the DuckDB servers you list. Nothing is uploaded unless a sink sends it.</div>
       </div>
     </div>
   </section>
@@ -209,12 +209,12 @@
   <section class="scene center" data-chapter="The parts" data-anim="count">
     <div class="scene-inner">
       <p class="eyebrow" data-e>02 &nbsp; The parts</p>
-      <div class="bignum"><span class="o" data-count="446">446</span></div>
-      <p class="numnote" data-e>components ship today &middot; <b>441 available now</b>, plus preview and planned</p>
+      <div class="bignum"><span class="o" data-count="449">449</span></div>
+      <p class="numnote" data-e>components ship today &middot; <b>444 available now</b>, plus preview and planned</p>
       <div class="fambar">
-        <span class="fampill" data-e><i style="background:var(--k-source)"></i>Sources 135</span>
+        <span class="fampill" data-e><i style="background:var(--k-source)"></i>Sources 149</span>
         <span class="fampill" data-e><i style="background:var(--k-transform)"></i>Transforms 145</span>
-        <span class="fampill" data-e><i style="background:var(--k-sink)"></i>Sinks 84</span>
+        <span class="fampill" data-e><i style="background:var(--k-sink)"></i>Sinks 92</span>
         <span class="fampill" data-e><i style="background:var(--k-quality)"></i>Quality 31</span>
         <span class="fampill" data-e><i style="background:var(--k-control)"></i>Control 25</span>
         <span class="fampill" data-e><i style="background:var(--k-code)"></i>Code 7</span>

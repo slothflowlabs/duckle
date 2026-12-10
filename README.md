@@ -137,7 +137,7 @@ An open-source ETL platform you run on your own infrastructure. Drag sources, tr
 
 You build a pipeline on a laptop and deploy that same file to a server, where it runs on a schedule under a web console with roles, alerts and an audit log. Nothing is rewritten in between, and nothing is metered.
 
-In short: a free, open-source, single-engine alternative to hosted, per-row-priced ETL platforms like Fivetran and Airbyte - one pipeline for ingest, transform, and load that runs anywhere, and can also run dbt on DuckDB inside the same tool.
+In short: a free, open-source alternative to hosted, per-row-priced ETL platforms like Fivetran and Airbyte, built on DuckDB - one pipeline for ingest, transform, and load that runs anywhere, on one server or split across many, and can also run dbt on DuckDB inside the same tool.
 
 Three things set it apart:
 
@@ -2459,7 +2459,7 @@ delivery is safe and webhook senders do not retry those.
 
 ### Resource budget (`--memory-limit`, `--threads`, `--max-temp-size`)
 
-Duckle targets one machine and will use it. On a dedicated box that is what
+A run uses all of the machine it runs on. On a dedicated box that is what
 you want; on a shared server one unexpectedly large job should not be able to
 take everything else down with it.
 

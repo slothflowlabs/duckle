@@ -164,7 +164,7 @@
         <span class="uc-kicker">Warehouse cost savings</span>
         <h3>Crunch a billion rows locally, write only the rollup to Snowflake</h3>
         <p><b>The problem.</b> Warehouses bill for every scan. Producing a daily revenue summary from a billion-row fact table means paying for a billion-row scan, every day.</p>
-        <p><b>In Duckle.</b> Read a <b>1-billion-row orders Parquet</b> with products from SQLite, accounts over ADBC and regions as dimensions. Two <b>Mappers</b> enrich the orders and join regions; an <b>Aggregate</b> produces the daily revenue summary; the final node <b>upserts only that summary</b> into Snowflake (<code>DEMO_REVENUE_SUMMARY</code>) over the SQL API with PAT/JWT auth. The billion-row scan happens on your machine; Snowflake stores and bills for kilobytes.</p>
+        <p><b>In Duckle.</b> Read a <b>1-billion-row orders Parquet</b> with products from SQLite, accounts over ADBC and regions as dimensions. Two <b>Mappers</b> enrich the orders and join regions; an <b>Aggregate</b> produces the daily revenue summary; the final node <b>upserts only that summary</b> into Snowflake (<code>DEMO_REVENUE_SUMMARY</code>) over the SQL API with PAT/JWT auth. The billion-row scan happens in Duckle; Snowflake stores and bills for kilobytes.</p>
         <div class="uc-metrics">
           <div class="uc-metric"><b>1B rows</b><span>scanned on DuckDB</span></div>
           <div class="uc-metric"><b>5 sources</b><span>Parquet, SQLite, ADBC, CSV</span></div>
@@ -243,7 +243,7 @@
         <span class="uc-kicker">DuckDB + DuckLake + Quack</span>
         <h3>The whole DuckDB stack in one pipeline</h3>
         <p><b>The idea.</b> DuckDB is the engine, DuckLake is the lakehouse, Quack puts it on the wire. Duckle is the tool that turns all three into a pipeline you can run and ship.</p>
-        <p><b>In Duckle.</b> Raw podcast plays in an embedded DuckDB file are joined to an episode list (CSV) on a visual <b>Map</b>. The enriched stream lands in a <b>DuckLake</b> lakehouse (versioned Parquet, time travel), and a SQL mart is published two ways at once: to a remote DuckDB over <b>Quack</b> that apps can query live, and to a local DuckDB serving file. One DuckDB family, three storage shapes (embedded, lakehouse, remote), wired by drag-and-drop. Nothing left the laptop.</p>
+        <p><b>In Duckle.</b> Raw podcast plays in an embedded DuckDB file are joined to an episode list (CSV) on a visual <b>Map</b>. The enriched stream lands in a <b>DuckLake</b> lakehouse (versioned Parquet, time travel), and a SQL mart is published two ways at once: to a remote DuckDB over <b>Quack</b> that apps can query live, and to a local DuckDB serving file. One DuckDB family, three storage shapes (embedded, lakehouse, remote), wired by drag-and-drop. Nothing left your own machines.</p>
         <div class="uc-metrics">
           <div class="uc-metric"><b>3 engines</b><span>DuckDB + DuckLake + Quack</span></div>
           <div class="uc-metric"><b>7 nodes</b><span>one local run</span></div>
