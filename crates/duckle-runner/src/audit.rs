@@ -406,6 +406,11 @@ pub fn requirement(method: &str, path: &str) -> (Role, &'static str) {
         // credential that can also add users and deploy pipelines is a worse
         // trade than not scraping at all.
         ("GET", "/metrics") => (Role::Viewer, "metrics.read"),
+        // One route carrying every MCP tool. Any role reaches the handler, which
+        // holds each tool to the role it needs (see mcp_http). GET and DELETE
+        // too, so a client probing for a stream is told there is none rather
+        // than that its role falls short.
+        (_, crate::mcp_http::PATH) => (Role::Viewer, "mcp"),
 
         // Anything unrecognised needs the highest role. A route added later
         // without a line here is locked down rather than left open.

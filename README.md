@@ -4550,6 +4550,10 @@ popup, then pick your client:
 Restart the AI client, then try *"Use duckle to list the available components"*
 to confirm the connection.
 
+### Connect a remote agent over HTTPS
+
+Microsoft Copilot Studio, Microsoft 365 Copilot and other agents that call a URL, rather than start a process, can use the same tools from a Duckle server: `duckle-runner serve` and `duckle-runner web` (the Docker image) answer MCP at `/api/mcp`. The agent signs in with a console API key, and each tool needs the role its console counterpart needs: a `viewer` key reads, an `operator` key also runs saved pipelines, and landing pipeline code takes what deploying one takes (`admin` on the console). Paths stay inside the server's workspace, and the server picks the DuckDB binary. Setup, with the Copilot Studio and Microsoft 365 steps, is in the [MCP guide](docs/current/mcp.md#over-https-copilot-studio-microsoft-365-copilot-and-other-remote-agents).
+
 ### Manual / headless
 
 For a build-from-source or server setup, point any client at the `duckle-mcp`

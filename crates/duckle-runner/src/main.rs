@@ -58,6 +58,7 @@ mod quack_serve;
 mod work;
 mod sequence_cmd;
 mod swarm_relay;
+mod mcp_http;
 mod xsd_cmd;
 mod serve;
 

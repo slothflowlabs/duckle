@@ -702,6 +702,22 @@ fn route_web(req: &Request, state: &WebState) -> Reply {
     if req.method == "POST" && req.path.starts_with("/api/") && !guard_local(&req, &state.host) {
         return respond_403("blocked: cross-origin or non-local request");
     }
+    // The editor's MCP endpoint, behind the editor's own gate: an operator's, and an
+    // operator may save a pipeline here.
+    if req.path == crate::mcp_http::PATH {
+        return match web_gate(req, state, console_auth::Role::Operator, "mcp") {
+            Ok(who) => {
+                let mount = crate::mcp_http::Mount {
+                    workspace: &state.workspace,
+                    duckdb: &state.duckdb,
+                    gates: &state.run_lock,
+                    author: console_auth::Role::Operator,
+                };
+                crate::mcp_http::serve(&req.method, &req.body, &who, &mount)
+            }
+            Err(reply) => reply,
+        };
+    }
     if is_public_route(&req.method, &req.path) {
         // The editor schedules nothing, so it has no scheduler to report on.
         if let Some(reply) = probe_reply(&req.path, &state.workspace, None) {
@@ -833,7 +849,7 @@ fn dispatch_fs(state: &WebState, op: &str, body: &[u8]) -> Reply {
 /// Resolve `path` (absolute or relative) and ensure it stays inside the
 /// workspace. Lexical normalization (no symlink follow needed) is enough since
 /// we only ever read/write plain files the editor created.
-fn confine_to_workspace(workspace: &Path, path: &str) -> Result<PathBuf, String> {
+pub(crate) fn confine_to_workspace(workspace: &Path, path: &str) -> Result<PathBuf, String> {
     if path.is_empty() {
         return Err("path required".into());
     }
@@ -2399,8 +2415,9 @@ fn authorize(req: &Request, state: &State) -> Access {
     }
     // Reads are not recorded: they would bury the events worth seeing under a dashboard
     // that polls every few seconds. Anything that changes something, and every refusal
-    // above, is.
-    if req.method != "GET" {
+    // above, is. The MCP endpoint records each tool call itself, so not its handshakes
+    // and tool listings.
+    if req.method != "GET" && req.path != crate::mcp_http::PATH {
         audit::record(&state.workspace, Some(&who), action, &target, audit::Outcome::Allowed);
     }
     Access::Caller(who)
@@ -2646,6 +2663,17 @@ fn dispatch_console(req: &Request, state: &Arc<State>, who: console_auth::Identi
     if route == ("GET", "/api/whoami") {
         return respond_json(&json!({ "label": who.label, "role": who.role.as_str(), "open": state.console.is_open() }),
         );
+    }
+    // Every MCP tool, each held to the role its console counterpart needs.
+    if req.path == crate::mcp_http::PATH {
+        let mount = crate::mcp_http::Mount {
+            workspace: &state.workspace,
+            duckdb: &state.duckdb,
+            gates: &state.run_lock,
+            // Deploying a pipeline is an admin's here, so handing one in is too.
+            author: console_auth::Role::Admin,
+        };
+        return crate::mcp_http::serve(&req.method, &req.body, &who, &mount);
     }
 
     match route {
@@ -3687,7 +3715,7 @@ fn watermark_target(state: &Arc<State>, req: &Request) -> Result<(PathBuf, Strin
     Ok((state.workspace.clone(), name))
 }
 
-fn resolve_in_workspace(workspace: &Path, file: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve_in_workspace(workspace: &Path, file: &str) -> Result<PathBuf, String> {
     let candidate = workspace.join(file);
     let canon = candidate.canonicalize().map_err(|_| format!("not found: {}", file))?;
     // Canonical on both sides. The workspace is kept without Windows' `\\?\`
@@ -10080,5 +10108,102 @@ mod serve_honours_the_schedule {
             Some(1),
             "the exclusion calendar has to reach the scheduler: {one}"
         );
+    }
+}
+
+/// `/api/mcp` behind each server's own gate. The endpoint itself is tested in
+/// mcp_http; these hold the two mounts to the roles their servers use.
+#[cfg(test)]
+mod mcp_endpoint {
+    use super::{console_auth, route_console, route_web, Request, State, WebState};
+    use console_auth::Role;
+    use serde_json::{json, Value};
+    use std::sync::Mutex;
+
+    fn post(auth: &str, body: &Value) -> Request {
+        Request {
+            method: "POST".into(),
+            path: crate::mcp_http::PATH.into(),
+            query: Default::default(),
+            origin: None,
+            host: Some("duckle.example.com".into()),
+            authorization: Some(auth.into()),
+            cookie: None,
+            forwarded_proto: None,
+            body: body.to_string().into_bytes(),
+        }
+    }
+
+    /// An API key for `role`, sent the way Copilot Studio sends one.
+    fn key(ws: &std::path::Path, role: Role) -> String {
+        let store = crate::auth_store::AuthStore::open(ws).unwrap();
+        format!("Bearer {}", store.create_api_key(role.as_str(), role, None).unwrap())
+    }
+
+    fn ping() -> Value {
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" })
+    }
+
+    fn pools() -> duckle_duckdb_engine::pools::Gates {
+        duckle_duckdb_engine::pools::Gates::new(duckle_duckdb_engine::pools::Pools::from_limits(
+            Default::default(),
+        ))
+    }
+
+    #[test]
+    fn the_console_lets_every_role_in_and_records_no_handshake() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().canonicalize().unwrap();
+        let viewer = key(&ws, Role::Viewer);
+        let state = std::sync::Arc::new(State {
+            workspace: ws.clone(),
+            duckdb: std::path::PathBuf::from("duckdb"),
+            run_lock: pools(),
+            running: Mutex::new(Default::default()),
+            runs: Mutex::new(Default::default()),
+            console: console_auth::Console::configure(&ws, "0.0.0.0", Some("s3cret")).unwrap(),
+            host: "0.0.0.0".into(),
+            tick_interval: std::time::Duration::from_secs(15),
+            oidc: None,
+            oidc_endpoints: Mutex::new(None),
+            oidc_logins: Mutex::new(Default::default()),
+            unrecorded_deliveries: Mutex::new(Default::default()),
+            scheduler_heartbeat: std::sync::atomic::AtomicU64::new(crate::serve::unix_millis()),
+        });
+        let reply = route_console(&post(&viewer, &ping()), &state);
+        assert_eq!(reply.code(), 200, "{}", String::from_utf8_lossy(&reply.body));
+        let body: Value = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!(body["result"], json!({}), "{body}");
+        // A handshake is not an event. The endpoint records tool calls itself.
+        let log = std::fs::read_to_string(crate::audit::audit_path(&ws)).unwrap_or_default();
+        assert!(!log.contains(r#""action":"mcp""#), "{log}");
+
+        // A client probing for a stream is told there is none, not that its
+        // role falls short.
+        let mut get = post(&viewer, &Value::Null);
+        get.method = "GET".into();
+        assert_eq!(route_console(&get, &state).code(), 405);
+        assert_eq!(route_console(&post("Bearer wrong", &ping()), &state).code(), 401);
+    }
+
+    #[test]
+    fn the_editor_lets_in_an_operator_as_the_editor_does() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().canonicalize().unwrap();
+        let (viewer, operator) = (key(&ws, Role::Viewer), key(&ws, Role::Operator));
+        let state = WebState {
+            workspace: ws.clone(),
+            duckdb: std::path::PathBuf::from("duckdb"),
+            dist: ws.clone(),
+            host: "0.0.0.0".into(),
+            run_lock: pools(),
+            console: console_auth::Console::configure(&ws, "0.0.0.0", Some("s3cret")).unwrap(),
+            editor_runs: Default::default(),
+        };
+        assert_eq!(route_web(&post(&viewer, &ping()), &state).code(), 403);
+        let reply = route_web(&post(&operator, &ping()), &state);
+        assert_eq!(reply.code(), 200, "{}", String::from_utf8_lossy(&reply.body));
+        let body: Value = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!(body["result"], json!({}), "{body}");
     }
 }

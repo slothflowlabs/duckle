@@ -178,6 +178,107 @@ Windows:
 
 ---
 
+### Over HTTPS: Copilot Studio, Microsoft 365 Copilot and other remote agents
+
+Some agents cannot start a process on your machine: they call a URL. A Duckle server
+answers them at `/api/mcp`, on both `duckle-runner serve` (the console) and
+`duckle-runner web` (the editor, and the Docker image). It speaks MCP's Streamable HTTP
+transport, revisions 2025-11-25 and 2025-06-18, and each call is answered by the
+`duckle-mcp` installed beside the runner: the same tools as above.
+
+What changes is who decides. Over stdio, whoever starts the server does. Here the server
+does, whatever the agent sends:
+
+* **The caller is a console account or API key**, and each tool needs the role its
+  console counterpart needs (below).
+* **The workspace and the DuckDB binary are the server's.** An agent cannot pass
+  `duckdb`, `quackServers` or a log folder.
+* **Every path stays inside the workspace**, and out of the server's own state:
+  `.duckle/` (accounts and keys) and any other hidden folder, `connections/`,
+  `secrets.env` and `secrets.enc` are refused.
+* **A `${...}` placeholder needs the role that lands code**, apart from a path that starts
+  with `${workspace}/`. Placeholders are filled from the server's environment, so a lower
+  role could read a secret back through one.
+* **A run waits for its pool**, like any run the console starts.
+* **Every call that needs more than `viewer`, and every refusal, is in the audit log**
+  as `mcp.<tool>`.
+
+| Role | Tools |
+| --- | --- |
+| `viewer` | Read: `list_components`, `component_capabilities`, `get_component_schema`, `list_pipelines`, `read_pipeline`, `validate_pipeline`, `diff_pipelines`, `read_run_logs`, `asset_freshness`, `workspace_impact`, `list_workspace_files`, `backfill_list`, `baseline_list`, `baseline_inspect` |
+| `operator` | All of the above, plus run saved pipelines and read their data: `run_pipeline`, `run_tests`, `backfill`, `backfill_set`, `backfill_clear`, `baseline_accept`, `baseline_clear`, `inspect_source`, `pipeline_lineage`, `verify_pipeline`, `check_node_sql`, `complete_node_sql`, `suggest_contracts`, `pipeline_impact`, `trust_report`, `schema_drift` |
+| `admin` | All of the above, plus land pipeline code: `create_pipeline`, `update_pipeline` and a pipeline passed inline to any tool; and `list_connections`, `create_connection` |
+
+On `duckle-runner web` the least role is `operator`, as it is for the editor, and an
+`operator` may create and update pipelines there, as saving one in the editor allows.
+`build_pipeline` is never offered over HTTPS: it writes a file to any path. Each agent
+is shown only the tools, and the arguments, its role may use.
+
+#### 1. Put the server on HTTPS
+
+Copilot Studio needs a public `https://` URL. Run the server as in
+[Running Duckle on a Server](server-deployment.md), or the Docker image behind a proxy
+that terminates HTTPS, as the [Coolify guide](../deploy-coolify.md) does. The endpoint
+is then `https://duckle.example.com/api/mcp`.
+
+#### 2. Give the agent a key
+
+Mint an API key for it, at the lowest role that does the job:
+
+```bash
+duckle-runner console key-add copilot-studio --role operator --expires-days 90 --workspace /srv/duckle
+```
+
+It prints the key once. The agent sends it as `Authorization: Bearer <key>`.
+
+#### 3. Microsoft Copilot Studio
+
+1. Open your agent and turn on generative orchestration: MCP needs it.
+2. On the agent's **Tools** page, select **Add a tool**, then **New tool**, then **Model Context Protocol**.
+3. Fill in **Server name** (`Duckle`), **Server description** (what the agent should use it for, such as "Runs and inspects the team's data pipelines") and **Server URL** (`https://duckle.example.com/api/mcp`).
+4. For authentication choose **API key**, type **Header**, and the header name `Authorization`. Select **Create**.
+5. Select **Create a new connection** and enter `Bearer ` followed by the key. Then select **Add to agent**.
+
+Copilot Studio uses MCP tools and resources.
+
+#### 4. Microsoft 365 Copilot
+
+A Copilot Studio agent reaches Microsoft 365 Copilot through its channels:
+
+1. Publish the agent at least once.
+2. Select **Channels**, then the **Microsoft 365 and Microsoft Teams** tile.
+3. Select **Make agent available in Microsoft Copilot**, then **Add channel**.
+4. Select **See agent in Teams**, then **Add**. It installs in Teams and in Microsoft 365 Copilot.
+
+Sharing it beyond yourself is under **Availability options**. Showing it to the whole
+organization needs your Microsoft 365 admin's approval.
+
+#### Any other client that speaks Streamable HTTP
+
+Give it the URL and the header. A `.mcp.json`, read by Claude Code and by GitHub Copilot
+in VS Code, can take the key from the environment:
+
+```json
+{
+  "mcpServers": {
+    "duckle": {
+      "type": "http",
+      "url": "https://duckle.example.com/api/mcp",
+      "headers": { "Authorization": "Bearer ${DUCKLE_API_KEY}" }
+    }
+  }
+}
+```
+
+Or, for Claude Code alone:
+
+```bash
+claude mcp add --transport http duckle https://duckle.example.com/api/mcp --header "Authorization: Bearer $DUCKLE_API_KEY"
+```
+
+A client that speaks only the stateless 2026-07-28 revision is turned away with
+`400 Bad Request`. One that also speaks an earlier revision falls back to it.
+
 ## 3. Tools
 
 | Tool | What it does |
