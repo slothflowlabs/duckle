@@ -2228,13 +2228,44 @@ output is still on disk, checked by looking. A receipt saying a node succeeded
 is not evidence that its output survived, and a cache pruned since is the normal
 way it does not.
 
-**What it does not do yet.** There is no `--from <node>`: compiling a downstream
-subgraph does not exist, and a flag that always errors is worse than no flag.
-Reuse only ever covers nodes with `cacheOutput` set, which is opt-in and offered
-by six components, so a pipeline that never ticked the box reuses nothing and
-the plan says so on every line. And only runs started by `duckle-runner
---pipeline` write a receipt today, so a run from the API, the scheduler or the
-desktop app answers `retry:no-receipt` rather than guessing.
+**Replay from a step.** Start a run with `--keep-outputs` and every step's
+output is kept as parquet under `<workspace>/runs/outputs/<run id>/`, hashed and
+recorded on the run's receipt, and the steps after each one read what was kept.
+`retry <run id> --from <step>` then replays that run from the step, named by its
+id or its name: the step and everything after it run again, a step before it is
+read from what the run kept, and a sink that is not after it is left as the run
+wrote it. A run that succeeded can be replayed, which is most of what a replay
+is for:
+
+```bash
+duckle-runner --pipeline daily.json --keep-outputs
+duckle-runner retry run-daily-1788171319319 --from Normalize --dry-run
+duckle-runner retry run-daily-1788171319319 --from Normalize --rerun-sinks
+```
+
+```text
+  skip   download                 nothing this retry has to produce depends on it
+  reuse  parse                    <ws>/runs/outputs/run-daily-1788171319319/parse.parquet ...
+  run    normalize                the replay starts here
+  WRITE  publish                  it is after normalize, where the replay starts
+  skip   audit                    not after normalize, so what it wrote in run run-daily-1788171319319 stands
+```
+
+Fix a step, then replay from it. A kept output is read only while the step that
+made it, and every step feeding it, is unchanged: edit `normalize` and the
+replay still reads `parse` as the run kept it; edit `parse` and it runs again.
+What a step is covers its settings and the steps feeding it, not its name or its
+place on the canvas, and not a connection, context variable or child pipeline it
+names, because a replay reads what the run it replays had. A step that keeps a
+watermark (Incremental Load, a change feed) reads from where its mark stands
+now, so replay from the step after it. A time placeholder such as `${date}`
+resolves to the time of the replay. Keeping outputs runs a step at a time and
+writes every step's rows once more, and the files are deleted with the run's
+receipt.
+
+**What it does not do yet.** Only runs started by `duckle-runner --pipeline`
+write a receipt today, so a run from the API, the scheduler or the desktop app
+answers `retry:no-receipt` rather than guessing.
 
 ### PostgreSQL change data capture (`src.postgres.cdc`)
 

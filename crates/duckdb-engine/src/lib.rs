@@ -246,6 +246,12 @@ pub struct DuckdbEngine {
     /// #305: nodes this run does not have to do at all, because everything that
     /// reads them is bound from a file.
     pub(crate) skip_nodes: std::collections::BTreeSet<String>,
+    /// Sinks a replay leaves unwritten: they are not after the step it starts
+    /// from, so what they wrote in the run it replays stands.
+    pub(crate) leave_sinks: std::collections::BTreeSet<String>,
+    /// Where this run keeps every step's output for a later replay, when it
+    /// was asked to (`duckle-runner --keep-outputs`).
+    pub(crate) keep_outputs: Option<PathBuf>,
     /// The durable run id this engine is executing under (#259).
     ///
     /// Set by whoever minted it - always the same `retry::begin` that writes
@@ -475,6 +481,8 @@ impl DuckdbEngine {
             outputs: Arc::new(std::sync::Mutex::new(Default::default())),
             output_bindings: Default::default(),
             skip_nodes: Default::default(),
+            leave_sinks: Default::default(),
+            keep_outputs: None,
             run_id: None,
             probing: false,
             webhook_acks: None,
@@ -512,6 +520,20 @@ impl DuckdbEngine {
         self
     }
 
+    /// A replay from a step: leave these sinks unwritten. See [`plan::leave_sinks`].
+    pub fn leaving_sinks(mut self, sinks: std::collections::BTreeSet<String>) -> Self {
+        self.leave_sinks = sinks;
+        self
+    }
+
+    /// Keep every step's output in `dir` for a later replay: written as parquet,
+    /// hashed, recorded, and read by the steps after it. Runs a step at a time,
+    /// because the batched script has nowhere between steps to write one.
+    pub fn keeping_outputs(mut self, dir: PathBuf) -> Self {
+        self.keep_outputs = Some(dir);
+        self
+    }
+
     /// #305: what this run durably produced, per node, for the receipt.
     pub fn produced_outputs(
         &self,
@@ -542,6 +564,40 @@ impl DuckdbEngine {
         if let Ok(mut held) = self.outputs.lock() {
             held.insert(node_id.to_string(), out);
         }
+    }
+
+    /// Keep one step's output for a later replay, and point the step at it.
+    ///
+    /// Best effort, like the cache write: a step that could not be kept is run
+    /// again by a replay, which is the safe direction.
+    fn keep_output(&self, db: &Path, node_id: &str, dir: &Path) {
+        if std::fs::create_dir_all(dir).is_err() {
+            return;
+        }
+        let file = dir.join(format!("{}.parquet", crate::connectors::sanitize_path_segment(node_id)));
+        let at = file.to_string_lossy().replace(char::from(92), "/").replace('\'', "''");
+        let copy = format!(
+            "COPY (SELECT * FROM {}) TO '{at}' (FORMAT PARQUET, COMPRESSION ZSTD)",
+            plan::quote_ident(node_id)
+        );
+        if self.run(Some(db), &copy, false).is_err() {
+            let _ = std::fs::remove_file(&file);
+            return;
+        }
+        self.record_output(node_id, &file, None, self.parquet_columns(&file));
+        // A view is worked out again by every reader. Pointed at the kept file,
+        // the steps after it read what was kept, so a step whose rows differ
+        // each time - a sample, a timestamp, an API call - hands on the rows a
+        // replay will read. A table already holds them, and DuckDB refuses to
+        // replace one with a view, which is why the error is not an error here.
+        let _ = self.run(
+            Some(db),
+            &format!(
+                "CREATE OR REPLACE VIEW {} AS SELECT * FROM read_parquet('{at}')",
+                plan::quote_ident(node_id)
+            ),
+            false,
+        );
     }
 
     pub(crate) fn record_artifacts(&self, node_id: &str, artifacts: &[crate::plugin::Artifact]) {
@@ -638,6 +694,8 @@ impl DuckdbEngine {
             outputs: Arc::new(std::sync::Mutex::new(Default::default())),
             output_bindings: Default::default(),
             skip_nodes: Default::default(),
+            leave_sinks: Default::default(),
+            keep_outputs: None,
             // A new top-level run inherits nothing: what a previous run handed down
             // belonged to that run's call chain.
             inherited_subs: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
@@ -667,6 +725,8 @@ impl DuckdbEngine {
             outputs: Arc::new(std::sync::Mutex::new(Default::default())),
             output_bindings: Default::default(),
             skip_nodes: Default::default(),
+            leave_sinks: Default::default(),
+            keep_outputs: None,
             inherited_subs: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             probing: true,
             webhook_acks: None,
@@ -1882,6 +1942,7 @@ impl DuckdbEngine {
         // about retries.
         plan::apply_output_bindings(&mut compiled.stages, &self.output_bindings);
         plan::drop_stages(&mut compiled.stages, &self.skip_nodes);
+        plan::leave_sinks(&mut compiled.stages, &self.leave_sinks);
         if let Err(e) = crate::subflow::refuse_unfed_inputs(doc, &compiled.stages) {
             return RunResult::failed(total_start, e.to_string());
         }
@@ -1910,6 +1971,7 @@ impl DuckdbEngine {
                 };
                 plan::apply_output_bindings(&mut compiled.stages, &self.output_bindings);
                 plan::drop_stages(&mut compiled.stages, &self.skip_nodes);
+                plan::leave_sinks(&mut compiled.stages, &self.leave_sinks);
                 planned = plan::multi::plan(&compiled.stages, doc, config);
             }
             // A server keeps what it is sent, so a fragment whose SQL holds a
@@ -2166,8 +2228,11 @@ impl DuckdbEngine {
         // A run with breakpoints goes a stage at a time: the batched path is one
         // DuckDB script, with nowhere between stages to stop.
         let armed = self.armed_breakpoints(doc);
+        // Nor can a run that keeps its outputs: there is nowhere in one script to
+        // write each step's rows to its own file.
         let batchable = target.is_none()
             && armed.is_empty()
+            && self.keep_outputs.is_none()
             && compiled.stages.len() >= 2
             && compiled.stages.iter().all(&stage_batchable);
 
@@ -2184,6 +2249,8 @@ impl DuckdbEngine {
             {
                 let why = if target.is_some() {
                     "this is a partial run, which executes a stage at a time".to_string()
+                } else if self.keep_outputs.is_some() {
+                    "this run keeps its outputs, which executes a stage at a time".to_string()
                 } else {
                     match compiled.stages.iter().find(|s| !stage_batchable(s)) {
                         Some(s) => format!(
@@ -3459,6 +3526,18 @@ impl DuckdbEngine {
                                 plan::quote_ident(&stage.node_id),
                             );
                             let _ = self.run(Some(&db_path), &av, false);
+                        }
+                    }
+                    // A run that keeps its outputs for replay keeps this step's
+                    // now, before anything after it reads it. A step bound from
+                    // an earlier run's file is that run's output, not this one's.
+                    if let Some(dir) = self.keep_outputs.as_deref() {
+                        if matches!(stage.kind, StageKind::View)
+                            && !stage.no_output_relation
+                            && !read_on_servers.contains(&stage.node_id)
+                            && !self.output_bindings.contains_key(&stage.node_id)
+                        {
+                            self.keep_output(&db_path, &stage.node_id, dir);
                         }
                     }
                     // A View stage needs count + schema + preview rows; fetch

@@ -159,6 +159,11 @@ OPTIONS:
                          no sink past it writes. The same run-from-here the desktop
                          preview uses - useful for checking one step without running
                          the rest of the pipeline.
+    --keep-outputs       Keep every step's output for a later replay, as parquet
+                         under <workspace>/runs/outputs/<run id>/, hashed and
+                         recorded on the run's receipt. The steps after each
+                         read what was kept. Runs a step at a time. Deleted with
+                         the receipt. Replay with `retry <run id> --from <step>`.
     --manifest           After a successful run, write a signed .ducklock
                          provenance manifest under <workspace>/manifests/
                          (also enabled by the DUCKLE_MANIFEST env var).
@@ -201,6 +206,10 @@ struct Args {
     output_bindings: std::collections::BTreeMap<String, String>,
     /// #305: nodes not to stage at all - everything reading them is bound.
     skip_nodes: std::collections::BTreeSet<String>,
+    /// Sinks a replay leaves unwritten, because they are not after its step.
+    leave_sinks: std::collections::BTreeSet<String>,
+    /// Keep every step's output for a later replay (`--keep-outputs`).
+    keep_outputs: bool,
     /// #305: the run parameters to bind, which for a retry are the ones the
     /// ORIGINAL run recorded.
     ///
@@ -256,6 +265,7 @@ fn parse_args() -> Result<Args, String> {
     let mut set_snapshots = Vec::new();
     let mut clear_watermarks = Vec::new();
     let mut manifest = false;
+    let mut keep_outputs = false;
     let mut verify_manifest = None;
     // #317: --param NAME=VALUE, validated by the same typed boundary as every
     // other surface once the run starts.
@@ -309,6 +319,7 @@ fn parse_args() -> Result<Args, String> {
             "--quack-servers" => std::env::set_var("DUCKLE_QUACK_SERVERS", take("--quack-servers")?),
             "--quack-plain-http" => std::env::set_var("DUCKLE_QUACK_PLAIN_HTTP", "1"),
             "--no-cache" => std::env::set_var("DUCKLE_NO_CACHE", "1"),
+            "--keep-outputs" => keep_outputs = true,
             "--name" => name = Some(take("--name")?),
             "--target" => target = Some(take("--target")?),
             "--list-watermarks" => list_watermarks = true,
@@ -369,6 +380,8 @@ fn parse_args() -> Result<Args, String> {
         retry_of: None,
         output_bindings: Default::default(),
         skip_nodes: Default::default(),
+        leave_sinks: Default::default(),
+        keep_outputs,
         params,
         param_source: "--param".to_string(),
         target,
@@ -534,6 +547,9 @@ fn run_with(args: Args) -> Result<bool, String> {
     // stamps a fresh date into the document on every run, so a hash taken after
     // it would differ daily and call an unchanged pipeline changed.
     let pipeline_hash = duckle_duckdb_engine::retry::pipeline_hash(&doc);
+    // And what each step is, for the same reason: a replay from a later step
+    // reads a kept output only while its step is unchanged.
+    let step_identities = duckle_duckdb_engine::retry::step_identities(&doc);
 
     // Workspace defaults to the pipeline file's directory. Pre-fetched
     // DuckDB extensions and incremental state live relative to it.
@@ -669,7 +685,12 @@ fn run_with(args: Args) -> Result<bool, String> {
         // #305: bind what the planner verified. Empty for an ordinary run, so
         // this changes nothing outside a retry.
         .with_output_bindings(args.output_bindings.clone())
-        .skipping(args.skip_nodes.clone());
+        .skipping(args.skip_nodes.clone())
+        .leaving_sinks(args.leave_sinks.clone());
+    let engine = match args.keep_outputs {
+        true => engine.keeping_outputs(duckle_duckdb_engine::retry::outputs_dir(&workspace, &receipt.run_id)),
+        false => engine,
+    };
     let result = match target.as_deref() {
         Some(t) => engine.execute_pipeline_with_events(&doc, Some(t), Some(&name), |_| {}),
         None => engine.execute_pipeline_named(&doc, &name),
@@ -687,7 +708,14 @@ fn run_with(args: Args) -> Result<bool, String> {
         artifacts: engine.produced_artifacts(),
         // #305: and what each node durably produced, so a retry can bind a
         // verified output rather than trust that a node once succeeded.
-        outputs: engine.produced_outputs(),
+        outputs: engine
+            .produced_outputs()
+            .into_iter()
+            .map(|(id, mut out)| {
+                out.step = step_identities.get(&id).cloned();
+                (id, out)
+            })
+            .collect(),
         ..receipt
     };
     duckle_duckdb_engine::retry::finish(
@@ -2927,17 +2955,32 @@ fn run_retry() -> ExitCode {
     let mut run_id: Option<String> = None;
     let mut workspace: Option<PathBuf> = None;
     let (mut dry_run, mut allow_changed, mut rerun_sinks, mut json_out) = (false, false, false, false);
+    let mut from: Option<String> = None;
+    let mut keep_outputs = false;
     while let Some(a) = it.next() {
         match a.as_str() {
             "--workspace" => workspace = it.next().map(PathBuf::from),
+            "--from" => match it.next() {
+                Some(step) => from = Some(step),
+                None => {
+                    eprintln!("duckle-runner retry: --from needs the step to replay from, by its id or its name");
+                    return ExitCode::from(2);
+                }
+            },
+            "--keep-outputs" => keep_outputs = true,
             "--dry-run" => dry_run = true,
             "--allow-changed" => allow_changed = true,
             "--rerun-sinks" => rerun_sinks = true,
             "--json" => json_out = true,
             "-h" | "--help" => {
                 println!(
-                    "usage: duckle-runner retry <run_id> [--workspace DIR] [--dry-run] \
-                     [--allow-changed] [--rerun-sinks] [--json]"
+                    "usage: duckle-runner retry <run_id> [--workspace DIR] [--from STEP] [--dry-run] \
+                     [--allow-changed] [--rerun-sinks] [--keep-outputs] [--json]\n\n\
+                     --from STEP  replay the run from this step (its id or its name): the step and\n\
+                     \x20            everything after it run again, a step before it is read from\n\
+                     \x20            what the run kept (--keep-outputs) while it is unchanged, and\n\
+                     \x20            a sink that is not after it is left as the run wrote it. A run\n\
+                     \x20            that succeeded can be replayed."
                 );
                 return ExitCode::from(0);
             }
@@ -2999,7 +3042,7 @@ fn run_retry() -> ExitCode {
     // The parameters the retry will run with ARE the recorded ones - it replays
     // them - so this check passes by construction. It is made anyway, because a
     // future surface that supplies its own must be refused rather than trusted.
-    let plan = retry::plan(
+    let plan = retry::plan_from(
         &workspace,
         &run_id,
         &doc,
@@ -3007,6 +3050,7 @@ fn run_retry() -> ExitCode {
         allow_changed,
         rerun_sinks,
         &prior.parameters,
+        from.as_deref(),
     );
 
     if json_out {
@@ -3014,6 +3058,9 @@ fn run_retry() -> ExitCode {
     } else {
         println!("retry of : {run_id}");
         println!("pipeline : {}", prior.pipeline_path);
+        if let Some(step) = &from {
+            println!("from     : {step}");
+        }
         if let Some(r) = &plan.refusal {
             println!("refused  : {}", r.code);
             println!("           {}", r.message);
@@ -3063,6 +3110,8 @@ fn run_retry() -> ExitCode {
         retry_of: Some(run_id),
         output_bindings: plan.bindings.clone(),
         skip_nodes: plan.skipped(),
+        leave_sinks: plan.sinks_left.iter().cloned().collect(),
+        keep_outputs,
         // #305: the SAME values the original run was given. A retry that ran
         // with different parameters while reusing outputs computed under the
         // old ones is the safety check the issue asks for, and replaying them

@@ -72,6 +72,13 @@ pub struct NodeOutput {
     /// hash of the inputs and says nothing about the file still being there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_key: Option<String>,
+    /// What the step that produced it was, with every step that fed it: its
+    /// [`crate::retry::step_identities`] entry when the run was recorded. A
+    /// replay from a later step reads this output only while that is still
+    /// true, so a fixed step can be replayed without re-running what feeds it.
+    /// Absent for an output recorded before this existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
 }
 
 /// Why a recorded output cannot be reused.
@@ -125,6 +132,7 @@ impl NodeOutput {
             rows: None,
             columns: Vec::new(),
             cache_key: None,
+            step: None,
         })
     }
 

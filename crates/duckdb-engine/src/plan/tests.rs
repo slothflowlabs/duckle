@@ -6650,6 +6650,35 @@
         assert!(stages.iter().any(|x| x.node_id == "out"), "the write must still happen");
     }
 
+    /// A replay leaves only the sinks it names, and nothing that is not a sink.
+    #[test]
+    fn a_replay_leaves_only_the_sinks_it_names() {
+        let doc = pipeline_from_json(
+            r#"{
+              "nodes": [
+                {"id":"s","position":{"x":0,"y":0},"data":{
+                  "label":"CSV","componentId":"src.csv",
+                  "properties":{"path":"/tmp/a.csv","hasHeader":true}}},
+                {"id":"a","position":{"x":0,"y":0},"data":{
+                  "label":"A","componentId":"snk.parquet",
+                  "properties":{"path":"/tmp/a.parquet"}}},
+                {"id":"b","position":{"x":0,"y":0},"data":{
+                  "label":"B","componentId":"snk.parquet",
+                  "properties":{"path":"/tmp/b.parquet"}}}
+              ],
+              "edges":[
+                {"id":"e1","source":"s","target":"a","data":{"connectionType":"main"}},
+                {"id":"e2","source":"s","target":"b","data":{"connectionType":"main"}}
+              ]
+            }"#,
+        );
+        let mut stages = compile(&doc).unwrap().stages;
+        crate::plan::leave_sinks(&mut stages, &["a".to_string(), "s".to_string()].into_iter().collect());
+        assert!(!stages.iter().any(|x| x.node_id == "a"), "a was named");
+        assert!(stages.iter().any(|x| x.node_id == "b"), "b was not");
+        assert!(stages.iter().any(|x| x.node_id == "s"), "s is not a sink, so it is not a replay's to leave");
+    }
+
     /// A port the GUI wrote as a NUMBER must reach the connection.
     ///
     /// The integer field writes a JSON number and the port was read with

@@ -580,6 +580,28 @@ pub fn dir(workspace: &Path) -> PathBuf {
     workspace.join("runs").join("receipts")
 }
 
+/// Where a run started with `--keep-outputs` keeps each step's output, for a
+/// later replay. It goes with the run's receipt: see [`sweep_kept_outputs`].
+pub fn outputs_dir(workspace: &Path, run_id: &str) -> PathBuf {
+    workspace
+        .join("runs")
+        .join("outputs")
+        .join(crate::connectors::sanitize_path_segment(run_id))
+}
+
+/// Delete what a run kept for replay once its receipt is gone, whoever removed
+/// it - [`prune`], or a retention policy. Without the receipt the run cannot be
+/// replayed, so its outputs are only disk, and a run keeps one file per step.
+fn sweep_kept_outputs(workspace: &Path, receipts: &Path) {
+    let Ok(rd) = std::fs::read_dir(workspace.join("runs").join("outputs")) else { return };
+    for e in rd.flatten() {
+        let receipt = receipts.join(format!("{}.json", e.file_name().to_string_lossy()));
+        if !receipt.exists() {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 /// Where a receipt lives. Public for tests that need to remove one, which is
 /// what retention does to it (#303).
 pub fn path_for_test(workspace: &Path, run_id: &str) -> PathBuf {
@@ -605,6 +627,78 @@ pub fn pipeline_hash(doc: &crate::PipelineDoc) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// What each step is, for deciding whether an output it recorded still
+/// describes it: its component and settings, and the same of every step that
+/// feeds it, through the ports it is wired by. Not its name or its place on the
+/// canvas, which change nothing it produces.
+///
+/// Taken on the document as authored, like [`pipeline_hash`], so a `${date}`
+/// that resolves differently every day does not make an unchanged step look
+/// changed. A setting held outside the document - a connection, a context
+/// variable, a child pipeline - is not part of it: a replay reads what the run
+/// it replays had, which is the point of one.
+pub fn step_identities(doc: &crate::PipelineDoc) -> BTreeMap<String, String> {
+    use sha2::{Digest, Sha256};
+    fn visit<'a>(
+        id: &'a str,
+        doc: &'a crate::PipelineDoc,
+        shared: &str,
+        done: &mut BTreeMap<String, String>,
+        visiting: &mut std::collections::BTreeSet<&'a str>,
+    ) -> String {
+        if let Some(h) = done.get(id) {
+            return h.clone();
+        }
+        let Some(node) = doc.nodes.iter().find(|n| n.id == id) else {
+            return format!("missing {id}");
+        };
+        let mut h = Sha256::new();
+        h.update(shared.as_bytes());
+        let mut data = serde_json::to_value(&node.data).unwrap_or_default();
+        if let Some(o) = data.as_object_mut() {
+            o.remove("label");
+            o.remove("subtitle");
+        }
+        h.update(node.flow_type.as_deref().unwrap_or_default().as_bytes());
+        h.update(data.to_string().as_bytes());
+        visiting.insert(id);
+        for e in doc.edges.iter().filter(|e| e.target == id) {
+            let mut wire = serde_json::to_value(e).unwrap_or_default();
+            if let Some(o) = wire.as_object_mut() {
+                o.remove("id");
+                if let Some(d) = o.get_mut("data").and_then(|d| d.as_object_mut()) {
+                    d.remove("label");
+                    d.remove("breakpoint");
+                }
+            }
+            h.update(wire.to_string().as_bytes());
+            // The compiler refuses a cycle; here it must only not recurse forever.
+            let parent = match visiting.contains(e.source.as_str()) {
+                true => "cycle".to_string(),
+                false => visit(&e.source, doc, shared, done, visiting),
+            };
+            h.update(parent.as_bytes());
+        }
+        visiting.remove(id);
+        let out: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        done.insert(id.to_string(), out.clone());
+        out
+    }
+    // A declared parameter's default can reach any step through `${name}`.
+    let shared = serde_json::json!({
+        "step": 1,
+        "formatVersion": doc.format_version,
+        "parameters": doc.parameters,
+    })
+    .to_string();
+    let mut done = BTreeMap::new();
+    let mut visiting = std::collections::BTreeSet::new();
+    for n in &doc.nodes {
+        visit(&n.id, doc, &shared, &mut done, &mut visiting);
+    }
+    done
+}
+
 /// Write a receipt. Best-effort in the caller's hands: a run that cannot record
 /// itself is still a run that happened.
 pub fn write(workspace: &Path, receipt: &RunReceipt) -> std::io::Result<()> {
@@ -627,6 +721,7 @@ pub fn write(workspace: &Path, receipt: &RunReceipt) -> std::io::Result<()> {
         return Err(e);
     }
     prune(workspace, &d);
+    sweep_kept_outputs(workspace, &d);
     Ok(())
 }
 
@@ -804,6 +899,11 @@ pub struct Plan {
     /// actionable, and "reuse did not apply" is not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub starts_at: Option<StartsAt>,
+    /// Sinks a replay leaves unwritten, because they are not after the step it
+    /// starts from: what they wrote in the run it replays stands. Always empty
+    /// for a retry, which never leaves a sink.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sinks_left: Vec<String>,
 }
 
 /// Where the work actually begins, and what put it there.
@@ -833,6 +933,7 @@ impl Plan {
             sinks_to_rewrite: Vec::new(),
             bindings: BTreeMap::new(),
             starts_at: None,
+            sinks_left: Vec::new(),
         }
     }
 }
@@ -859,6 +960,29 @@ pub fn plan(
     // answer produced quickly.
     params: &BTreeMap<String, String>,
 ) -> Plan {
+    plan_from(workspace, run_id, doc, new_run_id, allow_changed, rerun_sinks, params, None)
+}
+
+/// [`plan`], or with `from` a REPLAY of the run from that step.
+///
+/// A replay runs the step and everything after it again, whatever their
+/// recorded outputs say, and leaves the rest of the run as it was: a sink that
+/// is not after the step is not written, because what it wrote stands. A step
+/// before it is read from its kept output when that output is verified and the
+/// step, with every step feeding it, is unchanged - so a step can be fixed and
+/// the run replayed from it without re-running what feeds it. A run that
+/// succeeded can be replayed, which is most of what a replay is for.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_from(
+    workspace: &Path,
+    run_id: &str,
+    doc: &crate::PipelineDoc,
+    new_run_id: &str,
+    allow_changed: bool,
+    rerun_sinks: bool,
+    params: &BTreeMap<String, String>,
+    from: Option<&str>,
+) -> Plan {
     let prior = match load(workspace, run_id) {
         Ok(r) => r,
         Err(LoadError::NotFound) => {
@@ -884,7 +1008,44 @@ pub fn plan(
     // #259: `interrupted` is not a failure, but it is not a success either -
     // the run stopped being observed and may have written anything or nothing.
     // Retrying it is legitimate; the sink refusal below is what keeps it safe.
-    if prior.status == "ok" {
+    // Resolved first, so a step that is not there is refused rather than
+    // planned as a replay of nothing.
+    let from: Option<&str> = match from {
+        None => None,
+        Some(step) => {
+            let named = crate::plan::steps_named(doc, step);
+            let ids = |at: &[usize]| {
+                at.iter().map(|&i| doc.nodes[i].id.as_str()).collect::<Vec<_>>().join(", ")
+            };
+            match named.len() {
+                1 => Some(doc.nodes[named[0]].id.as_str()),
+                0 => {
+                    return Plan::refused(
+                        run_id,
+                        "retry:no-such-step",
+                        format!(
+                            "this pipeline has no step '{step}' to replay from. Its steps: {}.",
+                            ids(&(0..doc.nodes.len()).collect::<Vec<_>>())
+                        ),
+                    )
+                }
+                n => {
+                    return Plan::refused(
+                        run_id,
+                        "retry:ambiguous-step",
+                        format!(
+                            "{n} steps are named '{step}', so name the one to replay from by its id: {}.",
+                            ids(&named)
+                        ),
+                    )
+                }
+            }
+        }
+    };
+
+    // A replay names where it starts, and the sinks after that step are asked
+    // about like any other write, so a run that worked can be replayed.
+    if prior.status == "ok" && from.is_none() {
         return Plan::refused(
             run_id,
             "retry:run-succeeded",
@@ -896,7 +1057,9 @@ pub fn plan(
     }
 
     let now_hash = pipeline_hash(doc);
-    if now_hash != prior.pipeline_hash && !allow_changed {
+    // A replay asks this of each step instead: an output is read only while the
+    // step that produced it, and every step feeding it, is unchanged.
+    if now_hash != prior.pipeline_hash && !allow_changed && from.is_none() {
         return Plan::refused(
             run_id,
             "retry:pipeline-changed",
@@ -949,9 +1112,21 @@ pub fn plan(
     // --allow-changed lets a retry PROCEED, and it must not thereby let it
     // bind an output computed under values it is no longer using. Without this
     // the escape hatch is the one path where the safety check does not hold.
-    let reuse_allowed = now_hash == prior.pipeline_hash
+    let reuse_allowed = (now_hash == prior.pipeline_hash || from.is_some())
         && prior.engine_version == ENGINE_VERSION
         && params == &prior.parameters;
+    let identities = step_identities(doc);
+    // The step a replay starts from, and everything after it.
+    let mut after: std::collections::BTreeSet<&str> = from.into_iter().collect();
+    let mut walk: Vec<&str> = after.iter().copied().collect();
+    while let Some(n) = walk.pop() {
+        for e in doc.edges.iter().filter(|e| e.source == n) {
+            if after.insert(e.target.as_str()) {
+                walk.push(e.target.as_str());
+            }
+        }
+    }
+    let mut sink_ids: std::collections::BTreeSet<String> = Default::default();
 
     let mut decisions: Vec<Decision> = Vec::new();
     let mut sinks = Vec::new();
@@ -970,7 +1145,17 @@ pub fn plan(
             .is_some_and(|c| c.starts_with("snk.") || WRITES_OUTSIDE_THE_RUN.contains(&c))
             || prior_node.and_then(|n| n.kind.as_deref()) == Some("sink");
 
-        let action = if !reuse_allowed {
+        if is_sink {
+            sink_ids.insert(id.clone());
+        }
+
+        let action = if after.contains(id.as_str()) {
+            let reason = match from == Some(id.as_str()) {
+                true => "the replay starts here".to_string(),
+                false => format!("it is after {}, where the replay starts", from.unwrap_or_default()),
+            };
+            if is_sink { Action::RewriteSink { reason } } else { Action::ReExecute { reason } }
+        } else if !reuse_allowed {
             let reason = "the pipeline or engine changed, so nothing recorded is reusable".to_string();
             if is_sink { Action::RewriteSink { reason } } else { Action::ReExecute { reason } }
         } else {
@@ -994,6 +1179,13 @@ pub fn plan(
                 // the past; an output record is a uri, a size and a hash, and
                 // those can be checked now.
                 Some(n) => match prior.outputs.get(&id) {
+                    // Only a replay gets here with a changed pipeline.
+                    Some(out)
+                        if now_hash != prior.pipeline_hash
+                            && out.step.as_ref() != identities.get(&id) =>
+                    {
+                        Action::ReExecute { reason: format!("it, or a step feeding it, changed since run {run_id}") }
+                    }
                     Some(out) => match out.verify() {
                         Ok(()) => Action::Reuse {
                             evidence: format!("{} ({} bytes, sha256 {})", out.uri, out.bytes, &out.sha256[..out.sha256.len().min(12)]),
@@ -1023,20 +1215,6 @@ pub fn plan(
         decisions.push(Decision { node_id: id, action });
     }
 
-    if !sinks.is_empty() && !rerun_sinks {
-        return Plan::refused(
-            run_id,
-            "retry:would-rewrite-sinks",
-            format!(
-                "this retry would write again to {}: {}. Nothing here can tell a write that is \
-                 safe to repeat from one that is not, so it will not be decided for you. Re-run \
-                 with --rerun-sinks once you know repeating those writes is safe.",
-                sinks.len(),
-                sinks.join(", ")
-            ),
-        );
-    }
-
     // #305: what actually has to happen, walked BACKWARDS from the ends.
     //
     // Forwards does not work, and getting it wrong is not subtle: it leaves the
@@ -1061,15 +1239,19 @@ pub fn plan(
     }
     // The ends: every sink, and every node nothing reads - a pipeline may
     // finish in a transform, and dropping it would plan a run that produces
-    // nothing.
-    let mut queue: Vec<&str> = decisions
-        .iter()
-        .filter(|d| {
-            matches!(d.action, Action::RewriteSink { .. })
-                || !has_consumer.contains(d.node_id.as_str())
-        })
-        .map(|d| d.node_id.as_str())
-        .collect();
+    // nothing. A replay's ends are the step it starts from and everything after
+    // it, so a sink that is not after that step is never reached.
+    let mut queue: Vec<&str> = match from {
+        Some(_) => after.iter().copied().collect(),
+        None => decisions
+            .iter()
+            .filter(|d| {
+                matches!(d.action, Action::RewriteSink { .. })
+                    || !has_consumer.contains(d.node_id.as_str())
+            })
+            .map(|d| d.node_id.as_str())
+            .collect(),
+    };
     let mut required: std::collections::BTreeSet<&str> = Default::default();
     while let Some(n) = queue.pop() {
         if !required.insert(n) {
@@ -1084,15 +1266,44 @@ pub fn plan(
             queue.extend(ps.iter().copied());
         }
     }
+
+    // Only a write this run will make is asked about. For a retry that is every
+    // sink, since each is an end; a replay reaches only the ones after its step.
+    sinks.retain(|s| required.contains(s.as_str()));
+    if !sinks.is_empty() && !rerun_sinks {
+        return Plan::refused(
+            run_id,
+            "retry:would-rewrite-sinks",
+            format!(
+                "this retry would write again to {}: {}. Nothing here can tell a write that is \
+                 safe to repeat from one that is not, so it will not be decided for you. Re-run \
+                 with --rerun-sinks once you know repeating those writes is safe.",
+                sinks.len(),
+                sinks.join(", ")
+            ),
+        );
+    }
     let required: std::collections::BTreeSet<String> =
         required.into_iter().map(str::to_string).collect();
 
     let mut bindings = BTreeMap::new();
+    let mut sinks_left = Vec::new();
     for d in decisions.iter_mut() {
         if !required.contains(&d.node_id) {
-            d.action = Action::Skip {
-                reason: "nothing this retry has to produce depends on it".into(),
+            let reason = match from.filter(|_| sink_ids.contains(&d.node_id)) {
+                Some(f) => {
+                    sinks_left.push(d.node_id.clone());
+                    match prior.nodes.get(&d.node_id).map(|n| n.status.as_str()) {
+                        Some("ok") | Some("unchanged") => {
+                            format!("not after {f}, so what it wrote in run {run_id} stands")
+                        }
+                        Some(status) => format!("not after {f}; run {run_id} left it {status}"),
+                        None => format!("not after {f}; run {run_id} did not reach it"),
+                    }
+                }
+                None => "nothing this retry has to produce depends on it".into(),
             };
+            d.action = Action::Skip { reason };
             continue;
         }
         if matches!(d.action, Action::Reuse { .. }) {
@@ -1124,6 +1335,7 @@ pub fn plan(
         sinks_to_rewrite: sinks,
         bindings,
         starts_at,
+        sinks_left,
     }
 }
 
@@ -2225,5 +2437,208 @@ mod parameters_must_match {
             "the publication still names this run, so the receipt that says what produced it \
              must outlive the count"
         );
+    }
+}
+
+#[cfg(test)]
+mod replay {
+    use super::tests::receipt;
+    use super::*;
+
+    /// `src -> parse -> normalize -> out`, with `audit` written from `src` beside
+    /// it: a sink that is not after `normalize`.
+    fn pipe_json(parse: &str, normalize: &str) -> serde_json::Value {
+        let n = |id: &str, label: &str, comp: &str, props: serde_json::Value| {
+            serde_json::json!({ "id": id, "position": { "x": 0, "y": 0 },
+                                "data": { "label": label, "componentId": comp, "properties": props } })
+        };
+        serde_json::json!({
+            "nodes": [
+                n("src", "Download", "src.rest", serde_json::json!({ "url": "https://example.org" })),
+                n("parse", "Parse", "xf.sql", serde_json::json!({ "sql": parse })),
+                n("normalize", "Normalize", "xf.sql", serde_json::json!({ "sql": normalize })),
+                n("out", "Publish", "snk.parquet", serde_json::json!({})),
+                n("audit", "Audit copy", "snk.csv", serde_json::json!({})),
+            ],
+            "edges": [
+                { "id": "e1", "source": "src", "target": "parse" },
+                { "id": "e2", "source": "parse", "target": "normalize" },
+                { "id": "e3", "source": "normalize", "target": "out" },
+                { "id": "e4", "source": "src", "target": "audit" },
+            ]
+        })
+    }
+
+    fn pipe(parse: &str, normalize: &str) -> crate::PipelineDoc {
+        serde_json::from_value(pipe_json(parse, normalize)).unwrap()
+    }
+
+    /// A run of `d` that finished `status` with every node ok, and each step
+    /// that is not a sink kept as a real file stamped with what the step was.
+    fn kept(tmp: &Path, d: &crate::PipelineDoc, status: &str) {
+        let is_sink = |n: &duckle_metadata::PipelineNode| n.data.component_id.as_deref().is_some_and(|c| c.starts_with("snk."));
+        let nodes: Vec<(&str, &str, Option<&str>, &str)> = d
+            .nodes
+            .iter()
+            .map(|n| (n.id.as_str(), "ok", None, if is_sink(n) { "sink" } else { "transform" }))
+            .collect();
+        let mut r = receipt(status, &pipeline_hash(d), &nodes);
+        let ids = step_identities(d);
+        for n in d.nodes.iter().filter(|n| !is_sink(n)) {
+            let p = tmp.join(format!("{}.parquet", n.id));
+            std::fs::write(&p, format!("rows of {}", n.id)).unwrap();
+            let mut out =
+                crate::nodeout::NodeOutput::of_file(&n.id, Some("r1"), crate::nodeout::Kind::Relation, &p).unwrap();
+            out.step = ids.get(&n.id).cloned();
+            r.outputs.insert(n.id.clone(), out);
+        }
+        write(tmp, &r).unwrap();
+    }
+
+    fn action<'a>(p: &'a Plan, id: &str) -> &'a Action {
+        &p.decisions.iter().find(|d| d.node_id == id).unwrap_or_else(|| panic!("no decision for {id}")).action
+    }
+
+    fn replay(tmp: &Path, d: &crate::PipelineDoc, from: &str, rerun_sinks: bool) -> Plan {
+        plan_from(tmp, "r1", d, "r2", false, rerun_sinks, &Default::default(), Some(from))
+    }
+
+    /// The step and everything after it run; what feeds it is read from what the
+    /// run kept, and only as far back as something has to be read.
+    #[test]
+    fn a_replay_runs_its_step_and_what_follows_and_reads_what_came_before() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = pipe("SELECT 1", "SELECT 1");
+        kept(tmp.path(), &d, "ok");
+
+        let p = replay(tmp.path(), &d, "normalize", true);
+        assert!(p.refusal.is_none(), "a run that worked can be replayed: {:?}", p.refusal);
+        assert!(matches!(action(&p, "normalize"), Action::ReExecute { .. }), "{:?}", action(&p, "normalize"));
+        assert!(matches!(action(&p, "out"), Action::RewriteSink { .. }), "{:?}", action(&p, "out"));
+        assert!(matches!(action(&p, "parse"), Action::Reuse { .. }), "{:?}", action(&p, "parse"));
+        assert!(matches!(action(&p, "src"), Action::Skip { .. }), "only parse is read: {:?}", action(&p, "src"));
+        assert_eq!(p.bindings.keys().collect::<Vec<_>>(), vec!["parse"]);
+    }
+
+    /// A sink that is not after the step keeps what the run wrote: it is not
+    /// written again, and not asked about.
+    #[test]
+    fn a_replay_leaves_a_sink_that_is_not_after_its_step() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = pipe("SELECT 1", "SELECT 1");
+        kept(tmp.path(), &d, "ok");
+
+        let p = replay(tmp.path(), &d, "normalize", true);
+        match action(&p, "audit") {
+            Action::Skip { reason } => assert!(reason.contains("stands"), "{reason}"),
+            other => panic!("audit is not after normalize, so it is not written again: {other:?}"),
+        }
+        assert_eq!(p.sinks_left, vec!["audit".to_string()]);
+        assert_eq!(p.sinks_to_rewrite, vec!["out".to_string()]);
+
+        let asked = replay(tmp.path(), &d, "normalize", false);
+        let r = asked.refusal.expect("out is written again, so it is asked about");
+        assert_eq!(r.code, "retry:would-rewrite-sinks");
+        assert!(r.message.contains("out") && !r.message.contains("audit"), "{}", r.message);
+    }
+
+    /// The point of a replay: fix a step, then run from it without re-running
+    /// what feeds it. A plain retry of the same edit still refuses, because a
+    /// retry means the same work again.
+    #[test]
+    fn a_step_fixed_since_the_run_is_replayed_without_rerunning_what_feeds_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        kept(tmp.path(), &pipe("SELECT 1", "SELECT 1"), "error");
+        let fixed = pipe("SELECT 1", "SELECT 2");
+
+        let p = replay(tmp.path(), &fixed, "normalize", true);
+        assert!(p.refusal.is_none(), "{:?}", p.refusal);
+        assert!(matches!(action(&p, "parse"), Action::Reuse { .. }), "parse did not change: {:?}", action(&p, "parse"));
+
+        let retry = plan(tmp.path(), "r1", &fixed, "r2", false, true, &Default::default());
+        assert_eq!(retry.refusal.map(|r| r.code), Some("retry:pipeline-changed".to_string()));
+    }
+
+    /// A kept output describes the step as it was. Once that step, or one
+    /// feeding it, changes, the output is not read; an unchanged step before it is.
+    #[test]
+    fn a_changed_step_before_the_replay_runs_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        kept(tmp.path(), &pipe("SELECT 1", "SELECT 1"), "ok");
+
+        let p = replay(tmp.path(), &pipe("SELECT 9", "SELECT 1"), "normalize", true);
+        match action(&p, "parse") {
+            Action::ReExecute { reason } => assert!(reason.contains("changed since run r1"), "{reason}"),
+            other => panic!("parse changed, so what it kept does not describe it: {other:?}"),
+        }
+        assert!(matches!(action(&p, "src"), Action::Reuse { .. }), "src did not change: {:?}", action(&p, "src"));
+    }
+
+    /// An output recorded without its step - by a build before this - is read
+    /// only while the whole pipeline is unchanged, which still vouches for it.
+    #[test]
+    fn an_output_kept_without_its_step_is_read_only_while_the_pipeline_is_unchanged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = pipe("SELECT 1", "SELECT 1");
+        kept(tmp.path(), &d, "ok");
+        let mut r = load(tmp.path(), "r1").unwrap();
+        for o in r.outputs.values_mut() {
+            o.step = None;
+        }
+        write(tmp.path(), &r).unwrap();
+
+        let changed = replay(tmp.path(), &pipe("SELECT 1", "SELECT 2"), "normalize", true);
+        assert!(matches!(action(&changed, "parse"), Action::ReExecute { .. }), "{:?}", action(&changed, "parse"));
+        let same = replay(tmp.path(), &d, "normalize", true);
+        assert!(matches!(action(&same, "parse"), Action::Reuse { .. }), "{:?}", action(&same, "parse"));
+    }
+
+    /// A step that is not there is refused, naming the steps that are, rather
+    /// than planned as a replay of nothing. A step is also found by its name.
+    #[test]
+    fn a_replay_from_a_step_the_pipeline_does_not_have_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = pipe("SELECT 1", "SELECT 1");
+        kept(tmp.path(), &d, "ok");
+
+        let p = replay(tmp.path(), &d, "nope", true);
+        let r = p.refusal.expect("refused");
+        assert_eq!(r.code, "retry:no-such-step");
+        assert!(r.message.contains("src, parse, normalize, out, audit"), "{}", r.message);
+        assert!(p.decisions.is_empty(), "a refusal plans nothing");
+        assert!(replay(tmp.path(), &d, "Normalize", true).refusal.is_none(), "found by its name");
+    }
+
+    /// What a step is: its settings and what feeds it, not its name or place.
+    #[test]
+    fn a_steps_identity_is_what_it_does_and_what_feeds_it() {
+        let ids = step_identities(&pipe("SELECT 1", "SELECT 1"));
+        let mut moved = pipe_json("SELECT 1", "SELECT 1");
+        moved["nodes"][1]["data"]["label"] = "Parse it".into();
+        moved["nodes"][1]["position"]["x"] = 500.into();
+        assert_eq!(step_identities(&serde_json::from_value(moved).unwrap()), ids, "renamed and moved");
+
+        let edited = step_identities(&pipe("SELECT 9", "SELECT 1"));
+        assert_eq!(edited["src"], ids["src"], "a step before the edit");
+        assert_ne!(edited["parse"], ids["parse"], "the edited step");
+        assert_ne!(edited["normalize"], ids["normalize"], "a step after it");
+        assert_eq!(edited["audit"], ids["audit"], "a step beside it");
+    }
+
+    /// What a run kept goes with its receipt.
+    #[test]
+    fn kept_outputs_are_deleted_once_their_receipt_is_gone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path();
+        let d = pipe("SELECT 1", "SELECT 1");
+        kept(ws, &d, "ok");
+        for run in ["r1", "gone"] {
+            std::fs::create_dir_all(outputs_dir(ws, run)).unwrap();
+            std::fs::write(outputs_dir(ws, run).join("s.parquet"), b"rows").unwrap();
+        }
+        // Any receipt write sweeps.
+        write(ws, &load(ws, "r1").unwrap()).unwrap();
+        assert!(outputs_dir(ws, "r1").exists(), "r1 still has its receipt");
+        assert!(!outputs_dir(ws, "gone").exists(), "no receipt, so no replay, so only disk");
     }
 }

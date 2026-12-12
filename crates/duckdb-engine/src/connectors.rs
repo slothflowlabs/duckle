@@ -22332,25 +22332,19 @@ pub(crate) fn fill_settings(
         let (step, setting) = plan::setting_target(target)
             .ok_or_else(|| format!("setting '{target}' must be <step>.<setting>"))?;
         let ids = |at: &[usize]| at.iter().map(|&i| doc.nodes[i].id.as_str()).collect::<Vec<_>>().join(", ");
-        let at = match doc.nodes.iter().position(|n| n.id == step) {
-            Some(i) => i,
-            None => {
-                let named: Vec<usize> =
-                    (0..doc.nodes.len()).filter(|&i| doc.nodes[i].data.label.trim() == step).collect();
-                match named[..] {
-                    [i] => i,
-                    [] => {
-                        let all: Vec<usize> = (0..doc.nodes.len()).collect();
-                        return Err(format!("setting '{target}': the child has no step '{step}' (its steps: {})", ids(&all)));
-                    }
-                    _ => {
-                        return Err(format!(
-                            "setting '{target}': {} steps are named '{step}', so name the one meant by its id ({})",
-                            named.len(),
-                            ids(&named)
-                        ))
-                    }
-                }
+        let named = plan::steps_named(doc, step);
+        let at = match named[..] {
+            [i] => i,
+            [] => {
+                let all: Vec<usize> = (0..doc.nodes.len()).collect();
+                return Err(format!("setting '{target}': the child has no step '{step}' (its steps: {})", ids(&all)));
+            }
+            _ => {
+                return Err(format!(
+                    "setting '{target}': {} steps are named '{step}', so name the one meant by its id ({})",
+                    named.len(),
+                    ids(&named)
+                ))
             }
         };
         let props = doc.nodes[at].data.properties.get_or_insert_with(|| serde_json::Value::Object(Default::default()));

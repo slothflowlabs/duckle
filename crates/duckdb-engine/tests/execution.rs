@@ -8864,6 +8864,87 @@ fn foreach_fills_a_template_childs_settings_from_each_row() {
     assert!(err.contains("'columns'") && err.contains("tbl, cols, out"), "{err}");
 }
 
+/// A run that keeps its outputs writes each step's rows to its own file, and the
+/// steps after it read that file. A step whose rows differ every time it is read
+/// - here a random draw - hands on the rows that were kept, which are the rows a
+/// replay from a later step will read.
+#[test]
+fn a_kept_output_is_what_the_steps_after_it_read() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let out = out_path(tmp.path(), "out.csv");
+    let d = doc(
+        json!([
+            node("s", "src.sql", json!({ "sql": "SELECT i, (random() * 1e9)::BIGINT AS r FROM range(5) t(i)" })),
+            node("f", "xf.filter", json!({ "predicate": "i >= 0" })),
+            node("k", "snk.csv", json!({ "path": out, "hasHeader": true })),
+        ]),
+        json!([main_edge("e1", "s", "f"), main_edge("e2", "f", "k")]),
+    );
+    let engine = engine.keeping_outputs(tmp.path().join("kept"));
+    let r = engine.execute_pipeline(&d);
+    assert_eq!(r.status, "ok", "{:?} {:?}", r.error, r.nodes);
+
+    let outputs = engine.produced_outputs();
+    assert_eq!(outputs.keys().collect::<Vec<_>>(), vec!["f", "s"], "every step but the sink");
+    for o in outputs.values() {
+        assert!(o.verify().is_ok(), "{}: {:?}", o.uri, o.verify());
+    }
+    let kept = scalar_string(&format!(
+        "SELECT string_agg(r::VARCHAR, ',' ORDER BY i) FROM read_parquet('{}')",
+        outputs["s"].uri
+    ));
+    let written = scalar_string(&format!(
+        "SELECT string_agg(r::VARCHAR, ',' ORDER BY i) FROM read_csv_auto('{}')",
+        out
+    ));
+    assert_eq!(written, kept, "the sink wrote a second draw, not the rows that were kept");
+}
+
+/// A replay leaves the sinks that are not after its step: named, they are not
+/// written, and the others are.
+#[test]
+fn a_sink_a_replay_leaves_is_not_written() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b) = (out_path(tmp.path(), "a.csv"), out_path(tmp.path(), "b.csv"));
+    let d = doc(
+        json!([
+            node("s", "src.sql", json!({ "sql": "SELECT 1 AS x" })),
+            node("ka", "snk.csv", json!({ "path": a, "hasHeader": true })),
+            node("kb", "snk.csv", json!({ "path": b, "hasHeader": true })),
+        ]),
+        json!([main_edge("e1", "s", "ka"), main_edge("e2", "s", "kb")]),
+    );
+    let r = engine.leaving_sinks(["ka".to_string()].into_iter().collect()).execute_pipeline(&d);
+    assert_eq!(r.status, "ok", "{:?}", r.error);
+    assert!(!Path::new(&a).exists(), "ka was left, so it must not be written");
+    assert!(Path::new(&b).exists(), "kb was not left");
+}
+
+/// A publish group needs one session, and a run that keeps its outputs goes a
+/// stage at a time. The refusal says that is why, not some other reason.
+#[test]
+fn a_publish_group_refused_for_keeping_outputs_says_so() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let grouped = |table: &str| {
+        json!({ "path": out_path(tmp.path(), "lake.ducklake"), "schemaName": "main", "tableName": table,
+                "mode": "overwrite", "publishGroup": "nightly" })
+    };
+    let r = engine.keeping_outputs(tmp.path().join("kept")).execute_pipeline(&doc(
+        json!([
+            node("s1", "code.sql", json!({ "sql": "SELECT 1 AS id" })),
+            node("s2", "code.sql", json!({ "sql": "SELECT 2 AS id" })),
+            node("w1", "snk.ducklake", grouped("dim")),
+            node("w2", "snk.ducklake", grouped("fact")),
+        ]),
+        json!([main_edge("e1", "s1", "w1"), main_edge("e2", "s2", "w2")]),
+    ));
+    let err = r.error.unwrap_or_default();
+    assert!(err.contains("keeps its outputs"), "{err}");
+}
+
 #[test]
 fn foreach_dispatch_queue_writes_a_batch_and_runs_nothing() {
     // dispatch: "queue" is the difference between one machine and several: the

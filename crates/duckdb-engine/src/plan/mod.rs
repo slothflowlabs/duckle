@@ -65,6 +65,18 @@ pub(crate) fn setting_target(target: &str) -> Option<(&str, &str)> {
     (!step.is_empty() && !setting.is_empty()).then_some((step, setting))
 }
 
+/// The steps `step` names: the one with that id, or else every step whose name
+/// it is. One is an answer; none, or a name two steps share, is the caller's to
+/// refuse, with the ids to choose from.
+pub(crate) fn steps_named(doc: &PipelineDoc, step: &str) -> Vec<usize> {
+    match doc.nodes.iter().position(|n| n.id == step) {
+        Some(i) => vec![i],
+        None => (0..doc.nodes.len())
+            .filter(|&i| doc.nodes[i].data.label.trim() == step.trim())
+            .collect(),
+    }
+}
+
 /// See [`Stage::sink_count`].
 #[derive(Debug)]
 pub enum SinkCount {
@@ -1206,6 +1218,16 @@ pub fn drop_stages(stages: &mut Vec<Stage>, skip: &std::collections::BTreeSet<St
         return;
     }
     stages.retain(|s| s.kind == StageKind::Sink || !skip.contains(&s.node_id));
+}
+
+/// A replay from a step leaves the sinks that are not after it unwritten: what
+/// they wrote in the run it replays stands, and writing it again could append
+/// the same rows twice.
+///
+/// Separate from [`drop_stages`], which never drops a sink, so that only a
+/// replay naming a sink here can leave one unwritten.
+pub fn leave_sinks(stages: &mut Vec<Stage>, leave: &std::collections::BTreeSet<String>) {
+    stages.retain(|s| s.kind != StageKind::Sink || !leave.contains(&s.node_id));
 }
 
 /// Materialise the stages that asked to be cached, and read back the ones already done.
