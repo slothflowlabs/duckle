@@ -132,7 +132,7 @@ pub use plan::{CompiledPipeline, PipelineDoc, Stage, StageKind};
 /// The Duckle release this was built from, as apps/desktop/tauri.conf.json
 /// names it (build.rs). The crates' own version is a 0.0.1 placeholder.
 pub const VERSION: &str = env!("DUCKLE_VERSION");
-pub use connection_test::ConnectionTest;
+pub use connection_test::{ConnectionTest, SourceTable, SourceTables};
 use plan::{
     quote_ident, AiChunkSpec, AiClassifySpec, AiDedupeSpec, AiEmbedSpec, AiLlmSpec, AiOnInvalid,
     AiPiiSpec, AiResponseFormat,

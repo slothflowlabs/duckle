@@ -4799,6 +4799,10 @@ A **REST** connection is the exception to auto-fill, because it exists to be sha
 
 The **Copy SQL** / **Export SQL** output is display-only and never executed. Secret values (passwords, tokens, keys, connection strings) are replaced with named placeholders such as `${DUCKLE_PASSWORD}`, so the exported script stays valid and is safe to share - substitute the real value at run time. To emit the real credentials instead (so the script runs unchanged), set the environment variable `DUCKLE_EXPORT_INCLUDE_SECRETS=1`; the output then contains live secrets and should be handled accordingly.
 
+### Browse tables
+
+A database source's **Table** field has a **Browse** button next to it. It lists the tables and views the node's own connection can see, grouped by schema and filterable, and a click fills the table name and the source's schema field. The listing goes through the source the way a run does, a saved connection included, and the node's current table, SQL and pushdown are set aside, so a node already pointed at one table still lists them all. Refresh lists again after a schema change; up to 5,000 are shown. Available on PostgreSQL, CockroachDB, Redshift, pgvector, MySQL, MariaDB, MotherDuck, BigQuery, Quack, DuckLake, DuckDB files, SQLite, SQL Server and Azure Synapse. In `duckle serve`'s web editor it needs the operator role, as running the node does.
+
 ### Cloud storage with no key at all
 
 The safest credential is the one that is not in the pipeline. On S3, MinIO, R2,

@@ -534,6 +534,9 @@ export default function PropertiesPanel({
                     workspacePath,
                     activeContext,
                     nodeProps: props,
+                    componentId: data.componentId,
+                    setNodeProps: (patch: Record<string, unknown>) =>
+                        onUpdate(selected.id, { properties: { ...props, ...patch } }),
                     onPickConnection: (_payload: ConnectionPayload, connectionId: string) => {
                         if (!selected) return;
                         // Store the REFERENCE, never the credentials.

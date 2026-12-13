@@ -84,6 +84,38 @@ export type ConnectionTestResult = {
     more: boolean;
 };
 
+/** #413: one table or view a source node can read. */
+export type SourceTable = { schema: string; name: string; view: boolean };
+
+/** #413: what Browse found for a source node. */
+export type SourceTablesResult = { ok: boolean; message: string; tables: SourceTable[]; more: boolean };
+
+/**
+ * #413: the tables and views a source node can read, for the Browse button next
+ * to its table name. The node's own properties go; a saved connection it refers
+ * to is resolved on the desktop or the server, and never comes back.
+ */
+export async function sourceTables(
+    component: string,
+    props: Record<string, unknown>,
+): Promise<SourceTablesResult> {
+    const none = (message: string): SourceTablesResult => ({ ok: false, message, tables: [], more: false });
+    if (!isTauri() && !isWebBackend()) {
+        return none('Browsing tables needs the desktop app or duckle serve.');
+    }
+    try {
+        const r = await invoke<SourceTablesResult | null>('source_tables', {
+            component,
+            props,
+            workspacePath: getWorkspacePath(),
+        });
+        // An older server answers 404, which the web shim turns into null.
+        return r ?? none('This server cannot list tables yet; update duckle-runner.');
+    } catch (err) {
+        return none(typeof err === 'string' ? err : err instanceof Error ? err.message : String(err));
+    }
+}
+
 /**
  * Test a connection as the editor holds it, saved or not. The engine runs what a
  * node using it runs, so a pass here is a connection a run can use. In the web

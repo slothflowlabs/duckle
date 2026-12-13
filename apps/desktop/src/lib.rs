@@ -234,6 +234,7 @@ pub fn run() {
             ping,
             autodetect_schema,
             connection_test,
+            source_tables,
             run_pipeline,
             run_pipeline_partial,
             run_history,
@@ -428,6 +429,30 @@ async fn gpu_status(recheck: bool) -> Result<duckle_duckdb_engine::gpu::GpuStatu
 async fn connection_test(payload: JsonValue) -> Result<duckle_duckdb_engine::ConnectionTest, String> {
     let eng = engine()?;
     tokio::task::spawn_blocking(move || eng.test_connection(&payload))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// #413: the tables and views a source node can read, for the Browse button next
+/// to its table name. A node on a saved connection lists through it, resolved the
+/// way a run resolves it; the connection never comes back to the editor. Off the
+/// async runtime, as connection_test is: a host that does not answer waits.
+#[tauri::command]
+async fn source_tables(
+    component: String,
+    mut props: JsonValue,
+    workspace_path: Option<String>,
+) -> Result<duckle_duckdb_engine::SourceTables, String> {
+    let refers = props.get("connectionRef").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty());
+    match workspace_path.as_deref().filter(|w| !w.is_empty()) {
+        Some(ws) => duckle_secrets::resolve_connection_ref_props(std::path::Path::new(ws), &component, &mut props)?,
+        None if refers => {
+            return Err("this node uses a saved connection; open a workspace so it can be resolved".into())
+        }
+        None => {}
+    }
+    let eng = engine()?;
+    tokio::task::spawn_blocking(move || eng.source_tables(&component, &props))
         .await
         .map_err(|e| e.to_string())
 }

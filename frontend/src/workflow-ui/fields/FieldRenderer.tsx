@@ -22,6 +22,7 @@ import { FilterBuilderField } from './FilterBuilderField';
 import { ConnectionRefField } from './ConnectionRefField';
 import { RoutineRefField } from './RoutineRefField';
 import { SnapshotPickerField } from './SnapshotPickerField';
+import { TablePickerField } from './TablePickerField';
 import { PipelineRefField } from './PipelineRefField';
 import { FieldContext } from './FieldContext';
 import { buildContextVars, builtinVars } from '../../run-resolve';
@@ -217,8 +218,15 @@ function ContextBindable({
 
 function renderInput(field: Field, value: unknown, onChange: (v: unknown) => void): React.ReactNode {
     switch (field.kind) {
-        case 'text':
-            return <TextField field={field} value={value as string | undefined} onChange={onChange} />;
+        case 'text': {
+            const input = <TextField field={field} value={value as string | undefined} onChange={onChange} />;
+            // #413: a database source's table name gets a Browse button.
+            return field.key === 'tableName' ? (
+                <TablePickerField field={field} onChange={onChange} input={input} />
+            ) : (
+                input
+            );
+        }
         case 'textarea':
             // #314: the SQL-bearing keys get completion; every other textarea
             // is unchanged. Keyed on the field rather than on the component so

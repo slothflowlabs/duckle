@@ -28,6 +28,28 @@ pub struct ConnectionTest {
     pub more: bool,
 }
 
+/// #413: one table or view a source node can read, for the editor's Browse button.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SourceTable {
+    pub schema: String,
+    pub name: String,
+    pub view: bool,
+}
+
+/// What Browse found: the tables and views a source node's connection can see.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SourceTables {
+    /// The listing ran.
+    pub ok: bool,
+    /// One sentence saying what was found, or why nothing could be listed,
+    /// with the connection's secrets blanked.
+    pub message: String,
+    /// Sorted by schema, then name.
+    pub tables: Vec<SourceTable>,
+    /// There are more than `tables` holds.
+    pub more: bool,
+}
+
 /// How a connection kind is tested.
 enum Probe {
     /// A database. `ping` proves the connection works and is asked first, so a
@@ -43,15 +65,63 @@ enum Probe {
     Http,
 }
 
+/// The server's own catalog schemas, left out of every listing: Postgres alone
+/// has some 70 views there, which sort ahead of `public` and pushed the user's
+/// tables off the list. A macro so both queries below say the same.
+macro_rules! system_schemas {
+    () => {
+        "('information_schema', 'pg_catalog', 'mysql', 'performance_schema', 'sys')"
+    };
+}
+
 /// Tables and views of the catalog an ATTACH source mounts as `duckle_src`,
-/// listed by DuckDB, so one query serves every wire family. The server's own
-/// catalog schemas are left out: Postgres alone has some 70 views there, which
-/// sort ahead of `public` and pushed the user's tables off the list.
-const ATTACHED_TABLES: &str = "SELECT schema_name || '.' || table_name AS name FROM duckdb_tables() \
-     WHERE database_name = 'duckle_src' AND schema_name NOT IN ('information_schema', 'pg_catalog', \
-     'mysql', 'performance_schema', 'sys') UNION ALL SELECT schema_name || '.' || view_name AS name \
-     FROM duckdb_views() WHERE database_name = 'duckle_src' AND NOT internal AND schema_name NOT IN \
-     ('information_schema', 'pg_catalog', 'mysql', 'performance_schema', 'sys')";
+/// listed by DuckDB, so one query serves every wire family.
+const ATTACHED_TABLES: &str = concat!(
+    "SELECT schema_name || '.' || table_name AS name FROM duckdb_tables() \
+     WHERE database_name = 'duckle_src' AND schema_name NOT IN ",
+    system_schemas!(),
+    " UNION ALL SELECT schema_name || '.' || view_name AS name \
+     FROM duckdb_views() WHERE database_name = 'duckle_src' AND NOT internal AND schema_name NOT IN ",
+    system_schemas!()
+);
+
+/// #413: the same, a row each with its schema, name and kind, for Browse.
+const ATTACHED_TABLE_ROWS: &str = concat!(
+    "SELECT schema_name AS schema, table_name AS name, 'table' AS kind FROM duckdb_tables() \
+     WHERE database_name = 'duckle_src' AND schema_name NOT IN ",
+    system_schemas!(),
+    " UNION ALL SELECT schema_name, view_name, 'view' FROM duckdb_views() \
+     WHERE database_name = 'duckle_src' AND NOT internal AND schema_name NOT IN ",
+    system_schemas!()
+);
+
+/// #413: and through SQL Server's own catalog, for the TDS driver sources.
+const TDS_TABLE_ROWS: &str = "SELECT TABLE_SCHEMA AS [schema], TABLE_NAME AS name, \
+     CASE WHEN TABLE_TYPE = 'VIEW' THEN 'view' ELSE 'table' END AS kind FROM INFORMATION_SCHEMA.TABLES";
+
+/// Tables and views Browse lists at most; past this it says there are more.
+const MAX_TABLES: usize = 5000;
+
+/// How Browse lists a source's tables.
+#[derive(Debug, PartialEq)]
+enum Listing {
+    /// Mounted as `duckle_src` by the source's own prelude.
+    Attached,
+    /// Through the source's TDS driver.
+    Tds,
+    /// A SQLite file, which a node reads with `sqlite_scan`, mounted read-only here.
+    SqliteFile,
+}
+
+fn listing(component: &str) -> Option<Listing> {
+    match component.strip_prefix("src.")? {
+        "sqlserver" | "synapse" => Some(Listing::Tds),
+        "sqlite" => Some(Listing::SqliteFile),
+        "duckdb" | "ducklake" => Some(Listing::Attached),
+        f if plan::is_attach_relational_format(f) => Some(Listing::Attached),
+        _ => None,
+    }
+}
 
 /// The kinds a test exists for: the ones nodes reference whose connection a
 /// test can reach the way a run does.
@@ -153,33 +223,92 @@ impl DuckdbEngine {
         }
     }
 
+    /// #413: the tables and views a source node's connection can see, for the
+    /// Browse button next to its table name. `props` are the node's own, a saved
+    /// connection already merged in, and they reach the server the way a run's do.
+    pub fn source_tables(&self, component: &str, props: &JsonValue) -> SourceTables {
+        let Some(how) = listing(component) else {
+            return no_tables(format!("Browsing tables is not supported for {component}: it has no catalog to list."));
+        };
+        let format = component.trim_start_matches("src.");
+        let mut props = props.clone();
+        resolve_placeholders(component, &mut props);
+        // What the node reads now has no say in what is listed: its own table or
+        // SQL would be read instead of the catalog, and a pushdown would send the
+        // catalog query to the server, which has no DuckDB catalog to answer it.
+        if let Some(o) = props.as_object_mut() {
+            for k in ["tableName", "schemaName", "schema", "sql", "query", "mode", "pushdown"] {
+                o.remove(k);
+            }
+        }
+        // A DuckDB file's custom query is `sql`, where every other mounted source
+        // also takes `query`, which is the one the probe sets.
+        if format == "duckdb" {
+            props["sql"] = json!(ATTACHED_TABLE_ROWS);
+        }
+        let secrets = secret_values(&props);
+        let rows = match how {
+            Listing::Attached => self.probe_rows(format, &props, ATTACHED_TABLE_ROWS, MAX_TABLES + 1),
+            Listing::Tds => self.probe_rows(format, &props, TDS_TABLE_ROWS, MAX_TABLES + 1),
+            Listing::SqliteFile => self.sqlite_table_rows(&props, MAX_TABLES + 1),
+        };
+        match rows {
+            Ok(rows) => tables_found(&rows),
+            Err(e) => no_tables(blank(&e.to_string(), &secrets)),
+        }
+    }
+
+    /// A SQLite file's tables and views: mounted read-only, as nothing else mounts it.
+    fn sqlite_table_rows(&self, props: &JsonValue, limit: usize) -> Result<Vec<JsonValue>, EngineError> {
+        let db = props
+            .get("database")
+            .and_then(JsonValue::as_str)
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+            .ok_or_else(|| EngineError::Config("Set the database file first: Browse lists the tables in it.".into()))?;
+        self.run_last_rows(
+            None,
+            &format!(
+                "{}{}ATTACH '{}' AS duckle_src (TYPE sqlite, READ_ONLY); SELECT * FROM ({}) LIMIT {};",
+                self.source_prelude("sqlite", props),
+                crate::policy::duckdb_extension_prelude("sqlite", false),
+                sql_escape(db),
+                ATTACHED_TABLE_ROWS,
+                limit
+            ),
+        )
+    }
+
     /// Run `query` through `src.<format>` as a node would, and return the `name`
     /// column (or the first column) of at most `MAX_OBJECTS + 1` rows.
     fn probe_names(&self, format: &str, props: &JsonValue, query: &str) -> Result<Vec<String>, EngineError> {
+        Ok(self
+            .probe_rows(format, props, query, MAX_OBJECTS + 1)?
+            .iter()
+            .filter_map(first_text)
+            .collect())
+    }
+
+    /// Run `query` through `src.<format>` as a node would: at most `limit` rows.
+    fn probe_rows(&self, format: &str, props: &JsonValue, query: &str, limit: usize) -> Result<Vec<JsonValue>, EngineError> {
         let mut props = props.clone();
         props["query"] = json!(query);
-        let rows = match plan::source_select_for_format(format, &props) {
+        match plan::source_select_for_format(format, &props) {
             Some(select) => self.run_last_rows(
                 None,
-                &format!(
-                    "{}SELECT * FROM {} LIMIT {};",
-                    self.source_prelude(format, &props),
-                    select,
-                    MAX_OBJECTS + 1
-                ),
-            )?,
+                &format!("{}SELECT * FROM {} LIMIT {};", self.source_prelude(format, &props), select, limit),
+            ),
             None => {
-                let out = self.run_driver_probe(format, &props, MAX_OBJECTS + 1)?;
+                let out = self.run_driver_probe(format, &props, limit)?;
                 let path = out.to_string_lossy().replace('\\', "/");
                 let rows = self.run_rows(
                     None,
-                    &format!("SELECT * FROM read_parquet('{}') LIMIT {};", sql_escape(&path), MAX_OBJECTS + 1),
+                    &format!("SELECT * FROM read_parquet('{}') LIMIT {};", sql_escape(&path), limit),
                 );
                 let _ = std::fs::remove_file(&out);
-                rows?
+                rows
             }
-        };
-        Ok(rows.iter().filter_map(first_text).collect())
+        }
     }
 }
 
@@ -274,6 +403,34 @@ fn failed(message: String) -> ConnectionTest {
     ConnectionTest { ok: false, message, objects: Vec::new(), more: false }
 }
 
+fn no_tables(message: String) -> SourceTables {
+    SourceTables { ok: false, message, tables: Vec::new(), more: false }
+}
+
+/// Browse's answer from rows of `schema`, `name` and `kind`: sorted by schema and
+/// then name, cut to `MAX_TABLES` with `more` set when there were more than that.
+fn tables_found(rows: &[JsonValue]) -> SourceTables {
+    let text = |r: &JsonValue, k: &str| r.get(k).and_then(JsonValue::as_str).unwrap_or("").to_string();
+    let mut tables: Vec<SourceTable> = rows
+        .iter()
+        .filter_map(|r| {
+            let name = text(r, "name");
+            (!name.is_empty()).then(|| SourceTable { schema: text(r, "schema"), name, view: text(r, "kind") == "view" })
+        })
+        .collect();
+    tables.sort_by(|a, b| (&a.schema, &a.name).cmp(&(&b.schema, &b.name)));
+    let more = tables.len() > MAX_TABLES;
+    tables.truncate(MAX_TABLES);
+    let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    let views = tables.iter().filter(|t| t.view).count();
+    let message = match (tables.len(), more) {
+        (0, _) => "No tables or views found. Check the database (and schema) the connection opens.".into(),
+        (n, true) => format!("More than {MAX_TABLES} tables and views; the first {n} are listed."),
+        (n, false) => format!("{} and {}.", count(n - views, "table"), count(views, "view")),
+    };
+    SourceTables { ok: true, message, tables, more }
+}
+
 /// A connected result listing `names`: sorted, and cut to `MAX_OBJECTS` with
 /// `more` set when there were more than that.
 fn found(mut names: Vec<String>, noun: &str, place: &str) -> ConnectionTest {
@@ -345,6 +502,58 @@ mod tests {
             "could not connect: host=h user=u password=*** key ***"
         );
         assert_eq!(secrets.len(), 2, "the access key id is not a secret, and 'x' is too short: {secrets:?}");
+    }
+
+    /// #413: the listing is sorted by schema and then name, a nameless row is
+    /// dropped, and the message counts tables and views apart.
+    #[test]
+    fn tables_found_sorts_counts_and_cuts() {
+        let rows = vec![
+            json!({ "schema": "sales", "name": "orders", "kind": "table" }),
+            json!({ "schema": "main", "name": "top", "kind": "table" }),
+            json!({ "schema": "sales", "name": "big_orders", "kind": "view" }),
+            json!({ "schema": "x", "name": "" }),
+        ];
+        let r = tables_found(&rows);
+        let got: Vec<(&str, &str, bool)> = r.tables.iter().map(|t| (t.schema.as_str(), t.name.as_str(), t.view)).collect();
+        assert_eq!(got, vec![("main", "top", false), ("sales", "big_orders", true), ("sales", "orders", false)]);
+        assert_eq!((r.ok, r.more, r.message.as_str()), (true, false, "2 tables and 1 view."));
+        assert!(tables_found(&[]).message.starts_with("No tables or views found"));
+        let many: Vec<JsonValue> =
+            (0..=MAX_TABLES).map(|i| json!({ "schema": "s", "name": format!("t{i:05}"), "kind": "table" })).collect();
+        let r = tables_found(&many);
+        assert!(r.more && r.tables.len() == MAX_TABLES, "{}", r.message);
+        assert!(r.message.starts_with("More than 5000"), "{}", r.message);
+    }
+
+    /// Browse lists what has a catalog, and says so for what has none.
+    #[test]
+    fn browse_knows_which_sources_have_a_catalog() {
+        assert_eq!(listing("src.postgres"), Some(Listing::Attached));
+        assert_eq!(listing("src.mysql"), Some(Listing::Attached));
+        assert_eq!(listing("src.duckdb"), Some(Listing::Attached));
+        assert_eq!(listing("src.sqlserver"), Some(Listing::Tds));
+        assert_eq!(listing("src.synapse"), Some(Listing::Tds));
+        assert_eq!(listing("src.sqlite"), Some(Listing::SqliteFile));
+        assert_eq!(listing("src.csv"), None);
+        assert_eq!(listing("snk.postgres"), None);
+        let engine = DuckdbEngine::new("no-duckdb-needed".into());
+        let r = engine.source_tables("src.rest", &json!({ "url": "https://example.com" }));
+        assert!(!r.ok && r.message.contains("src.rest"), "{}", r.message);
+    }
+
+    /// The connection test's query, now built from the shared list of system
+    /// schemas, is the query it always was.
+    #[test]
+    fn the_connection_tests_query_is_unchanged() {
+        assert_eq!(
+            ATTACHED_TABLES,
+            "SELECT schema_name || '.' || table_name AS name FROM duckdb_tables() WHERE database_name = \
+             'duckle_src' AND schema_name NOT IN ('information_schema', 'pg_catalog', 'mysql', \
+             'performance_schema', 'sys') UNION ALL SELECT schema_name || '.' || view_name AS name FROM \
+             duckdb_views() WHERE database_name = 'duckle_src' AND NOT internal AND schema_name NOT IN \
+             ('information_schema', 'pg_catalog', 'mysql', 'performance_schema', 'sys')"
+        );
     }
 
     #[test]

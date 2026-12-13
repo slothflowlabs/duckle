@@ -1246,6 +1246,19 @@ fn dispatch_cmd(state: &WebState, who: &console_auth::Identity, cmd: &str, body:
             let engine = DuckdbEngine::new(state.duckdb.clone());
             respond_json(&serde_json::to_value(engine.test_connection(&payload)).unwrap_or(json!({})))
         }
+        // #413: Browse on a source node: the tables and views it can read. Its
+        // name does not start with "connection", so operator, as running the node
+        // is: the saved connection is resolved here and never sent back.
+        "source_tables" => {
+            let args: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+            let component = args.get("component").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let mut props = args.get("props").cloned().unwrap_or_else(|| json!({}));
+            if let Err(e) = duckle_secrets::resolve_connection_ref_props(&state.workspace, &component, &mut props) {
+                return respond_err("400 Bad Request", &e);
+            }
+            let engine = DuckdbEngine::new(state.duckdb.clone());
+            respond_json(&serde_json::to_value(engine.source_tables(&component, &props)).unwrap_or(json!({})))
+        }
         // Compile to per-stage SQL for the Plan tab.
         "compile_pipeline" => {
             let args: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
@@ -7132,6 +7145,37 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
         assert_eq!(body["ok"], false, "{body}");
         assert!(body["message"].as_str().unwrap_or("").contains("kafka"), "{body}");
+    }
+
+    /// #413: Browse lists a source node's tables through the node's own connection,
+    /// which is what running the node does, so an operator may: unlike Test
+    /// connection, it dials nothing the pipeline does not already dial.
+    #[test]
+    fn an_operator_can_browse_a_source_nodes_tables() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().canonicalize().unwrap();
+        let operator = {
+            let store = crate::auth_store::AuthStore::open(&ws).unwrap();
+            store.create_api_key("op", console_auth::Role::Operator, None).unwrap()
+        };
+        let state = WebState {
+            workspace: ws.clone(),
+            duckdb: std::path::PathBuf::from("duckdb"),
+            dist: ws.clone(),
+            host: "0.0.0.0".into(),
+            run_lock: Gates::new(duckle_duckdb_engine::pools::Pools::from_limits(Default::default())),
+            console: console_auth::Console::configure(&ws, "0.0.0.0", Some("s3cret")).unwrap(),
+            editor_runs: Default::default(),
+        };
+        let mut req = request("POST", "/api/cmd/source_tables", Some(&format!("Bearer {operator}")));
+        // A source with no catalog, so the answer needs no server to exist.
+        req.body = serde_json::to_vec(&serde_json::json!({ "component": "src.csv", "props": { "path": "x.csv" } })).unwrap();
+        let reply = route_web(&req, &state);
+        assert_eq!(reply.code(), 200, "{}", String::from_utf8_lossy(&reply.body));
+        let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!(body["ok"], false, "{body}");
+        assert!(body["message"].as_str().unwrap_or("").contains("src.csv"), "{body}");
+        assert!(body["tables"].as_array().is_some_and(|t| t.is_empty()), "{body}");
     }
 
     /// #314: the web editor can complete SQL, the same way the desktop does.

@@ -3779,6 +3779,14 @@ fn pg_connection_test_lists_tables_and_refuses_a_bad_password() {
         json!({ "kind": "postgres", "host": host, "port": port, "database": db, "username": user, "password": pass }),
         &format!("public.{table}"),
     );
+    // #413: Browse on a node, with pushdown on: the catalog query must stay in DuckDB.
+    assert_source_tables_list(
+        &engine,
+        "src.postgres",
+        json!({ "host": host, "port": port, "database": db, "user": user, "password": pass,
+                "schemaName": "public", "tableName": "not_this_one", "sql": "SELECT 1", "pushdown": true }),
+        ("public", &table),
+    );
 }
 
 #[test]
@@ -3806,6 +3814,14 @@ fn mysql_connection_test_lists_tables_and_refuses_a_bad_password() {
         &engine,
         json!({ "kind": "mysql", "host": host, "port": port, "database": db, "username": user, "password": pass }),
         &format!("{db}.{table}"),
+    );
+    // #413: Browse on a node, with pushdown on: the catalog query must stay in DuckDB.
+    assert_source_tables_list(
+        &engine,
+        "src.mysql",
+        json!({ "host": host, "port": port, "database": db, "user": user, "password": pass,
+                "tableName": "not_this_one", "sql": "SELECT 1", "pushdown": true }),
+        (&db, &table),
     );
 }
 
@@ -3835,6 +3851,87 @@ fn sqlserver_connection_test_lists_tables_and_refuses_a_bad_password() {
         json!({ "kind": "sqlserver", "host": host, "port": port, "database": db, "username": user, "password": pass, "trustCert": true }),
         &format!("dbo.{table}"),
     );
+    // #413: Browse on a node, through the driver.
+    assert_source_tables_list(
+        &engine,
+        "src.sqlserver",
+        json!({ "host": host, "port": port, "database": db, "user": user, "password": pass, "trustCert": true,
+                "schema": "dbo", "tableName": "not_this_one", "query": "SELECT 1 AS x" }),
+        ("dbo", &table),
+    );
+}
+
+/// #413: Browse on a source node lists what its connection can see, whatever the
+/// node reads now: its table, its SQL and a pushdown are set aside.
+fn assert_source_tables_list(engine: &DuckdbEngine, component: &str, props: serde_json::Value, want: (&str, &str)) {
+    let r = engine.source_tables(component, &props);
+    assert!(r.ok, "{component}: {}", r.message);
+    assert!(
+        r.tables.iter().any(|t| t.schema.eq_ignore_ascii_case(want.0) && t.name.eq_ignore_ascii_case(want.1) && !t.view),
+        "{component} should list {}.{}: {:?} ({})",
+        want.0,
+        want.1,
+        r.tables,
+        r.message
+    );
+}
+
+/// A DuckDB file's tables and views, sorted by schema and then name, with the
+/// node aimed at a table that is not there and SQL that does not parse.
+#[test]
+fn source_tables_lists_a_duckdb_files_tables_and_views() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("shop.duckdb").to_string_lossy().replace('\\', "/");
+    let made = engine.execute_pipeline(&doc(
+        json!([node("make", "code.sql", json!({ "pureSql": true, "sql": format!(
+            "ATTACH '{db}' AS w; CREATE SCHEMA w.sales; CREATE TABLE w.sales.orders AS SELECT 1 AS id; \
+             CREATE VIEW w.sales.big_orders AS SELECT * FROM w.sales.orders WHERE id > 0; \
+             CREATE TABLE w.main.top AS SELECT 2 AS id; DETACH w;") }))]),
+        json!([]),
+    ));
+    assert_eq!(made.status, "ok", "{:?}", made.error);
+    let r = engine.source_tables(
+        "src.duckdb",
+        &json!({ "database": db, "schema": "sales", "tableName": "missing", "sql": "SELECT broken FROM" }),
+    );
+    assert!(r.ok, "{}", r.message);
+    let got: Vec<(&str, &str, bool)> = r.tables.iter().map(|t| (t.schema.as_str(), t.name.as_str(), t.view)).collect();
+    assert_eq!(got, vec![("main", "top", false), ("sales", "big_orders", true), ("sales", "orders", false)]);
+    assert!(!r.more);
+}
+
+/// A SQLite file is read with sqlite_scan, not mounted, so Browse mounts it read-only.
+#[test]
+fn source_tables_lists_a_sqlite_files_tables_and_views() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("shop.sqlite").to_string_lossy().replace('\\', "/");
+    let made = engine.execute_pipeline(&doc(
+        json!([node("make", "code.sql", json!({ "pureSql": true, "loadExtensions": "sqlite", "sql": format!(
+            "ATTACH '{db}' AS s (TYPE sqlite); CREATE TABLE s.orders (id INTEGER); \
+             CREATE VIEW s.big_orders AS SELECT * FROM s.orders WHERE id > 0; DETACH s;") }))]),
+        json!([]),
+    ));
+    assert_eq!(made.status, "ok", "{:?}", made.error);
+    let r = engine.source_tables("src.sqlite", &json!({ "database": db, "tableName": "missing" }));
+    assert!(r.ok, "{}", r.message);
+    let got: Vec<(&str, &str, bool)> = r.tables.iter().map(|t| (t.schema.as_str(), t.name.as_str(), t.view)).collect();
+    assert_eq!(got, vec![("main", "big_orders", true), ("main", "orders", false)]);
+}
+
+/// A source with nothing to browse says so, and a database that cannot be
+/// opened says why rather than listing nothing.
+#[test]
+fn source_tables_says_why_it_cannot_list() {
+    let engine = engine_or_skip!();
+    let r = engine.source_tables("src.csv", &json!({ "path": "orders.csv" }));
+    assert!(!r.ok && r.message.contains("src.csv"), "{}", r.message);
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = tmp.path().join("nope.duckdb").to_string_lossy().replace('\\', "/");
+    let r = engine.source_tables("src.duckdb", &json!({ "database": missing }));
+    assert!(!r.ok && r.tables.is_empty(), "{}", r.message);
+    assert!(r.message.len() > 10, "says why: {}", r.message);
 }
 
 #[test]
