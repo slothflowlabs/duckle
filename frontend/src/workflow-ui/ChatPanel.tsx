@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Download, Loader2, Send, Sparkles, X, Workflow } from 'lucide-react';
+import { ArrowLeftRight, Download, Loader2, Send, Sparkles, X, Workflow } from 'lucide-react';
 import {
     chatExtractPipeline,
+    chatExtractReplication,
     chatSend,
     engineInstall,
     engineStatus,
@@ -19,6 +20,8 @@ import { getWorkspacePath } from '../workspace';
 type Props = {
     onClose: () => void;
     onInsertPipeline: (pipeline: unknown) => void;
+    /** Open a replication task Duckie drafted in the Replication editor, unsaved. */
+    onOpenReplication: (definition: unknown) => void;
 };
 
 type Bubble = ChatMessage & {
@@ -26,6 +29,8 @@ type Bubble = ChatMessage & {
     streaming?: boolean;
     /** Cached extracted pipeline, computed after the stream finishes. */
     pipeline?: unknown;
+    /** A replication task drafted instead of a pipeline. */
+    replication?: unknown;
 };
 
 type SetupState =
@@ -39,9 +44,10 @@ const EXAMPLE_PROMPTS = [
     'Read orders.csv, filter where status = "shipped", write to shipped.parquet',
     'Pull GitHub issues from my repo and load them into a Postgres table',
     'Embed the description column with OpenAI and dedupe near-duplicates',
+    'Replicate public.orders from Postgres to MySQL and keep it in step',
 ];
 
-export default function ChatPanel({ onClose, onInsertPipeline }: Props) {
+export default function ChatPanel({ onClose, onInsertPipeline, onOpenReplication }: Props) {
     const { t } = useTranslation();
     const [setup, setSetup] = useState<SetupState>({ phase: 'checking' });
     const [messages, setMessages] = useState<Bubble[]>([]);
@@ -148,14 +154,16 @@ export default function ChatPanel({ onClose, onInsertPipeline }: Props) {
                     const last = out[out.length - 1];
                     if (last && last.role === 'assistant' && last.streaming) {
                         out[out.length - 1] = { ...last, streaming: false };
-                        // Try to extract a pipeline once streaming finishes.
-                        void chatExtractPipeline(last.content).then(pipe => {
-                            if (pipe) {
+                        // Try to extract a pipeline once streaming finishes,
+                        // and a replication task when there is none.
+                        void chatExtractPipeline(last.content).then(async pipe => {
+                            const replication = pipe ? null : await chatExtractReplication(last.content);
+                            if (pipe || replication) {
                                 setMessages(c => {
                                     const o2 = c.slice();
                                     const t = o2[o2.length - 1];
                                     if (t && t.role === 'assistant') {
-                                        o2[o2.length - 1] = { ...t, pipeline: pipe };
+                                        o2[o2.length - 1] = pipe ? { ...t, pipeline: pipe } : { ...t, replication };
                                     }
                                     return o2;
                                 });
@@ -310,6 +318,15 @@ export default function ChatPanel({ onClose, onInsertPipeline }: Props) {
                                             onClick={() => onInsertPipeline(m.pipeline)}
                                         >
                                             <Workflow size={12} /> {t('chat.insertIntoCanvas')}
+                                        </button>
+                                    ) : null}
+                                    {m.replication ? (
+                                        <button
+                                            type="button"
+                                            className="chat-bubble-insert"
+                                            onClick={() => onOpenReplication(m.replication)}
+                                        >
+                                            <ArrowLeftRight size={12} /> {t('chat.openInReplication')}
                                         </button>
                                     ) : null}
                                 </div>

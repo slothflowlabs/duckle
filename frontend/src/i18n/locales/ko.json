@@ -130,6 +130,7 @@
     "emptyTitle": "파이프라인을 설명해 주세요",
     "emptyHint": "어시스턴트가 클릭 한 번으로 캔버스에 넣을 수 있는 Duckle 파이프라인을 만들어 줍니다.",
     "insertIntoCanvas": "캔버스에 삽입",
+    "openInReplication": "Replication에서 열기",
     "thinking": "생각 중...",
     "placeholder": "필요한 내용을 설명해 주세요...",
     "sendAria": "보내기",

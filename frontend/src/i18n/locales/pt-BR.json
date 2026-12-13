@@ -130,6 +130,7 @@
     "emptyTitle": "Descrever um pipeline",
     "emptyHint": "O assistente gera um pipeline Duckle que você pode clicar para inserir na tela.",
     "insertIntoCanvas": "Inserir na tela",
+    "openInReplication": "Abrir em Replication",
     "thinking": "Pensar",
     "placeholder": "Descreva o que precisa ser feito",
     "sendAria": "Enviar",

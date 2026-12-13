@@ -130,6 +130,7 @@
     "emptyTitle": "Beskriv en pipeline",
     "emptyHint": "Assistenten sender ut en Duckle-pipeline som du kan klikke for å sette inn i lerretet.",
     "insertIntoCanvas": "Sett inn i lerretet",
+    "openInReplication": "Åpne i Replication",
     "thinking": "Tenker...",
     "placeholder": "Beskriv hva du trenger...",
     "sendAria": "Sende",

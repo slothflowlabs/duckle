@@ -130,6 +130,7 @@
     "emptyTitle": "Kuvaile putkistoa",
     "emptyHint": "Assistentti tulostaa Duckle-putken, jonka voit lisätä kankaalle napsauttamalla.",
     "insertIntoCanvas": "Aseta kankaalle",
+    "openInReplication": "Avaa näkymässä Replication",
     "thinking": "Ajattelu...",
     "placeholder": "Kuvaile mitä tarvitset...",
     "sendAria": "Lähetä",

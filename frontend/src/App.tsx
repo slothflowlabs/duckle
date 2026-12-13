@@ -2680,6 +2680,8 @@ export default function App() {
     const [showCatalog, setShowCatalog] = useState(false);
     const [showPlans, setShowPlans] = useState(false);
     const [showReplication, setShowReplication] = useState(false);
+    /** A task Duckie drafted, opened in the Replication editor until saved or closed. */
+    const [replicationDraft, setReplicationDraft] = useState<unknown>(null);
     const [deployModalPipelineId, setDeployModalPipelineId] = useState<string | null>(null);
 
     const openJobIds = useMemo(() => new Set(jobs.map(j => j.id)), [jobs]);
@@ -2968,7 +2970,10 @@ export default function App() {
                         ),
                     openSchedules: () => handleSchedulePipeline(activeJobId),
                     openPlans: () => setShowPlans(true),
-                    openReplication: () => setShowReplication(true),
+                    openReplication: () => {
+                        setReplicationDraft(null);
+                        setShowReplication(true);
+                    },
                     openBuild: () => handleBuildPipeline(activeJobId),
                     openLineage: () => setShowLineage(true),
                     openTrust: () => setShowTrust(true),
@@ -3156,6 +3161,10 @@ export default function App() {
                 <ChatPanel
                     onClose={() => setShowChatPanel(false)}
                     onInsertPipeline={handleInsertAiPipeline}
+                    onOpenReplication={definition => {
+                        setReplicationDraft(definition);
+                        setShowReplication(true);
+                    }}
                 />
             ) : null}
 
@@ -3347,7 +3356,14 @@ export default function App() {
                 />
             ) : null}
             {showReplication ? (
-                <ReplicationModal workspacePath={workspacePathState} onClose={() => setShowReplication(false)} />
+                <ReplicationModal
+                    workspacePath={workspacePathState}
+                    draft={replicationDraft}
+                    onClose={() => {
+                        setShowReplication(false);
+                        setReplicationDraft(null);
+                    }}
+                />
             ) : null}
             {showMcpModal ? <McpModal onClose={() => setShowMcpModal(false)} /> : null}
             {showSettings ? (

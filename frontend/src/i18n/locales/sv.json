@@ -85,6 +85,7 @@
     "emptyTitle": "Beskriv en pipeline",
     "emptyHint": "Assistenten matar ut en Duckle-pipeline som du kan klicka på för att infoga i duken.",
     "insertIntoCanvas": "Infoga i arbetsytan",
+    "openInReplication": "Öppna i Replication",
     "thinking": "Tänkande",
     "placeholder": "Beskriv vad du behöver...",
     "sendAria": "Skicka",

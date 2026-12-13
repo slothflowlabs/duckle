@@ -85,6 +85,7 @@
     "emptyTitle": "Ismertess egy folyamatot",
     "emptyHint": "Az asszisztens kiad egy Duckle-folyamatot, amelyre kattintva beillesztheti a vászonba.",
     "insertIntoCanvas": "Beszúrás a vászonba",
+    "openInReplication": "Megnyitás a Replication nézetben",
     "thinking": "Gondolkodom...",
     "placeholder": "Írd le, mire van szükséged...",
     "sendAria": "Elküldés",

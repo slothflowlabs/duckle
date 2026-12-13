@@ -130,6 +130,7 @@
     "emptyTitle": "Конвейерийг тайлбарла",
     "emptyHint": "Туслах нь зотон дотор оруулахын тулд товшиж болох Duckle конвейерийг гаргадаг.",
     "insertIntoCanvas": "Зурагт оруулах",
+    "openInReplication": "Replication хэсэгт нээх",
     "thinking": "Бодож байна...",
     "placeholder": "Танд хэрэгтэй зүйлээ тодорхойл...",
     "sendAria": "Илгээх",

@@ -130,6 +130,7 @@
     "emptyTitle": "একটি পাইপলাইন বর্ণনা করুন",
     "emptyHint": "সহকারী একটি Duckle পাইপলাইন তৈরি করে, যা ক্লিক করে ক্যানভাসে বসাতে পারবেন।",
     "insertIntoCanvas": "ক্যানভাসে বসান",
+    "openInReplication": "Replication-এ খুলুন",
     "thinking": "ভাবছে...",
     "placeholder": "আপনার কী দরকার লিখুন...",
     "sendAria": "পাঠান",

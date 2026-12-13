@@ -130,6 +130,7 @@
     "emptyTitle": "Опишете конвейер",
     "emptyHint": "Асистентът извежда конвейер на Duckle, който можете да щракнете, за да вмъкнете в платното.",
     "insertIntoCanvas": "Insert into canvas",
+    "openInReplication": "Отвори в Replication",
     "thinking": "мислене...",
     "placeholder": "Опишете какво ви трябва...",
     "sendAria": "Изпратете",

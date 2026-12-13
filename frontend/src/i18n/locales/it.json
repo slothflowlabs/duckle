@@ -85,6 +85,7 @@
     "emptyTitle": "Descrivere una pipeline",
     "emptyHint": "L'assistente emette una pipeline Duckle che puoi cliccare per inserire nella tela.",
     "insertIntoCanvas": "Inserisci nella tela",
+    "openInReplication": "Apri in Replication",
     "thinking": "Sto pensando...",
     "placeholder": "Descrivi di cosa hai bisogno...",
     "sendAria": "<g id=\"9770\">Spedisci</g>:",

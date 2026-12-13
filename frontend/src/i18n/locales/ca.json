@@ -130,6 +130,7 @@
     "emptyTitle": "Descriu una canalització",
     "emptyHint": "L'assistent genera una canalització Duckle que podeu fer clic per inserir-la al llenç.",
     "insertIntoCanvas": "Insereix al llenç",
+    "openInReplication": "Obre a Replication",
     "thinking": "Pensant...",
     "placeholder": "Descriu el que necessites...",
     "sendAria": "Enviar",

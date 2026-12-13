@@ -284,6 +284,7 @@ pub fn run() {
             chat_send,
             ai_models,
             chat_extract_pipeline,
+            chat_extract_replication,
             workspace_git_status,
             workspace_git_init,
             workspace_git_commit,
@@ -1701,6 +1702,13 @@ async fn chat_send(
 #[tauri::command]
 fn chat_extract_pipeline(text: String) -> Result<JsonValue, String> {
     llama_chat::extract_pipeline(&text)
+}
+
+/// A replication task Duckie drafted in its reply, for the Replication editor
+/// to open unsaved.
+#[tauri::command]
+fn chat_extract_replication(text: String) -> Result<JsonValue, String> {
+    llama_chat::extract_replication(&text)
 }
 
 // ---- In-app Git integration -------------------------------------------

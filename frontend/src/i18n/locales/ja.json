@@ -130,6 +130,7 @@
     "emptyTitle": "パイプラインを説明してください",
     "emptyHint": "アシスタントが Duckle のパイプラインを出力し、クリックでキャンバスに挿入できます。",
     "insertIntoCanvas": "キャンバスに挿入",
+    "openInReplication": "Replication で開く",
     "thinking": "考え中...",
     "placeholder": "必要なことを説明してください...",
     "sendAria": "送信",

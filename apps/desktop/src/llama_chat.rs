@@ -78,6 +78,62 @@ Worked example - "retrieve the top 10 customers by sales amount, highest first":
 Connect sources to transforms to sinks via main edges. Keep IDs short (s1, t1, k1). If the user is just chatting, reply conversationally without JSON.
 "#;
 
+/// The system prompt for a conversation about Duckle Replication: a task
+/// definition instead of a pipeline. A prompt of its own, chosen by
+/// `system_prompt_for`, so neither eats into the other's share of the bundled
+/// model's 2048-token context.
+pub const REPLICATION_PROMPT: &str = r#"You are Duckie, the AI assistant inside Duckle. The user wants Duckle Replication: tables copied from a PostgreSQL database and then kept in step with it, change by change, in other databases. Output ONE replication task inside a ```json fenced code block, then a one-sentence summary.
+
+Worked example - "keep orders and customers from our Postgres in step with the EU Postgres and a MySQL copy":
+```json
+{
+  "name": "orders-eu",
+  "source": { "componentId": "src.postgres", "properties": { "connectionRef": "pg-main" }, "tables": ["public.orders", "public.customers"] },
+  "targets": [
+    { "name": "eu", "componentId": "snk.postgres", "properties": { "connectionRef": "pg-eu" } },
+    { "name": "reporting", "componentId": "snk.mysql", "properties": { "connectionRef": "mysql-reporting" } }
+  ]
+}
+```
+
+Rules:
+- "name" and each target's "name": lowercase letters, digits and dashes.
+- The source is always src.postgres. "tables" lists every table the user names as schema.table, in public when no schema is given.
+- One target per destination. Its componentId is one of: snk.postgres, snk.mysql, snk.sqlserver, snk.duckdb, snk.sqlite.
+- A database server is named by "connectionRef", its saved connection. A snk.duckdb or snk.sqlite target names its file instead: { "database": "replica.duckdb" }.
+- Never write a password: the saved connection holds it.
+- Add "mode": "history" to a target only when the user wants every change kept as a row of its own.
+
+If the user is just chatting, reply conversationally without JSON.
+"#;
+
+/// Words that ask for tables kept in step rather than for a pipeline.
+const REPLICATION_ASKS: &[&str] = &["replicat", "in sync", "in step", "mirror"];
+
+/// The system prompt for the conversation so far: the replication one when the
+/// latest request asks for tables to be replicated, mirrored or kept in sync,
+/// or follows a replication draft without asking for a pipeline instead; the
+/// pipeline one otherwise.
+pub fn system_prompt_for(history: &[ChatMessage]) -> &'static str {
+    let Some(at) = history.iter().rposition(|m| m.role == "user") else {
+        return SYSTEM_PROMPT;
+    };
+    let asked = history[at].content.to_lowercase();
+    if asked.contains("pipeline") {
+        return SYSTEM_PROMPT;
+    }
+    let follows_a_draft = history[..at]
+        .iter()
+        .rev()
+        .find(|m| m.role == "assistant")
+        .is_some_and(|m| extract_replication(&m.content).is_ok());
+    if follows_a_draft || REPLICATION_ASKS.iter().any(|w| asked.contains(w)) {
+        REPLICATION_PROMPT
+    } else {
+        SYSTEM_PROMPT
+    }
+}
+
 /// llama-server is a separate process; we manage its lifecycle here.
 pub struct LlamaServer {
     child: Child,
@@ -367,7 +423,7 @@ pub fn chat_stream<F: FnMut(ChatEvent)>(
     let mut messages: Vec<serde_json::Value> = Vec::with_capacity(history.len() + 1);
     messages.push(serde_json::json!({
         "role": "system",
-        "content": SYSTEM_PROMPT,
+        "content": system_prompt_for(history),
     }));
     for m in history {
         messages.push(serde_json::json!({
@@ -456,6 +512,32 @@ pub fn chat_stream<F: FnMut(ChatEvent)>(
 /// as { nodes, edges }. Returns Err if no JSON block, parse fails,
 /// or the shape doesn't match.
 pub fn extract_pipeline(assistant_text: &str) -> Result<serde_json::Value, String> {
+    let parsed = fenced_json(assistant_text)?;
+    // Minimum shape check - nodes must be an array.
+    if !parsed.get("nodes").map(|v| v.is_array()).unwrap_or(false) {
+        return Err("pipeline JSON missing `nodes` array".into());
+    }
+    Ok(parsed)
+}
+
+/// Pull a replication task definition out of an assistant message: the first
+/// fenced code block, when it has a source and targets and reads as a task.
+/// It goes to the Replication editor as written, so whoever saves it sees
+/// exactly what the model proposed.
+pub fn extract_replication(assistant_text: &str) -> Result<serde_json::Value, String> {
+    let parsed = fenced_json(assistant_text)?;
+    let source = parsed.get("source").is_some_and(|v| v.is_object());
+    let targets = parsed.get("targets").is_some_and(|v| v.is_array());
+    if !source || !targets {
+        return Err("replication JSON missing `source` or `targets`".into());
+    }
+    serde_json::from_value::<duckle_duckdb_engine::replication::task::Task>(parsed.clone())
+        .map_err(|e| format!("not a replication task: {e}"))?;
+    Ok(parsed)
+}
+
+/// The first fenced code block in a message, parsed as JSON.
+fn fenced_json(assistant_text: &str) -> Result<serde_json::Value, String> {
     // Find the first ```json ... ``` block.
     let lower = assistant_text.to_ascii_lowercase();
     let start = lower
@@ -473,18 +555,91 @@ pub fn extract_pipeline(assistant_text: &str) -> Result<serde_json::Value, Strin
         .find("```")
         .ok_or_else(|| "unterminated code block".to_string())?;
     let body = &body_after[..end];
-    let parsed: serde_json::Value = serde_json::from_str(body.trim())
-        .map_err(|e| format!("JSON parse: {}", e))?;
-    // Minimum shape check - nodes must be an array.
-    if !parsed.get("nodes").map(|v| v.is_array()).unwrap_or(false) {
-        return Err("pipeline JSON missing `nodes` array".into());
-    }
-    Ok(parsed)
+    serde_json::from_str(body.trim()).map_err(|e| format!("JSON parse: {}", e))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use duckle_duckdb_engine::replication::task::{self as replication, Severity};
+
+    fn said(role: &str, content: &str) -> ChatMessage {
+        ChatMessage { role: role.into(), content: content.into() }
+    }
+
+    const DRAFT: &str = "```json\n{\"name\":\"orders-eu\",\"source\":{\"componentId\":\"src.postgres\",\"tables\":[\"public.orders\"]},\"targets\":[{\"name\":\"eu\",\"componentId\":\"snk.mysql\"}]}\n```";
+
+    /// What the replication prompt shows the model is a task that saves without
+    /// an error, so the model is never taught a shape the editor refuses.
+    #[test]
+    fn the_replication_prompts_example_is_a_task_that_validates() {
+        let at = REPLICATION_PROMPT.find("```json\n").expect("the prompt shows an example");
+        let example = extract_replication(&REPLICATION_PROMPT[at..]).expect("the example is a task");
+        let task: replication::Task = serde_json::from_value(example).unwrap();
+        let errors: Vec<_> = replication::validate(&task).into_iter().filter(|i| i.severity == Severity::Error).collect();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn a_replication_draft_is_taken_and_a_pipeline_is_not() {
+        let reply = "Here it is:\n\n```json\n{\"name\":\"orders-eu\",\"source\":{\"componentId\":\"src.postgres\",\"properties\":{\"connectionRef\":\"pg\"},\"tables\":[\"public.orders\"]},\"targets\":[{\"name\":\"eu\",\"componentId\":\"snk.mysql\",\"properties\":{\"connectionRef\":\"my\"}}]}\n```\nIt keeps orders in step.";
+        let task = extract_replication(reply).expect("a task");
+        assert_eq!(task["targets"][0]["componentId"], "snk.mysql");
+        assert!(extract_pipeline(reply).is_err(), "a task is not a pipeline");
+        assert!(extract_replication("```json\n{\"nodes\":[{\"id\":\"a\"}],\"edges\":[]}\n```").is_err(), "a pipeline is not a task");
+        // Shaped like a task but not one: tables is a list.
+        let wrong = "```json\n{\"name\":\"x\",\"source\":{\"componentId\":\"src.postgres\",\"tables\":\"orders\"},\"targets\":[]}\n```";
+        assert!(extract_replication(wrong).is_err());
+        assert!(extract_replication("just chatting").is_err());
+    }
+
+    /// A request to keep tables in step gets the replication prompt, a follow-up
+    /// to a draft stays with it, and everything else keeps the pipeline prompt.
+    #[test]
+    fn the_prompt_follows_what_was_asked() {
+        let pick = |h: &[ChatMessage]| if system_prompt_for(h) == REPLICATION_PROMPT { "replication" } else { "pipeline" };
+        assert_eq!(pick(&[said("user", "Replicate public.orders from Postgres to MySQL")]), "replication");
+        assert_eq!(pick(&[said("user", "keep the orders table in sync with the EU database")]), "replication");
+        assert_eq!(pick(&[said("user", "Mirror our Postgres tables into SQL Server")]), "replication");
+        assert_eq!(pick(&[said("user", "top 10 customers by sales from sales.csv")]), "pipeline");
+        assert_eq!(pick(&[]), "pipeline");
+        let more = [said("user", "replicate orders to mysql"), said("assistant", DRAFT), said("user", "add the customers table too")];
+        assert_eq!(pick(&more), "replication");
+        let turn = [said("user", "replicate orders to mysql"), said("assistant", DRAFT), said("user", "now a pipeline that sums sales per customer")];
+        assert_eq!(pick(&turn), "pipeline");
+    }
+
+    /// The prompt chat_stream sends is the one the conversation calls for.
+    #[test]
+    fn a_replication_request_goes_out_with_the_replication_prompt() {
+        use std::io::Write;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/chat/completions", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0u8; length];
+            reader.read_exact(&mut body).unwrap();
+            let events = "data: [DONE]\n\n";
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{events}", events.len()).unwrap();
+            String::from_utf8(body).unwrap()
+        });
+        let history = [said("user", "Replicate public.orders to MySQL")];
+        chat_stream(&url, None, "local", &history, |_| {}).unwrap();
+        let sent: serde_json::Value = serde_json::from_str(&server.join().unwrap()).unwrap();
+        assert_eq!(sent["messages"][0]["content"], REPLICATION_PROMPT);
+    }
 
     #[test]
     fn extract_pipeline_pulls_json_from_fenced_block() {

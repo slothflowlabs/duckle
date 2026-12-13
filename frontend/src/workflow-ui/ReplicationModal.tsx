@@ -27,6 +27,8 @@ import {
 type Props = {
     /** The workspace whose `replications/` folder holds the tasks. */
     workspacePath: string | null;
+    /** A definition Duckie drafted: opened in the editor, unsaved. */
+    draft?: unknown;
     onClose: () => void;
 };
 
@@ -101,7 +103,7 @@ function standing(s: ReplicationStatus): { label: string; tone: 'ok' | 'warn' | 
     return { label: 'Stopped', tone: 'idle' };
 }
 
-export default function ReplicationModal({ workspacePath, onClose }: Props) {
+export default function ReplicationModal({ workspacePath, draft, onClose }: Props) {
     const [tasks, setTasks] = useState<ReplicationStatus[]>([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
@@ -111,8 +113,17 @@ export default function ReplicationModal({ workspacePath, onClose }: Props) {
     const [outcome, setOutcome] = useState<{ task: string; result: Outcome } | null>(null);
     const [armed, setArmed] = useState<string | null>(null);
     const [keepDefinition, setKeepDefinition] = useState(false);
-    const [editing, setEditing] = useState<{ title: string; text: string } | null>(null);
-    const [editMessage, setEditMessage] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+    const [editing, setEditing] = useState<{ title: string; text: string } | null>(() =>
+        draft ? { title: 'Draft from Duckie', text: JSON.stringify(draft, null, 2) } : null,
+    );
+    const [editMessage, setEditMessage] = useState<{ tone: 'ok' | 'err'; text: string } | null>(() =>
+        draft
+            ? {
+                  tone: 'ok',
+                  text: 'Duckie drafted this task. Point each connectionRef at a saved connection and check the tables, then save. Nothing runs until you start it.',
+              }
+            : null,
+    );
 
     const refresh = useCallback(async () => {
         if (!workspacePath) {

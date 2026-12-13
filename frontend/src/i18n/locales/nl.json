@@ -85,6 +85,7 @@
     "emptyTitle": "Beschrijf een pijplijn",
     "emptyHint": "De assistent maakt een Duckle-pijplijn die u kunt aanklikken om in het canvas in te voegen.",
     "insertIntoCanvas": "Invoegen in canvas",
+    "openInReplication": "Openen in Replication",
     "thinking": "Aan het denken…",
     "placeholder": "Beschrijf wat je nodig hebt...",
     "sendAria": "Versturen",

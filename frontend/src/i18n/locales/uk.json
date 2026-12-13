@@ -85,6 +85,7 @@
     "emptyTitle": "Опис конвеєра",
     "emptyHint": "Помічник виводить конвеєр Duckle, який можна натиснути, щоб вставити в полотно.",
     "insertIntoCanvas": "Вставити в полотно",
+    "openInReplication": "Відкрити в розділі Replication",
     "thinking": "Мислення...",
     "placeholder": "Опишіть, що вам потрібно...",
     "sendAria": "Надіслати",

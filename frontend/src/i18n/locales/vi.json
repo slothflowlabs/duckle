@@ -130,6 +130,7 @@
     "emptyTitle": "Mô tả một pipeline",
     "emptyHint": "Trợ lý tạo ra một pipeline Duckle mà bạn có thể nhấp để chèn vào bảng vẽ.",
     "insertIntoCanvas": "Chèn vào bảng vẽ",
+    "openInReplication": "Mở trong Replication",
     "thinking": "Đang suy nghĩ...",
     "placeholder": "Mô tả điều bạn cần...",
     "sendAria": "Gửi",

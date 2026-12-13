@@ -130,6 +130,7 @@
     "emptyTitle": "描述一个管道",
     "emptyHint": "助手会生成Duckle管道，您可点击插入到画布中。",
     "insertIntoCanvas": "插入到画布",
+    "openInReplication": "在 Replication 中打开",
     "thinking": "思考中...",
     "placeholder": "描述您的需求...",
     "sendAria": "发送",

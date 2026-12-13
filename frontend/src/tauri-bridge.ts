@@ -736,6 +736,16 @@ export async function chatExtractPipeline(text: string): Promise<unknown | null>
     }
 }
 
+/** A replication task Duckie drafted in its reply, or null when it drafted none. */
+export async function chatExtractReplication(text: string): Promise<unknown | null> {
+    if (!isTauri()) return null;
+    try {
+        return await invoke('chat_extract_replication', { text });
+    } catch {
+        return null;
+    }
+}
+
 // ---- In-app Git integration --------------------------------------------
 
 export type ChangedFile = {

@@ -130,6 +130,7 @@
     "emptyTitle": "पाइपलाइन का वर्णन करें",
     "emptyHint": "सहायक एक डकल पाइपलाइन आउटपुट करता है जिसे आप कैनवास में डालने के लिए क्लिक कर सकते हैं।",
     "insertIntoCanvas": "कैनवास में डालें",
+    "openInReplication": "Replication में खोलें",
     "thinking": "सोच में...",
     "placeholder": "बताएँ कि आपको क्या चाहिए...",
     "sendAria": "भेजें",

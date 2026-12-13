@@ -130,6 +130,7 @@
     "emptyTitle": "Describe a pipeline",
     "emptyHint": "The assistant outputs a Duckle pipeline you can click to insert into the canvas.",
     "insertIntoCanvas": "Insert into canvas",
+    "openInReplication": "Open in Replication",
     "thinking": "Thinking...",
     "placeholder": "Describe what you need...",
     "sendAria": "Send",

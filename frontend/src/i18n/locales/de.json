@@ -130,6 +130,7 @@
     "emptyTitle": "Beschreiben Sie eine Pipeline",
     "emptyHint": "Der Assistent erstellt eine Duckle-Pipeline, die Sie per Klick in die Arbeitsfläche einfügen können.",
     "insertIntoCanvas": "In die Arbeitsfläche einfügen",
+    "openInReplication": "In Replication öffnen",
     "thinking": "Denkt nach...",
     "placeholder": "Beschreiben Sie, was Sie brauchen...",
     "sendAria": "Senden",

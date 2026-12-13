@@ -130,6 +130,7 @@
     "emptyTitle": "Décrivez un pipeline",
     "emptyHint": "L'assistant produit un pipeline Duckle que vous pouvez insérer dans le canevas d'un clic.",
     "insertIntoCanvas": "Insérer dans le canevas",
+    "openInReplication": "Ouvrir dans Replication",
     "thinking": "Réflexion...",
     "placeholder": "Décrivez ce dont vous avez besoin...",
     "sendAria": "Envoyer",

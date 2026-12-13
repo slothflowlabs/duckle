@@ -85,6 +85,7 @@
     "emptyTitle": "Opisz potok",
     "emptyHint": "Asystent generuje potok Duckle, który można kliknąć, aby wstawić do płótna.",
     "insertIntoCanvas": "Wstaw do kanwy",
+    "openInReplication": "Otwórz w widoku Replication",
     "thinking": "myślenie.",
     "placeholder": "Opisz, czego potrzebujesz...",
     "sendAria": "Wyślij",

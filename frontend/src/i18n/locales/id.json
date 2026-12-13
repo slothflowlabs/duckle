@@ -85,6 +85,7 @@
     "emptyTitle": "Jelaskan pipeline",
     "emptyHint": "Asisten mengeluarkan pipeline Duckle yang dapat Anda klik untuk dimasukkan ke dalam kanvas.",
     "insertIntoCanvas": "Masukkan ke dalam kanvas",
+    "openInReplication": "Buka di Replication",
     "thinking": "Berpikir...",
     "placeholder": "Jelaskan apa yang perlu Anda lakukan",
     "sendAria": "Kirim",

@@ -130,6 +130,7 @@
     "emptyTitle": "Опишите конвейер",
     "emptyHint": "Ассистент создаёт конвейер Duckle, который можно вставить на холст одним щелчком.",
     "insertIntoCanvas": "Вставить на холст",
+    "openInReplication": "Открыть в разделе Replication",
     "thinking": "Думает...",
     "placeholder": "Опишите, что вам нужно...",
     "sendAria": "Отправить",

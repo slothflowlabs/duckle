@@ -130,6 +130,7 @@
     "emptyTitle": "描述管線",
     "emptyHint": "助手輸出Duckle管線，您可以點擊以插入到畫布中。",
     "insertIntoCanvas": "插入畫布",
+    "openInReplication": "在 Replication 中開啟",
     "thinking": "思考中......",
     "placeholder": "描述您的需求……",
     "sendAria": "發送 ",

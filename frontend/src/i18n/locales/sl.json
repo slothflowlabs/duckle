@@ -130,6 +130,7 @@
     "emptyTitle": "Describe a pipeline",
     "emptyHint": "The assistant outputs a Duckle pipeline you can click to insert into the canvas.",
     "insertIntoCanvas": "Vstavite v platno",
+    "openInReplication": "Odprite v pogledu Replication",
     "thinking": "Razmišljam ...",
     "placeholder": "Opišite, kaj potrebujete ...",
     "sendAria": "Pošlji",

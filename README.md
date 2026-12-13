@@ -2486,6 +2486,11 @@ saved value.
 Claude Code, Claude Desktop or any MCP client the same control, and
 `duckle serve` offers them at `/api/mcp` under the caller's role.
 
+**From Duckie.** Ask the desktop app's assistant to replicate tables ("Replicate
+public.orders from Postgres to MySQL and keep it in step") and it drafts a task.
+**Open in Replication** puts the draft in the Replication editor, unsaved: point
+each `connectionRef` at a saved connection, save, check and start it yourself.
+
 ### Backfill without the desktop app (`backfill`)
 
 Production deployments are headless, so replaying from an earlier point should

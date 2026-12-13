@@ -130,6 +130,7 @@
     "emptyTitle": "Describe un pipeline",
     "emptyHint": "El asistente genera un pipeline de Duckle en el que puede hacer clic para insertarlo en el lienzo.",
     "insertIntoCanvas": "Insertar en el lienzo",
+    "openInReplication": "Abrir en Replication",
     "thinking": "Pensando",
     "placeholder": "\"Describa lo que necesita\"",
     "sendAria": "Enviar",

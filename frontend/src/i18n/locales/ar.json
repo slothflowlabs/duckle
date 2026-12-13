@@ -130,6 +130,7 @@
     "emptyTitle": "وصف خط أنابيب",
     "emptyHint": "يقوم المساعد بإخراج خط أنابيب Duckle يمكنك النقر فوقه لإدراجه في اللوحة القماشية.",
     "insertIntoCanvas": "إدراج في لوحة الرسم القماشية",
+    "openInReplication": "فتح في Replication",
     "thinking": "التفكير",
     "placeholder": "صف ما تحتاجه...",
     "sendAria": "[ترجمة المصطلح: Send]",
