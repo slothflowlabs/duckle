@@ -67,8 +67,29 @@ const derived = new Map<string, Column[]>();
  */
 const problems = new Map<string, SqlDiagnostic[]>();
 
+/**
+ * The newest question asked about each node. The analysis runs off the window
+ * thread (#420), so answers arrive in the order they finished: one about SQL
+ * the author has since changed must not replace the answer about what is there.
+ */
+const newest = new Map<string, number>();
+let asked = 0;
+
 export function diagnosticsFor(nodeId: string): SqlDiagnostic[] {
     return problems.get(nodeId) ?? [];
+}
+
+/**
+ * Show `found` as a node's problems; true when what shows changed. Replaced
+ * rather than merged, and CLEARED when the node now binds: a stale error under
+ * a line the author has already fixed is worse than no error at all.
+ */
+function showProblems(nodeId: string, found: SqlDiagnostic[]): boolean {
+    const had = problems.get(nodeId) ?? [];
+    if (found.length > 0) problems.set(nodeId, found);
+    else problems.delete(nodeId);
+    return found.length !== had.length
+        || found.some((d, i) => d.message !== had[i]?.message);
 }
 
 /** What makes one derivation different from another. */
@@ -99,6 +120,8 @@ export async function deriveSchemaFromEngine(
         inputs: Array<[string, Column[]]>,
     ) => Promise<NodeAnalysis | null>,
 ): Promise<boolean> {
+    const mine = ++asked;
+    newest.set(nodeId, mine);
     const node = nodes.find(n => n.id === nodeId);
     const componentId = node?.data.componentId;
     if (!node || !componentId) return false;
@@ -121,7 +144,9 @@ export async function deriveSchemaFromEngine(
     if (inputs.length === 0 && !remoteSource) return false;
 
     const key = derivedKey(nodeId, componentId, node.data.properties, inputs.flatMap(([, c]) => c));
-    if (derived.has(key)) return false;
+    // Already answered, and an answer is kept only when the SQL bound, which
+    // comes with no problems: clear those of the SQL the author just left (#420).
+    if (derived.has(key)) return showProblems(nodeId, []);
 
     try {
         const analysis = await analyze(
@@ -130,17 +155,11 @@ export async function deriveSchemaFromEngine(
             nodeId,
             inputs.map(([id, cols]) => [id, cols] as [string, Column[]]),
         );
+        if (newest.get(nodeId) !== mine) return false;
         if (!analysis) return false;
 
         const found = analysis.diagnostics ?? [];
-        const had = problems.get(nodeId) ?? [];
-        // Replaced rather than merged, and CLEARED when the node now binds: a
-        // stale error under a line the author has already fixed is worse than
-        // no error at all.
-        if (found.length > 0) problems.set(nodeId, found);
-        else problems.delete(nodeId);
-        const changed = found.length !== had.length
-            || found.some((d, i) => d.message !== had[i]?.message);
+        const changed = showProblems(nodeId, found);
 
         const cols = analysis.columns ?? [];
         if (cols.length === 0) return changed;

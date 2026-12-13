@@ -23,7 +23,7 @@ import { gitActionRewritesFiles } from '../src/git-actions';
 import { validatePipeline } from '../src/validation';
 import { judge as judgeAudit } from './audit-gate.mjs';
 import { deriveNodeSubtitle } from '../src/node-subtitle';
-import { previewColumns, resolveOutputSchema, schemaAfterRun } from '../src/schema-resolve';
+import { deriveSchemaFromEngine, diagnosticsFor, previewColumns, resolveOutputSchema, schemaAfterRun } from '../src/schema-resolve';
 import { readAggregation } from '../src/workflow-ui/fields/types';
 import { placeTip } from '../src/tour-place';
 import { pipelinesUsingConnections } from '../src/connection-usage';
@@ -88,6 +88,7 @@ import {
     watermarkClear,
     watermarkList,
     watermarkSet,
+    type NodeAnalysis,
     type RunResult,
     type Schedule,
 } from '../src/tauri-bridge';
@@ -2725,6 +2726,60 @@ function context(name: string, vars: Record<string, string>): RepoItem {
     check('engine gate: a missing DuckDB opens the engine setup', gate(false, false) === 'engine-setup' && engineGateFor(undefined) === 'engine-setup', gate(false, false));
     // A DuckDB the user chose through DUCKLE_DUCKDB_BIN reads installed and never outdated (#373).
     check('engine gate: the pinned DuckDB, or one the user chose, opens the app', gate(true, false) === 'ready', gate(true, false));
+}
+
+// ---------------------------------------------------------------------------
+// A late answer about a node's SQL does not replace the answer about the SQL
+// that is there now.
+//
+// The analysis runs off the window thread (#420), where each keystroke held the
+// window while DuckDB bound the SQL. Its answers can now arrive in the order
+// they finished, not the order they were asked.
+// ---------------------------------------------------------------------------
+{
+    const source = node('late_src', 'src.csv', { path: 'data/orders.csv' });
+    source.data.schema = [{ name: 'id', type: 'int64' } as Column];
+    const nodes = (sql: string) => [source, node('late_sql', 'code.sql', { sql })];
+    const edges = [{ id: 'e1', source: 'late_src', target: 'late_sql', data: { connectionType: 'main' } }] as unknown as Edge[];
+    const answers: Array<(a: NodeAnalysis) => void> = [];
+    const analyze = () => new Promise<NodeAnalysis | null>(resolve => answers.push(resolve));
+    const said = (message?: string): NodeAnalysis => ({
+        nodeId: 'late_sql',
+        component: 'code.sql',
+        dialect: 'duckdb',
+        validated: true,
+        columns: message ? [] : [{ name: 'id', type: 'int64' } as Column],
+        diagnostics: message ? [{ kind: 'bind', message }] : [],
+    });
+    const typo = deriveSchemaFromEngine('late_sql', nodes('SELECT idd FROM input'), edges, analyze);
+    const fixed = deriveSchemaFromEngine('late_sql', nodes('SELECT id FROM input'), edges, analyze);
+    answers[1]?.(said());
+    await fixed;
+    answers[0]?.(said('Referenced column "idd" not found'));
+    await typo;
+    check(
+        'sql analysis: a late answer about SQL since changed does not bring its error back',
+        answers.length === 2 && diagnosticsFor('late_sql').length === 0,
+        `asked ${answers.length}, showing ${JSON.stringify(diagnosticsFor('late_sql'))}`,
+    );
+    const again = deriveSchemaFromEngine('late_sql', nodes('SELECT iddd FROM input'), edges, analyze);
+    answers[2]?.(said('Referenced column "iddd" not found'));
+    await again;
+    check(
+        'sql analysis: the answer about the SQL there now is shown',
+        diagnosticsFor('late_sql')[0]?.message === 'Referenced column "iddd" not found',
+        JSON.stringify(diagnosticsFor('late_sql')),
+    );
+    // Back to SQL that already bound: nothing is asked, and the error of the
+    // SQL just left does not stay on screen.
+    const back = deriveSchemaFromEngine('late_sql', nodes('SELECT id FROM input'), edges, analyze);
+    answers[3]?.(said());
+    await back;
+    check(
+        'sql analysis: going back to SQL that already bound clears the error of the SQL just left',
+        answers.length === 3 && diagnosticsFor('late_sql').length === 0,
+        `asked ${answers.length}, showing ${JSON.stringify(diagnosticsFor('late_sql'))}`,
+    );
 }
 
 if (failures.length) {

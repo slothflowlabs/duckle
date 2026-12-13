@@ -894,17 +894,23 @@ fn describe_node_columns(
 ///
 /// The same side-effect-free bind `describe_node_columns` does, keeping the
 /// diagnostics instead of collapsing them into one error the editor can only
-/// render as "did not resolve". Reads nothing: no file, no credential, no
-/// network.
+/// render as "did not resolve". No credential, no network; but compiling the
+/// pipeline can open local source files (a CSV source reads its header line)
+/// and the bind starts DuckDB, so it runs off the window thread. On it, each
+/// keystroke in a SQL field held the whole window for as long as that took
+/// (#420).
 #[tauri::command]
-fn analyze_node_sql(
+async fn analyze_node_sql(
     pipeline: PipelineDoc,
     node_id: String,
     inputs: Vec<(String, Vec<duckle_duckdb_engine::Column>)>,
 ) -> Result<duckle_duckdb_engine::NodeAnalysis, String> {
-    engine()?
-        .analyze_node_sql(&pipeline, &node_id, &inputs)
-        .map_err(|e| e.to_string())
+    let engine = engine()?;
+    tokio::task::spawn_blocking(move || {
+        engine.analyze_node_sql(&pipeline, &node_id, &inputs).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// #314: what could come next at a cursor position in a node's SQL.

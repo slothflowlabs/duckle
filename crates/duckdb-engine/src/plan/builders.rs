@@ -5444,13 +5444,35 @@ fn csv_header_names(props: &JsonValue) -> Option<std::collections::HashSet<Strin
             return None;
         }
     }
-    let content = std::fs::read(&path).ok()?;
-    // Strip a leading UTF-8 BOM, then decode lossily (headers are ASCII in
-    // practice; lossy keeps us from failing on a stray non-UTF-8 byte).
-    let bytes = content.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&content[..]);
-    let text = String::from_utf8_lossy(bytes);
+    let file = std::fs::File::open(&path).ok()?;
+    csv_header_names_in(std::io::BufReader::new(file), props)
+}
+
+/// The longest line DuckDB's CSV reader accepts by default (`max_line_size`).
+const CSV_MAX_LINE: u64 = 2_000_000;
+
+fn csv_header_names_in(
+    mut reader: impl std::io::BufRead,
+    props: &JsonValue,
+) -> Option<std::collections::HashSet<String>> {
+    use std::io::{BufRead, Read};
     let skip = props.get("skipLines").and_then(JsonValue::as_u64).unwrap_or(0) as usize;
-    let header_line = text.lines().nth(skip)?;
+    // Read only as far as the header line (#420): reading the whole file for
+    // it froze the editor on a large CSV each time the pipeline compiled.
+    let mut line = Vec::new();
+    for _ in 0..=skip {
+        line.clear();
+        let n = (&mut reader).take(CSV_MAX_LINE).read_until(b'\n', &mut line).ok()?;
+        // The file ends before the header, or a line runs past what DuckDB reads.
+        if n == 0 || (n as u64 == CSV_MAX_LINE && line.last() != Some(&b'\n')) {
+            return None;
+        }
+    }
+    // Strip a leading UTF-8 BOM, then decode lossily (headers are ASCII in
+    // practice; lossy keeps us from failing on a stray non-UTF-8 byte). The
+    // line ending is trimmed off with each name below.
+    let line = if skip == 0 { line.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&line) } else { &line };
+    let header_line = String::from_utf8_lossy(line);
     let delim = string_prop(props, "delimiter")
         .filter(|s| !s.is_empty())
         .and_then(|s| s.chars().next())
@@ -11940,5 +11962,61 @@ mod rest_oauth_tests {
         assert!(rest_oauth_from_props(&p, false).unwrap().is_none());
         let empty = json!({});
         assert!(rest_oauth_from_props(&empty, false).unwrap().is_none());
+    }
+}
+
+#[cfg(test)]
+mod csv_header_tests {
+    use super::csv_header_names_in;
+    use serde_json::json;
+    use std::io::{BufReader, Cursor, Read};
+
+    /// A file whose bytes end after `head`: reading past them fails, so a
+    /// header read that goes on through the rest of the file returns None.
+    struct HeadThenFail(Cursor<Vec<u8>>);
+
+    impl Read for HeadThenFail {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.read(buf)? {
+                0 => Err(std::io::Error::other("read past the header")),
+                n => Ok(n),
+            }
+        }
+    }
+
+    fn names(found: Option<std::collections::HashSet<String>>) -> Vec<String> {
+        let mut names: Vec<String> = found.expect("a header").into_iter().collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn only_the_lines_up_to_the_header_are_read() {
+        // #420: the whole file was read for one line, so a 1.5 GB CSV froze
+        // the editor every time the pipeline compiled.
+        let head = |s: &str| BufReader::new(HeadThenFail(Cursor::new(s.as_bytes().to_vec())));
+        assert_eq!(names(csv_header_names_in(head("id,name\n1,a\n"), &json!({})))[..], ["id", "name"]);
+        let skipped = csv_header_names_in(head("# exported\nid,name\n1,a\n"), &json!({ "skipLines": 1 }));
+        assert_eq!(names(skipped)[..], ["id", "name"]);
+    }
+
+    #[test]
+    fn the_header_reads_as_it_did() {
+        let read = |s: &[u8], props| csv_header_names_in(Cursor::new(s.to_vec()), &props);
+        // A BOM and CRLF endings are not part of the names.
+        assert_eq!(names(read(b"\xEF\xBB\xBFid,name\r\n1,a\r\n", json!({})))[..], ["id", "name"]);
+        // Skipped lines, a delimiter, quotes, and no newline after the header.
+        let quoted = read(b"x\ny\n\"id\";\"full name\"", json!({ "skipLines": 2, "delimiter": ";" }));
+        assert_eq!(names(quoted)[..], ["full name", "id"]);
+        // A file shorter than the lines it skips has no header.
+        assert_eq!(read(b"only\n", json!({ "skipLines": 1 })), None);
+        assert_eq!(read(b"", json!({})), None);
+    }
+
+    #[test]
+    fn a_header_longer_than_duckdbs_line_limit_is_not_read() {
+        // DuckDB refuses a line over 2,000,000 bytes, so reading on is wasted.
+        let long = format!("{}\n", "a,".repeat(1_000_001));
+        assert_eq!(csv_header_names_in(Cursor::new(long.into_bytes()), &json!({})), None);
     }
 }
