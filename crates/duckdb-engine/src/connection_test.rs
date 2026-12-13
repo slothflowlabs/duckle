@@ -95,6 +95,44 @@ const ATTACHED_TABLE_ROWS: &str = concat!(
     system_schemas!()
 );
 
+/// #413: Postgres' and MySQL's scanners list a view among the tables, so for
+/// those the server's own information_schema says which are views: the query
+/// function that reaches the server, and the query. CockroachDB and Redshift
+/// answer through the same scanner, but this is untested against either, so
+/// there a view stays unmarked rather than risk the whole listing.
+fn server_views(component: &str) -> Option<(&'static str, &'static str)> {
+    match component {
+        "src.postgres" | "src.pgvector" => Some((
+            "postgres_query",
+            "SELECT table_schema::text AS table_schema, table_name::text AS table_name FROM information_schema.views",
+        )),
+        "src.mysql" | "src.mariadb" => Some(("mysql_query", "SELECT table_schema, table_name FROM information_schema.views")),
+        _ => None,
+    }
+}
+
+/// The rows Browse lists for a source mounted as `duckle_src`: ATTACHED_TABLE_ROWS,
+/// or, where `server_views` asks the server, the same with its views marked.
+fn attached_table_rows(component: &str) -> String {
+    let Some((query_fn, views)) = server_views(component) else {
+        return ATTACHED_TABLE_ROWS.to_string();
+    };
+    format!(
+        concat!(
+            "SELECT t.schema_name AS schema, t.table_name AS name, \
+             CASE WHEN v.table_name IS NULL THEN 'table' ELSE 'view' END AS kind \
+             FROM duckdb_tables() t LEFT JOIN {}('duckle_src', '{}') v \
+             ON v.table_schema = t.schema_name AND v.table_name = t.table_name \
+             WHERE t.database_name = 'duckle_src' AND t.schema_name NOT IN ",
+            system_schemas!(),
+            " UNION ALL SELECT schema_name, view_name, 'view' FROM duckdb_views() \
+             WHERE database_name = 'duckle_src' AND NOT internal AND schema_name NOT IN ",
+            system_schemas!()
+        ),
+        query_fn, views
+    )
+}
+
 /// #413: and through SQL Server's own catalog, for the TDS driver sources.
 const TDS_TABLE_ROWS: &str = "SELECT TABLE_SCHEMA AS [schema], TABLE_NAME AS name, \
      CASE WHEN TABLE_TYPE = 'VIEW' THEN 'view' ELSE 'table' END AS kind FROM INFORMATION_SCHEMA.TABLES";
@@ -248,7 +286,7 @@ impl DuckdbEngine {
         }
         let secrets = secret_values(&props);
         let rows = match how {
-            Listing::Attached => self.probe_rows(format, &props, ATTACHED_TABLE_ROWS, MAX_TABLES + 1),
+            Listing::Attached => self.probe_rows(format, &props, &attached_table_rows(component), MAX_TABLES + 1),
             Listing::Tds => self.probe_rows(format, &props, TDS_TABLE_ROWS, MAX_TABLES + 1),
             Listing::SqliteFile => self.sqlite_table_rows(&props, MAX_TABLES + 1),
         };

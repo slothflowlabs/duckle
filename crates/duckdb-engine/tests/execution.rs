@@ -3787,6 +3787,16 @@ fn pg_connection_test_lists_tables_and_refuses_a_bad_password() {
                 "schemaName": "public", "tableName": "not_this_one", "sql": "SELECT 1", "pushdown": true }),
         ("public", &table),
     );
+    // #413: a view is marked as one, though DuckDB's scanner lists it among the tables.
+    let dsn = format!("host={host} port={port} dbname={db} user={user} password={pass}");
+    let view = format!("{table}_v");
+    run_on_server("postgres", &dsn, &pass, &format!("CREATE OR REPLACE VIEW public.{view} AS SELECT * FROM public.{table}"));
+    let listed = engine.source_tables(
+        "src.postgres",
+        &json!({ "host": host, "port": port, "database": db, "user": user, "password": pass }),
+    );
+    run_on_server("postgres", &dsn, &pass, &format!("DROP VIEW public.{view}"));
+    assert_view_marked(&listed, "public", &view, &table);
 }
 
 #[test]
@@ -3823,6 +3833,16 @@ fn mysql_connection_test_lists_tables_and_refuses_a_bad_password() {
                 "tableName": "not_this_one", "sql": "SELECT 1", "pushdown": true }),
         (&db, &table),
     );
+    // #413: a view is marked as one, though DuckDB's scanner lists it among the tables.
+    let dsn = format!("host={host} port={port} database={db} user={user} password={pass}");
+    let view = format!("{table}_v");
+    run_on_server("mysql", &dsn, &pass, &format!("CREATE OR REPLACE VIEW {view} AS SELECT * FROM {table}"));
+    let listed = engine.source_tables(
+        "src.mysql",
+        &json!({ "host": host, "port": port, "database": db, "user": user, "password": pass }),
+    );
+    run_on_server("mysql", &dsn, &pass, &format!("DROP VIEW {view}"));
+    assert_view_marked(&listed, &db, &view, &table);
 }
 
 #[test]
@@ -3874,6 +3894,38 @@ fn assert_source_tables_list(engine: &DuckdbEngine, component: &str, props: serd
         r.tables,
         r.message
     );
+}
+
+/// #413: Browse marks a view as a view and its table as a table.
+fn assert_view_marked(r: &duckle_duckdb_engine::SourceTables, schema: &str, view: &str, table: &str) {
+    assert!(r.ok, "{}", r.message);
+    let marked = |name: &str| {
+        r.tables
+            .iter()
+            .find(|t| t.schema.eq_ignore_ascii_case(schema) && t.name.eq_ignore_ascii_case(name))
+            .map(|t| t.view)
+    };
+    assert_eq!(marked(view), Some(true), "{schema}.{view} should be listed as a view: {:?}", r.tables);
+    assert_eq!(marked(table), Some(false), "{schema}.{table} should be listed as a table: {:?}", r.tables);
+}
+
+/// #413: one statement on a live server, through DuckDB's own extension for
+/// it (`postgres` or `mysql`), whose `_execute` takes one statement a call.
+fn run_on_server(ext: &str, dsn: &str, password: &str, statement: &str) {
+    let bin = std::env::var("DUCKLE_DUCKDB_BIN").expect("DUCKLE_DUCKDB_BIN set");
+    let out = std::process::Command::new(&bin)
+        .env("DUCKDB_AGENT_MODE", "0")
+        .args([":memory:", "-c"])
+        .arg(format!(
+            "LOAD {ext}; ATTACH '{}' AS d (TYPE {ext}); CALL {ext}_execute('d', '{}');",
+            dsn.replace('\'', "''"),
+            statement.replace('\'', "''")
+        ))
+        .output()
+        .expect("duckdb runs");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let err = if password.is_empty() { err.to_string() } else { err.replace(password, "***") };
+    assert!(out.status.success(), "{statement}: {err}");
 }
 
 /// A DuckDB file's tables and views, sorted by schema and then name, with the
