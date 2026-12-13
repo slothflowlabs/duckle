@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+    ArrowLeftRight,
     Cloud,
     CircleStop,
     Cpu,
@@ -35,9 +36,11 @@ import {
     type CrewAgent,
     type StageId,
     type SwarmEvent,
+    type SwarmKind,
     type SwarmState,
 } from './swarm-state';
 import { swarmRun, swarmStatus, swarmStop, type SwarmProvider, type SwarmStatus } from './swarm-api';
+import { replicationList } from '../tauri-bridge';
 import { isWebBackend } from '../web-fs';
 import './swarm.css';
 
@@ -99,6 +102,12 @@ const EXAMPLES = [
     'Units and revenue per category per month, orders joined to products.',
 ];
 
+const REPLICATION_EXAMPLES = [
+    'Keep public.orders and public.customers in step with the EU reporting database.',
+    'Mirror the sales tables of the production database into a DuckDB file for analysis.',
+    'Keep every change to public.accounts as history in the warehouse.',
+];
+
 type Prefs = { source: Source; models: Partial<Record<Source, string>>; baseUrl: string };
 
 const PREFS_KEY = 'duckle.swarm.model.v2';
@@ -152,6 +161,7 @@ export default function SwarmPanel({
     onPipeline,
     onRun,
     onLive,
+    onReplication,
 }: {
     workspacePath: string | null;
     onClose: () => void;
@@ -161,10 +171,16 @@ export default function SwarmPanel({
     onRun: (id: string, status: string, durationMs: number, nodes: SwarmRunNodes) => void;
     /** Whether a swarm is running, for the canvas's live styling. */
     onLive: (live: boolean) => void;
+    /** Open a replication task the swarm worked on. */
+    onReplication: (task: string) => void;
 }) {
     const [state, setState] = useState<SwarmState>(initialSwarmState);
     const [tab, setTab] = useState<Tab>('mission');
     const [goal, setGoal] = useState('');
+    const [kind, setKind] = useState<SwarmKind>('pipeline');
+    /** The replication task to work on; '' for a new one. */
+    const [task, setTask] = useState('');
+    const [tasks, setTasks] = useState<string[]>([]);
     const [crew, setCrew] = useState<CrewAgent[]>(() => load(CREW_KEY, DEFAULT_CREW, isCrew));
     const [prefs, setPrefs] = useState<Prefs>(() =>
         load(PREFS_KEY, { source: 'claude-account', models: {}, baseUrl: '' }, v => !!v && typeof v === 'object' && 'source' in (v as object)),
@@ -185,6 +201,16 @@ export default function SwarmPanel({
     useEffect(() => {
         void swarmStatus().then(setStatus);
     }, []);
+    useEffect(() => {
+        if (kind !== 'replication') return;
+        let live = true;
+        replicationList(workspacePath ?? '')
+            .then(list => live && setTasks(list.map(t => t.name)))
+            .catch(() => live && setTasks([]));
+        return () => {
+            live = false;
+        };
+    }, [kind, workspacePath]);
     useEffect(() => save(PREFS_KEY, prefs), [prefs]);
     useEffect(() => save(CREW_KEY, crew), [crew]);
     useEffect(() => {
@@ -223,7 +249,7 @@ export default function SwarmPanel({
             setState(s => applySwarmEvent(s, e));
             switch (e.type) {
                 case 'started':
-                    pipelineId.current = e.pipelineId;
+                    pipelineId.current = e.pipelineId ?? null;
                     break;
                 case 'tool':
                     setBusyTool(e.name);
@@ -264,6 +290,8 @@ export default function SwarmPanel({
                 workspace: workspacePath ?? '',
                 provider,
                 agents: crew.map(({ id, name, stage, brief }) => ({ id, name, stage, brief })),
+                kind,
+                task: kind === 'replication' && task ? task : undefined,
             },
             handle,
             ctl.signal,
@@ -272,7 +300,7 @@ export default function SwarmPanel({
         // A run that ended without its finished event (a transport failure)
         // still has to leave the running state.
         setState(s => (s.phase === 'running' ? { ...s, phase: 'finished' } : s));
-    }, [blocker, running, goal, workspacePath, provider, crew, handle]);
+    }, [blocker, running, goal, workspacePath, provider, crew, kind, task, handle]);
 
     const stop = useCallback(() => {
         abort.current?.abort();
@@ -301,7 +329,8 @@ export default function SwarmPanel({
                 <div className="sw-titles">
                     <span className="sw-word">SWARM</span>
                     <span className="sw-sub">
-                        {shownCrew.length} agents &middot; {STAGES.length} stages &middot; one tested pipeline
+                        {shownCrew.length} agents &middot; {STAGES.length} stages &middot; one tested{' '}
+                        {kind === 'replication' ? 'replication task' : 'pipeline'}
                     </span>
                 </div>
                 <button type="button" className="sw-x" onClick={onClose} aria-label="Close the swarm" title="Close">
@@ -362,6 +391,11 @@ export default function SwarmPanel({
                     <MissionTab
                         goal={goal}
                         setGoal={setGoal}
+                        kind={kind}
+                        setKind={setKind}
+                        task={task}
+                        setTask={setTask}
+                        tasks={tasks}
                         crew={crew}
                         source={source}
                         model={model || source.hint}
@@ -391,9 +425,16 @@ export default function SwarmPanel({
                         <CircleStop size={15} /> Stop the swarm
                     </button>
                 ) : state.phase === 'finished' ? (
-                    <button type="button" className="sw-again" onClick={fresh}>
-                        <Rocket size={15} /> New mission
-                    </button>
+                    <div className="sw-foot-pair">
+                        {finished?.kind === 'replication' && finished.task && finished.taskWritten ? (
+                            <button type="button" className="sw-again" onClick={() => onReplication(finished.task ?? '')}>
+                                <ArrowLeftRight size={15} /> Open {finished.task}
+                            </button>
+                        ) : null}
+                        <button type="button" className="sw-again" onClick={fresh}>
+                            <Rocket size={15} /> New mission
+                        </button>
+                    </div>
                 ) : (
                     <>
                         <button type="button" className="sw-launch" disabled={!!blocker} onClick={launch} title={blocker ?? 'Launch (Ctrl+Enter)'}>
@@ -410,6 +451,11 @@ export default function SwarmPanel({
 function MissionTab({
     goal,
     setGoal,
+    kind,
+    setKind,
+    task,
+    setTask,
+    tasks,
     crew,
     source,
     model,
@@ -420,6 +466,12 @@ function MissionTab({
 }: {
     goal: string;
     setGoal: (g: string) => void;
+    kind: SwarmKind;
+    setKind: (k: SwarmKind) => void;
+    task: string;
+    setTask: (t: string) => void;
+    /** The workspace's replication tasks. */
+    tasks: string[];
     crew: CrewAgent[];
     source: SourceDef;
     model: string;
@@ -429,15 +481,47 @@ function MissionTab({
     go: (t: Tab) => void;
 }) {
     const ready = sourceReady(source, status);
+    const replicating = kind === 'replication';
     return (
         <div className="sw-mission">
+            <div className="sw-kind" role="radiogroup" aria-label="What the swarm makes">
+                {(['pipeline', 'replication'] as SwarmKind[]).map(k => (
+                    <button
+                        key={k}
+                        type="button"
+                        role="radio"
+                        aria-checked={kind === k}
+                        className={kind === k ? 'is-on' : ''}
+                        onClick={() => setKind(k)}
+                    >
+                        {k === 'pipeline' ? 'Pipeline' : 'Replication task'}
+                    </button>
+                ))}
+            </div>
+            {replicating ? (
+                <label className="sw-task">
+                    <span>Task</span>
+                    <select value={task} onChange={e => setTask(e.target.value)}>
+                        <option value="">A new task</option>
+                        {tasks.map(t => (
+                            <option key={t} value={t}>
+                                {t}
+                            </option>
+                        ))}
+                    </select>
+                </label>
+            ) : null}
             <div className="sw-prompt">
                 <Sparkles size={15} className="sw-prompt-icon" />
                 <textarea
                     aria-label="Mission"
                     rows={3}
                     value={goal}
-                    placeholder="What should the swarm build? Name the data if you know it."
+                    placeholder={
+                        replicating
+                            ? 'What should stay in step? Name the source database, its tables and where they should go.'
+                            : 'What should the swarm build? Name the data if you know it.'
+                    }
                     onChange={e => setGoal(e.target.value)}
                     onKeyDown={e => {
                         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !blocker) onLaunch();
@@ -446,7 +530,7 @@ function MissionTab({
                 <kbd className="sw-kbd">Ctrl &#9166;</kbd>
             </div>
             <div className="sw-suggest">
-                {EXAMPLES.map(x => (
+                {(replicating ? REPLICATION_EXAMPLES : EXAMPLES).map(x => (
                     <button key={x} type="button" className="sw-chip" onClick={() => setGoal(x)}>
                         {x}
                     </button>

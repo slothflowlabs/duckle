@@ -80,7 +80,10 @@ impl Stage {
     }
 
     /// The Duckle tools this stage's agents may call, besides hand_off.
-    fn tools(self) -> &'static [&'static str] {
+    fn tools(self, kind: Kind) -> &'static [&'static str] {
+        if kind == Kind::Replication {
+            return self.replication_tools();
+        }
         match self {
             Stage::Discover => &[
                 "list_workspace_files",
@@ -131,6 +134,53 @@ impl Stage {
         }
     }
 
+    /// In a replication run. Every replication tool but replication_list acts
+    /// on the run's own task; resetting it is Repair's alone.
+    fn replication_tools(self) -> &'static [&'static str] {
+        match self {
+            Stage::Discover => &[
+                "replication_list",
+                "replication_status",
+                "replication_events",
+                "list_connections",
+            ],
+            Stage::Design => &[
+                "replication_status",
+                "list_connections",
+                "list_components",
+                "get_component_schema",
+            ],
+            Stage::Build => &[
+                "replication_status",
+                "get_component_schema",
+                "replication_save",
+                "replication_validate",
+            ],
+            Stage::Test => &[
+                "replication_status",
+                "replication_start",
+                "replication_events",
+                "replication_compare",
+            ],
+            Stage::Repair => &[
+                "replication_status",
+                "replication_events",
+                "get_component_schema",
+                "replication_save",
+                "replication_validate",
+                "replication_stop",
+                "replication_start",
+                "replication_reload",
+                "replication_reset",
+            ],
+            Stage::Review => &[
+                "replication_status",
+                "replication_events",
+                "replication_compare",
+            ],
+        }
+    }
+
     /// Its agents give a pass or fail verdict.
     fn judges(self) -> bool {
         matches!(self, Stage::Test | Stage::Review)
@@ -141,7 +191,10 @@ impl Stage {
         matches!(self, Stage::Discover | Stage::Review)
     }
 
-    fn duty(self) -> &'static str {
+    fn duty(self, kind: Kind) -> &'static str {
+        if kind == Kind::Replication {
+            return self.replication_duty();
+        }
         match self {
             Stage::Discover => {
                 "Find the data the goal needs and describe it exactly. Start with \
@@ -197,6 +250,69 @@ impl Stage {
                  like personal data. Hand off a short verdict addressed to them: what the \
                  pipeline does, where its output is, the evidence that it works (rows, gates \
                  that held), and any risk worth knowing. Verdict \"pass\" if it meets the goal."
+            }
+        }
+    }
+
+    fn replication_duty(self) -> &'static str {
+        match self {
+            Stage::Discover => {
+                "Find what the goal needs and describe it exactly. If the task is already there, \
+                 read it with replication_status and what happened to it with replication_events. \
+                 List the saved connections with list_connections and name the one for the source \
+                 database and for each target. Give the source tables as schema.table, as the goal \
+                 or the task names them. Say plainly what is missing: no saved connection for a \
+                 database, a source that is not PostgreSQL, a target the goal leaves unclear. \
+                 Change nothing."
+            }
+            Stage::Design => {
+                "Plan the task's definition from the notes before you. Read the schema of each \
+                 target's sink with get_component_schema and use only the property keys it lists, \
+                 with connectionRef for a saved connection. For each target give a short name, the \
+                 sink's component id, its properties, its mode (mirror keeps the same rows as the \
+                 source; history keeps every change as a row of its own) and its initialLoad \
+                 (overwrite creates each table from a fresh copy; truncate keeps the target's own \
+                 table definition; none when the target already holds the rows). If the task is \
+                 already there, change only what the goal asks for. Hand off the whole definition \
+                 as JSON. Do not save it."
+            }
+            Stage::Build => {
+                "Save the definition from the notes with replication_save, then check it with \
+                 replication_validate, which also checks the source: logical decoding on, every \
+                 table there and safe to publish, a replication slot free. When either reports a \
+                 problem, correct the definition and save it again. If the task is already there \
+                 and the goal needs no change to it, validate it as it is. Hand off the definition \
+                 saved, what validate said, and anything you changed from the design, and why."
+            }
+            Stage::Test => {
+                "Prove the task keeps the tables in step. Read replication_status, and start the \
+                 task with replication_start unless it is running: it copies each table once, then \
+                 applies every change as it is committed. Read replication_status again until every \
+                 table on every target is ready or a target reports an error, then count rows at \
+                 the source and on each target with replication_compare. Hand off with verdict \
+                 \"pass\" only if every table is ready on every target, no target reports an \
+                 error, and any difference compare finds is one batches still waiting explain. \
+                 Otherwise give verdict \"fail\" and list each problem: the table, the target, \
+                 what was expected and what came back. Leave the task running."
+            }
+            Stage::Repair => {
+                "The tests reported problems. Find each cause with replication_status and \
+                 replication_events. Fix the definition with replication_save; a running task takes \
+                 it between batches. Copy one table again with replication_reload when its copy is \
+                 wrong. Stop the task with replication_stop and start it again with \
+                 replication_start when it must start over from where it stopped. The person who \
+                 set the goal lets you reset the task with replication_reset (confirm: true) only \
+                 when nothing else can recover it, such as a slot that lost its log: a reset \
+                 forgets everything captured and copies every table again, and the task must be \
+                 stopped first. Hand off exactly what you changed and why."
+            }
+            Stage::Review => {
+                "Review the task for the person who set the goal. Use replication_status, \
+                 replication_events and replication_compare. Hand off a short verdict addressed to \
+                 them: what the task keeps in step, from which database to which, whether it is \
+                 running, the row counts that match, its latency and backlog, and any risk worth \
+                 knowing, such as a table without a primary key or a target that lags. Verdict \
+                 \"pass\" if it meets the goal."
             }
         }
     }
@@ -278,6 +394,25 @@ pub fn checked_roster(agents: &[AgentSpec]) -> Result<Vec<AgentSpec>, String> {
     Ok(out)
 }
 
+/// What a run makes: a pipeline, or a Duckle Replication task that keeps
+/// tables in other databases in step with a source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    #[default]
+    Pipeline,
+    Replication,
+}
+
+impl Kind {
+    fn id(self) -> &'static str {
+        match self {
+            Kind::Pipeline => "pipeline",
+            Kind::Replication => "replication",
+        }
+    }
+}
+
 /// What the swarm view sends to start a run.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -290,6 +425,16 @@ pub struct Request {
     /// The crew. Empty: one agent per stage.
     #[serde(default)]
     pub agents: Vec<AgentSpec>,
+    #[serde(default)]
+    pub kind: Kind,
+    /// A replication run: the task to work on, which must be there. None: a
+    /// new one, named from the goal.
+    #[serde(default)]
+    pub task: Option<String>,
+    /// Who started the run, when the server knows: each replication action
+    /// is recorded as the agent's, for them.
+    #[serde(default)]
+    pub by: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -464,6 +609,13 @@ struct Ctx<'a> {
     duckdb: Option<String>,
     pipeline_id: String,
     pipeline_file: PathBuf,
+    kind: Kind,
+    /// A replication run's task, its definition file, and whether it was
+    /// there before the run.
+    task: String,
+    task_file: PathBuf,
+    existing_task: bool,
+    by: Option<String>,
     catalog: Vec<Value>,
     roster: Vec<AgentSpec>,
     tools: &'a ToolFn<'a>,
@@ -500,6 +652,18 @@ struct AgentOut {
 /// pipeline in the workspace has yet: the swarm never writes over one it did
 /// not make.
 pub fn pipeline_id_for(goal: &str, pipelines_dir: &std::path::Path) -> String {
+    fresh_name(goal, pipelines_dir, "swarm_pipeline", None)
+}
+
+/// A name for the replication task a swarm sets up, made the same way, and
+/// one a task can have: no longer than 48 characters, suffix included.
+pub fn task_name_for(goal: &str, dir: &std::path::Path) -> String {
+    fresh_name(goal, dir, "swarm_replication", Some(48))
+}
+
+/// `swarm_` and the goal's first words, or `fallback`, with `_2`, `_3`...
+/// until no `<name>.json` in `dir` has it.
+fn fresh_name(goal: &str, dir: &std::path::Path, fallback: &str, max: Option<usize>) -> String {
     const SKIP: &[&str] = &[
         "a", "an", "the", "and", "or", "to", "of", "in", "into", "from", "for", "with", "by", "on",
         "at", "then", "that", "it", "its", "my", "our", "each", "per", "as", "is", "be", "all",
@@ -512,19 +676,24 @@ pub fn pipeline_id_for(goal: &str, pipelines_dir: &std::path::Path) -> String {
         .take(4)
         .collect();
     let base: String = if words.is_empty() {
-        "swarm_pipeline".to_string()
+        fallback.to_string()
     } else {
         format!("swarm_{}", words.join("_"))
             .chars()
             .take(48)
             .collect()
     };
-    let free = |id: &str| !pipelines_dir.join(format!("{id}.json")).exists();
+    let free = |id: &str| !dir.join(format!("{id}.json")).exists();
     if free(&base) {
         return base;
     }
     (2..)
-        .map(|n| format!("{base}_{n}"))
+        .map(|n| {
+            let suffix = format!("_{n}");
+            // The name is ASCII, so any length is a character boundary.
+            let keep = max.map_or(base.len(), |m| base.len().min(m.saturating_sub(suffix.len())));
+            format!("{}{suffix}", &base[..keep])
+        })
         .find(|id| free(id))
         .unwrap_or(base)
 }
@@ -558,12 +727,35 @@ pub fn run(
     };
     let pipelines = workspace.join("pipelines");
     let pipeline_id = pipeline_id_for(&req.goal, &pipelines);
+    // A replication run works on one task: the one it was given, which must
+    // be there, or a new one named from the goal. Every replication tool its
+    // agents call acts on that task and no other.
+    let replications = workspace.join(duckle_duckdb_engine::replication::task::DEFINITIONS_DIR);
+    let given = req.task.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    let task = match (req.kind, given) {
+        (Kind::Pipeline, _) => String::new(),
+        (Kind::Replication, None) => task_name_for(&req.goal, &replications),
+        (Kind::Replication, Some(t)) => {
+            if !duckle_duckdb_engine::replication::task::valid_name(t, 48) {
+                return refuse(format!("'{t}' is not a replication task name."));
+            }
+            if !replications.join(format!("{t}.json")).is_file() {
+                return refuse(format!("There is no replication task named {t} in this workspace."));
+            }
+            t.to_string()
+        }
+    };
     let ctx = Ctx {
         goal: req.goal.trim(),
         pipeline_file: pipelines.join(format!("{pipeline_id}.json")),
         workspace,
         duckdb: clean(&req.duckdb),
         pipeline_id,
+        kind: req.kind,
+        task_file: replications.join(format!("{task}.json")),
+        existing_task: given.is_some(),
+        task,
+        by: clean(&req.by),
         catalog: crate::tools::list_tools()
             .as_array()
             .cloned()
@@ -578,13 +770,18 @@ pub fn run(
         input_tokens: AtomicU64::new(0),
         output_tokens: AtomicU64::new(0),
     };
-    emit(json!({
+    let mut begun = json!({
         "type": "started",
         "goal": ctx.goal,
-        "pipelineId": ctx.pipeline_id,
+        "kind": ctx.kind.id(),
         "model": label,
         "agents": ctx.roster.iter().map(|a| json!({ "id": a.id, "name": a.name, "stage": a.stage.id() })).collect::<Vec<_>>(),
-    }));
+    });
+    match ctx.kind {
+        Kind::Pipeline => begun["pipelineId"] = json!(ctx.pipeline_id),
+        Kind::Replication => begun["task"] = json!(ctx.task),
+    }
+    emit(begun);
 
     let mut notes: Vec<Note> = Vec::new();
     let mut last: Vec<String> = Vec::new();
@@ -600,8 +797,16 @@ pub fn run(
             break;
         }
     }
-    if failure.is_none() && !ctx.pipeline_file.is_file() {
-        failure = Some("The Build stage finished without writing the pipeline.".into());
+    if failure.is_none() {
+        match ctx.kind {
+            Kind::Pipeline if !ctx.pipeline_file.is_file() => {
+                failure = Some("The Build stage finished without writing the pipeline.".into());
+            }
+            Kind::Replication if !ctx.task_file.is_file() => {
+                failure = Some("The Build stage finished without saving the replication task.".into());
+            }
+            _ => {}
+        }
     }
 
     let testers = ctx.crew(Stage::Test);
@@ -658,24 +863,36 @@ pub fn run(
     let summary = match &failure {
         Some(e) => e.clone(),
         None if !review_summary.is_empty() => review_summary,
-        None if testers.is_empty() => "Built, but not tested: the crew has no Test agent.".into(),
+        None if testers.is_empty() => match ctx.kind {
+            Kind::Pipeline => "Built, but not tested: the crew has no Test agent.".into(),
+            Kind::Replication => "Saved, but not tested: the crew has no Test agent.".into(),
+        },
         None => test_summary,
     };
-    let done = json!({
+    let mut done = json!({
         "type": "finished",
         "ok": ok,
         "tested": tested,
         "reviewed": failure.is_none() && reviewed && !reviewers.is_empty(),
         "stopped": failure.as_deref() == Some(llm::CANCELLED),
         "summary": summary,
-        "pipelineId": ctx.pipeline_id,
-        "pipelineWritten": ctx.pipeline_file.is_file(),
+        "kind": ctx.kind.id(),
         "agents": ctx.roster.len(),
         "durationMs": started.elapsed().as_millis() as u64,
         "toolCalls": ctx.tool_calls.load(Ordering::Relaxed),
         "inputTokens": ctx.input_tokens.load(Ordering::Relaxed),
         "outputTokens": ctx.output_tokens.load(Ordering::Relaxed),
     });
+    match ctx.kind {
+        Kind::Pipeline => {
+            done["pipelineId"] = json!(ctx.pipeline_id);
+            done["pipelineWritten"] = json!(ctx.pipeline_file.is_file());
+        }
+        Kind::Replication => {
+            done["task"] = json!(ctx.task);
+            done["taskWritten"] = json!(ctx.task_file.is_file());
+        }
+    }
     emit(done.clone());
     done
 }
@@ -800,8 +1017,8 @@ fn work(
     notes: &[Note],
     model: &mut dyn Model,
 ) -> Result<AgentOut, String> {
-    let system = system_prompt(a, &ctx.roster, &ctx.pipeline_id);
-    let specs = specs_for(a.stage, &ctx.catalog);
+    let system = system_prompt(a, ctx);
+    let specs = specs_for(a.stage, ctx.kind, &ctx.catalog);
     let mut history = vec![llm::user_message(&kickoff(ctx.goal, notes))];
     let mut last_text = String::new();
     let (mut silent, mut cut) = (0, 0);
@@ -916,7 +1133,7 @@ fn work(
                     ),
                     true,
                 ),
-                Ok(_) if !a.stage.tools().contains(&call.name.as_str()) => (
+                Ok(_) if !a.stage.tools(ctx.kind).contains(&call.name.as_str()) => (
                     format!(
                         "{} is not one of your tools in the {} stage.",
                         call.name,
@@ -962,9 +1179,15 @@ fn run_tool(ctx: &Ctx, a: &AgentSpec, id: &str, name: &str, input: &Value) -> (S
     // a screen recording of it) should not show the folder layout.
     (ctx.emit)(json!({ "type": "tool", "agent": a.id, "id": id, "name": name, "input": input }));
     let started = Instant::now();
+    // Who a replication action is recorded as taken by: this agent, for the
+    // person who started the run when the server says who that is.
+    let actor = match &ctx.by {
+        Some(by) => format!("swarm agent {} for {by}", a.name),
+        None => format!("swarm agent {}", a.name),
+    };
     let (text, is_error) = {
         let _one_at_a_time = ctx.tool_lock.lock().unwrap_or_else(|p| p.into_inner());
-        (ctx.tools)(name, args)
+        crate::tools::as_actor(&actor, || (ctx.tools)(name, args))
     };
     (ctx.emit)(json!({
         "type": "toolResult",
@@ -1077,6 +1300,16 @@ fn scoped_args(name: &str, input: Value, ctx: &Ctx) -> Value {
             args.entry("pipelineName")
                 .or_insert_with(|| json!(ctx.pipeline_id));
         }
+        // Listing reads every task; anything else acts on the run's own.
+        "replication_list" => {}
+        "replication_save" => {
+            if let Some(def) = args.get_mut("definition").and_then(Value::as_object_mut) {
+                def.insert("name".into(), json!(ctx.task));
+            }
+        }
+        n if n.starts_with("replication_") => {
+            args.insert("task".into(), json!(ctx.task));
+        }
         _ => {}
     }
     Value::Object(args)
@@ -1091,6 +1324,7 @@ fn visible_schema(name: &str, schema: &Value) -> Value {
         "update_pipeline" => hidden.extend(["id", "path"]),
         "list_pipelines" => hidden.push("directory"),
         n if ON_THE_PIPELINE.contains(&n) => hidden.extend(["pipeline", "path"]),
+        n if n.starts_with("replication_") => hidden.push("task"),
         _ => {}
     }
     let mut schema = schema.clone();
@@ -1105,9 +1339,9 @@ fn visible_schema(name: &str, schema: &Value) -> Value {
     schema
 }
 
-fn specs_for(stage: Stage, catalog: &[Value]) -> Vec<ToolSpec> {
+fn specs_for(stage: Stage, kind: Kind, catalog: &[Value]) -> Vec<ToolSpec> {
     let mut specs: Vec<ToolSpec> = stage
-        .tools()
+        .tools(kind)
         .iter()
         .filter_map(|name| {
             let t = catalog
@@ -1146,7 +1380,11 @@ fn specs_for(stage: Stage, catalog: &[Value]) -> Vec<ToolSpec> {
 /// Up to this many crew members are named to each agent; past it, a count.
 const CREW_NAMED: usize = 40;
 
-fn system_prompt(a: &AgentSpec, roster: &[AgentSpec], pipeline_id: &str) -> String {
+fn system_prompt(a: &AgentSpec, ctx: &Ctx) -> String {
+    if ctx.kind == Kind::Replication {
+        return replication_prompt(a, ctx);
+    }
+    let (roster, pipeline_id) = (&ctx.roster, &ctx.pipeline_id);
     let format = match a.stage {
         Stage::Design | Stage::Build | Stage::Repair => {
             "\n\nPipeline format: {\"name\": \"...\", \"nodes\": [...], \"edges\": [...]}.\n\
@@ -1160,6 +1398,91 @@ fn system_prompt(a: &AgentSpec, roster: &[AgentSpec], pipeline_id: &str) -> Stri
         }
         _ => "",
     };
+    let (crew, beside, brief) = crew_parts(a, roster);
+    format!(
+        "You are {name}, one of {count} agents in Duckle's agent swarm. The swarm turns one goal \
+         into a tested data pipeline in six stages, each agent handing its findings on: Discover \
+         reads the data, Design plans the pipeline and its quality gates, Build writes it, Test \
+         runs it, Repair fixes what the tests found, and Review reports to the person. Duckle \
+         pipelines are JSON graphs of components that compile to DuckDB SQL.\n\n\
+         The crew: {crew}.\n\n\
+         This run:\n\
+         - The pipeline is \"{pipeline_id}\". Every tool that reads, writes, checks or runs a pipeline \
+         works on it, so you never pass its path.\n\
+         - In a pipeline, refer to a file in the workspace as ${{workspace}}/<path>, for example \
+         ${{workspace}}/data/orders.csv. Write outputs under ${{workspace}}/output/.\n\
+         - Tools already know the workspace and the DuckDB binary.\n\n\
+         How to work:\n\
+         - Act through your tools, and look things up rather than assume them: a component id or \
+         property key comes from list_components or get_component_schema, a column name from \
+         inspect_source.\n\
+         - Keep secrets out of pipelines; reference them as ${{ENV:NAME}}.\n\
+         - Be brief between tool calls: a sentence on what you are doing is enough.\n\
+         - When your part is done, call hand_off once, with notes the next agent can act on.\n\n\
+         Your stage, {stage}:\n{duty}{beside}{brief}{format}",
+        name = a.name,
+        count = roster.len(),
+        crew = crew.join(", "),
+        stage = a.stage.title(),
+        duty = a.stage.duty(Kind::Pipeline),
+    )
+}
+
+/// A replication run's prompt: the same crew and way of working, aimed at a
+/// task's definition instead of a pipeline.
+fn replication_prompt(a: &AgentSpec, ctx: &Ctx) -> String {
+    let format = match a.stage {
+        Stage::Design | Stage::Build | Stage::Repair => {
+            "\n\nDefinition format: {\"name\": \"...\", \"source\": {\"componentId\": \"src.postgres\", \
+             \"properties\": {\"connectionRef\": \"<saved connection>\"}, \"tables\": [\"schema.table\"]}, \
+             \"targets\": [{\"name\": \"eu\", \"componentId\": \"snk.postgres\", \"properties\": {...}, \
+             \"mode\": \"mirror\", \"initialLoad\": \"overwrite\"}]}. The swarm sets the name to the task's."
+        }
+        _ => "",
+    };
+    let (crew, beside, brief) = crew_parts(a, &ctx.roster);
+    let task = if ctx.existing_task {
+        format!(
+            "- The replication task is \"{}\", which is already there: read it with \
+             replication_status before changing anything.",
+            ctx.task
+        )
+    } else {
+        format!("- The replication task is \"{}\", a new one this run sets up.", ctx.task)
+    };
+    format!(
+        "You are {name}, one of {count} agents in Duckle's agent swarm. The swarm turns one goal \
+         into a working Duckle Replication task in six stages, each agent handing its findings \
+         on: Discover finds the source, its tables and where they should go, Design plans the \
+         task, Build saves and checks it, Test starts it and checks every table arrives, Repair \
+         fixes what the tests found, and Review reports to the person. A replication task reads \
+         a PostgreSQL database's change log and keeps the same tables in other databases in step \
+         with it, change by change.\n\n\
+         The crew: {crew}.\n\n\
+         This run:\n\
+         {task} Every replication tool works on it, so you never pass its name; \
+         replication_list shows the workspace's other tasks, which you only read.\n\
+         - Tools already know the workspace.\n\n\
+         How to work:\n\
+         - Act through your tools, and look things up rather than assume them: a saved \
+         connection's name comes from list_connections, a sink's property keys from \
+         get_component_schema, where the task stands from replication_status.\n\
+         - Keep secrets out of definitions: point connectionRef at a saved connection, or \
+         reference a secret as ${{ENV:NAME}}.\n\
+         - Be brief between tool calls: a sentence on what you are doing is enough.\n\
+         - When your part is done, call hand_off once, with notes the next agent can act on.\n\n\
+         Your stage, {stage}:\n{duty}{beside}{brief}{format}",
+        name = a.name,
+        count = ctx.roster.len(),
+        crew = crew.join(", "),
+        stage = a.stage.title(),
+        duty = a.stage.duty(Kind::Replication),
+    )
+}
+
+/// Who is in the crew, who works this stage beside the agent, and its own
+/// brief: the parts of a prompt every kind of run shares.
+fn crew_parts(a: &AgentSpec, roster: &[AgentSpec]) -> (Vec<String>, String, String) {
     let mut crew: Vec<String> = roster
         .iter()
         .take(CREW_NAMED)
@@ -1188,33 +1511,7 @@ fn system_prompt(a: &AgentSpec, roster: &[AgentSpec], pipeline_id: &str) -> Stri
     } else {
         format!("\n\nYour own brief, on top of that:\n{}", a.brief)
     };
-    format!(
-        "You are {name}, one of {count} agents in Duckle's agent swarm. The swarm turns one goal \
-         into a tested data pipeline in six stages, each agent handing its findings on: Discover \
-         reads the data, Design plans the pipeline and its quality gates, Build writes it, Test \
-         runs it, Repair fixes what the tests found, and Review reports to the person. Duckle \
-         pipelines are JSON graphs of components that compile to DuckDB SQL.\n\n\
-         The crew: {crew}.\n\n\
-         This run:\n\
-         - The pipeline is \"{pipeline_id}\". Every tool that reads, writes, checks or runs a pipeline \
-         works on it, so you never pass its path.\n\
-         - In a pipeline, refer to a file in the workspace as ${{workspace}}/<path>, for example \
-         ${{workspace}}/data/orders.csv. Write outputs under ${{workspace}}/output/.\n\
-         - Tools already know the workspace and the DuckDB binary.\n\n\
-         How to work:\n\
-         - Act through your tools, and look things up rather than assume them: a component id or \
-         property key comes from list_components or get_component_schema, a column name from \
-         inspect_source.\n\
-         - Keep secrets out of pipelines; reference them as ${{ENV:NAME}}.\n\
-         - Be brief between tool calls: a sentence on what you are doing is enough.\n\
-         - When your part is done, call hand_off once, with notes the next agent can act on.\n\n\
-         Your stage, {stage}:\n{duty}{beside}{brief}{format}",
-        name = a.name,
-        count = roster.len(),
-        crew = crew.join(", "),
-        stage = a.stage.title(),
-        duty = a.stage.duty(),
-    )
+    (crew, beside, brief)
 }
 
 fn kickoff(goal: &str, notes: &[Note]) -> String {
@@ -1515,6 +1812,9 @@ mod tests {
             duckdb: Some("/opt/duckdb".into()),
             provider: Provider::default(),
             agents,
+            kind: Kind::Pipeline,
+            task: None,
+            by: None,
         };
         let events = Mutex::new(Vec::new());
         let calls = Mutex::new(Vec::new());
@@ -2432,28 +2732,288 @@ mod tests {
     #[test]
     fn hidden_arguments_are_not_offered_to_the_model() {
         let catalog = crate::tools::list_tools().as_array().cloned().unwrap();
-        let specs = specs_for(Stage::Build, &catalog);
+        let specs = specs_for(Stage::Build, Kind::Pipeline, &catalog);
         let create = specs.iter().find(|s| s.name == "create_pipeline").unwrap();
         let props = create.schema["properties"].as_object().unwrap();
         assert!(props.contains_key("pipeline") && props.contains_key("name"));
         for gone in ["workspace", "directory", "id", "overwrite"] {
             assert!(!props.contains_key(gone), "{gone} offered");
         }
-        // Every tool a stage names exists in the catalog.
-        for stage in [
-            Stage::Discover,
-            Stage::Design,
-            Stage::Build,
-            Stage::Test,
-            Stage::Repair,
-            Stage::Review,
-        ] {
-            let specs = specs_for(stage, &catalog);
-            assert_eq!(
-                specs.len(),
-                stage.tools().len() + 1,
-                "{stage:?} names a tool that does not exist"
+        // Every tool a stage names exists in the catalog, for either kind of run.
+        for kind in [Kind::Pipeline, Kind::Replication] {
+            for stage in [
+                Stage::Discover,
+                Stage::Design,
+                Stage::Build,
+                Stage::Test,
+                Stage::Repair,
+                Stage::Review,
+            ] {
+                let specs = specs_for(stage, kind, &catalog);
+                assert_eq!(
+                    specs.len(),
+                    stage.tools(kind).len() + 1,
+                    "{stage:?} names a tool that does not exist"
+                );
+            }
+        }
+        // A replication tool is offered without the task: the swarm names it.
+        let specs = specs_for(Stage::Repair, Kind::Replication, &catalog);
+        let reload = specs.iter().find(|s| s.name == "replication_reload").unwrap();
+        let props = reload.schema["properties"].as_object().unwrap();
+        assert!(props.contains_key("table") && props.contains_key("target"));
+        for gone in ["workspace", "task"] {
+            assert!(!props.contains_key(gone), "{gone} offered");
+        }
+    }
+
+    /// A replication task definition, as an agent writes one.
+    fn definition(name: &str) -> Value {
+        json!({
+            "name": name,
+            "source": { "componentId": "src.postgres", "properties": { "connectionRef": "pg" }, "tables": ["public.orders"] },
+            "targets": [{ "name": "eu", "componentId": "snk.duckdb", "properties": { "database": "eu.duckdb" } }]
+        })
+    }
+
+    /// Each call: the tool, the arguments it really received, who it ran as.
+    type Acted = Vec<(String, Value, String)>;
+
+    /// Runs a replication swarm with a scripted model and stub tools. The stub
+    /// saves a definition where replication_save does.
+    fn play_replication(
+        ws: &std::path::Path,
+        script: &Arc<Script>,
+        task: Option<&str>,
+        by: Option<&str>,
+    ) -> (Value, Vec<Value>, Acted) {
+        let req = Request {
+            goal: "Keep public.orders in step with the EU reporting database".into(),
+            workspace: ws.to_string_lossy().into(),
+            duckdb: Some("/opt/duckdb".into()),
+            provider: Provider::default(),
+            agents: vec![],
+            kind: Kind::Replication,
+            task: task.map(str::to_string),
+            by: by.map(str::to_string),
+        };
+        let events = Mutex::new(Vec::new());
+        let calls = Mutex::new(Vec::new());
+        let dir = ws.join("replications");
+        let tools = |name: &str, args: Value| {
+            calls
+                .lock()
+                .unwrap()
+                .push((name.to_string(), args.clone(), crate::tools::actor()));
+            if name == "replication_save" {
+                let def = &args["definition"];
+                std::fs::create_dir_all(&dir).unwrap();
+                let file = dir.join(format!("{}.json", def["name"].as_str().unwrap_or("unnamed")));
+                std::fs::write(file, def.to_string()).unwrap();
+            }
+            ok(name, &args)
+        };
+        let make = || -> Result<Box<dyn Model + Send>, String> {
+            Ok(Box::new(Scripted(Arc::clone(script))))
+        };
+        let emit = |e: Value| events.lock().unwrap().push(e);
+        let done = run(&req, &make, "test model", &tools, &emit, &script.cancel);
+        (
+            done,
+            events.into_inner().unwrap(),
+            calls.into_inner().unwrap(),
+        )
+    }
+
+    #[test]
+    fn a_replication_swarm_works_on_its_own_task_whatever_the_agent_names() {
+        let ws = workspace();
+        let s = script(
+            vec![
+                (
+                    "Scout",
+                    "",
+                    vec![
+                        ("replication_list", json!({ "workspace": "D:/other" })),
+                        hand("pg has public.orders"),
+                    ],
+                ),
+                ("Architect", "", vec![hand("one target, eu, in DuckDB")]),
+                (
+                    "Builder",
+                    "",
+                    vec![
+                        (
+                            "replication_save",
+                            json!({ "workspace": "D:/other", "definition": definition("payroll") }),
+                        ),
+                        ("replication_validate", json!({ "task": "payroll" })),
+                    ],
+                ),
+                ("Builder", "", vec![hand("saved; validate passed")]),
+                (
+                    "Tester",
+                    "",
+                    vec![
+                        ("replication_start", json!({ "task": "payroll" })),
+                        ("replication_compare", json!({})),
+                    ],
+                ),
+                ("Tester", "", vec![verdict("every table ready, counts match", "pass")]),
+                (
+                    "Reviewer",
+                    "",
+                    vec![
+                        ("replication_events", json!({ "task": "payroll", "limit": 20 })),
+                        verdict("in step", "pass"),
+                    ],
+                ),
+            ],
+            0,
+        );
+        let (done, events, calls) = play_replication(&ws, &s, None, None);
+        let task = "swarm_keep_public_orders_step";
+        assert_eq!(events[0]["kind"], json!("replication"));
+        assert_eq!(events[0]["task"], json!(task));
+        assert_eq!(done["ok"], json!(true), "{done}");
+        assert_eq!(done["task"], json!(task));
+        assert_eq!(done["taskWritten"], json!(true));
+
+        let ws_text = ws.to_string_lossy().to_string();
+        assert_eq!(calls.len(), 6, "{calls:?}");
+        for (name, args, by) in &calls {
+            assert_eq!(args["workspace"], json!(ws_text), "{name} reached another workspace");
+            if name != "replication_list" && name != "replication_save" {
+                assert_eq!(args["task"], json!(task), "{name} acted on another task");
+            }
+            assert!(by.starts_with("swarm agent "), "{name} ran as {by}");
+        }
+        // Saved under the swarm's task, whatever name the agent wrote into it.
+        let save = calls.iter().find(|(n, ..)| n == "replication_save").unwrap();
+        assert_eq!(save.1["definition"]["name"], json!(task));
+        assert_eq!(save.2, "swarm agent Builder");
+        assert!(ws.join("replications").join(format!("{task}.json")).is_file());
+        assert!(!ws.join("replications/payroll.json").exists());
+        let start = calls.iter().find(|(n, ..)| n == "replication_start").unwrap();
+        assert_eq!(start.2, "swarm agent Tester");
+
+        // Each stage is offered the replication tools for its part, no pipeline tools.
+        let builder = &s.seen_by("Builder")[0].tools;
+        assert!(builder.iter().any(|t| t == "replication_save"), "{builder:?}");
+        assert!(!builder.iter().any(|t| t == "create_pipeline"), "{builder:?}");
+        let tester = &s.seen_by("Tester")[0].tools;
+        assert!(tester.iter().any(|t| t == "replication_start"), "{tester:?}");
+        let reviewer = &s.seen_by("Reviewer")[0].tools;
+        assert!(
+            !reviewer.iter().any(|t| t == "replication_save" || t == "replication_reset"),
+            "{reviewer:?}"
+        );
+        let _ = std::fs::remove_dir_all(ws);
+    }
+
+    #[test]
+    fn a_replication_swarm_takes_on_the_task_it_is_given_and_no_other() {
+        let ws = workspace();
+        // Not there, or not a task name at all: refused before any agent works.
+        for (task, says) in [("orders_eu", "orders_eu"), ("../pipelines/x", "not a replication task name")] {
+            let s = script(vec![], 0);
+            let (done, events, calls) = play_replication(&ws, &s, Some(task), None);
+            assert_eq!(done["ok"], json!(false));
+            assert!(done["summary"].as_str().unwrap().contains(says), "{done}");
+            assert!(working(&events).is_empty(), "{events:?}");
+            assert!(calls.is_empty(), "{calls:?}");
+        }
+        std::fs::create_dir_all(ws.join("replications")).unwrap();
+        std::fs::write(
+            ws.join("replications/orders_eu.json"),
+            definition("orders_eu").to_string(),
+        )
+        .unwrap();
+        let s = script(
+            vec![
+                (
+                    "Scout",
+                    "",
+                    vec![
+                        ("replication_status", json!({ "task": "payroll" })),
+                        hand("running; eu lags"),
+                    ],
+                ),
+                ("Architect", "", vec![hand("no change to the definition")]),
+                ("Builder", "", vec![("replication_validate", json!({})), hand("valid")]),
+                ("Tester", "", vec![("replication_status", json!({})), verdict("lag 2 s", "pass")]),
+                ("Reviewer", "", vec![verdict("fine", "pass")]),
+            ],
+            0,
+        );
+        let (done, events, calls) = play_replication(&ws, &s, Some("orders_eu"), Some("alice"));
+        assert_eq!(done["ok"], json!(true), "{done}");
+        assert_eq!(events[0]["task"], json!("orders_eu"));
+        assert!(
+            calls.iter().all(|(_, a, _)| a["task"] == json!("orders_eu")),
+            "{calls:?}"
+        );
+        let by: Vec<&str> = calls.iter().map(|(_, _, by)| by.as_str()).collect();
+        assert_eq!(
+            by,
+            [
+                "swarm agent Scout for alice",
+                "swarm agent Builder for alice",
+                "swarm agent Tester for alice"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(ws);
+    }
+
+    #[test]
+    fn a_new_replication_task_the_build_stage_never_saves_fails_the_run() {
+        let ws = workspace();
+        let s = script(
+            vec![
+                ("Scout", "", vec![hand("found")]),
+                ("Architect", "", vec![hand("designed")]),
+                ("Builder", "", vec![hand("could not decide")]),
+            ],
+            0,
+        );
+        let (done, events, _) = play_replication(&ws, &s, None, None);
+        assert_eq!(done["ok"], json!(false));
+        assert_eq!(
+            done["summary"],
+            json!("The Build stage finished without saving the replication task.")
+        );
+        assert_eq!(done["taskWritten"], json!(false));
+        assert!(!working(&events).iter().any(|a| a == "tester"), "{events:?}");
+        let _ = std::fs::remove_dir_all(ws);
+    }
+
+    #[test]
+    fn a_new_replication_task_is_named_from_the_goal_and_never_takes_a_name_in_use() {
+        let ws = workspace();
+        let dir = ws.join("replications");
+        assert_eq!(
+            task_name_for("Replicate public.orders to the EU region!", &dir),
+            "swarm_replicate_public_orders_eu"
+        );
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("swarm_replicate_public_orders_eu.json"), "{}").unwrap();
+        assert_eq!(
+            task_name_for("replicate public orders eu", &dir),
+            "swarm_replicate_public_orders_eu_2"
+        );
+        assert_eq!(task_name_for("!!!", &dir), "swarm_replication");
+        // A long goal still gives a name a task can have, and so does the next one.
+        let long = "abcdefghijklmnopqrstuvwxyz0123456789 ".repeat(4);
+        let first = task_name_for(&long, &dir);
+        std::fs::write(dir.join(format!("{first}.json")), "{}").unwrap();
+        let second = task_name_for(&long, &dir);
+        for name in [&first, &second] {
+            assert!(
+                duckle_duckdb_engine::replication::task::valid_name(name, 48),
+                "{name}"
             );
         }
+        assert_ne!(first, second);
+        let _ = std::fs::remove_dir_all(ws);
     }
 }

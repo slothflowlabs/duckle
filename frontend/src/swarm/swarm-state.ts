@@ -89,11 +89,18 @@ export function newAgentId(crew: CrewAgent[], name: string): string {
     return id;
 }
 
+/** What a run makes: a pipeline, or a Duckle Replication task. */
+export type SwarmKind = 'pipeline' | 'replication';
+
 export type SwarmEvent =
     | {
           type: 'started';
           goal: string;
-          pipelineId: string;
+          kind?: SwarmKind;
+          /** A pipeline run's pipeline. */
+          pipelineId?: string;
+          /** A replication run's task. */
+          task?: string;
           model: string;
           agents: { id: string; name: string; stage: StageId }[];
       }
@@ -126,7 +133,11 @@ export type SwarmEvent =
           reviewed?: boolean;
           stopped?: boolean;
           summary: string;
+          kind?: SwarmKind;
           pipelineId?: string;
+          /** A replication run's task, and whether its definition is saved. */
+          task?: string;
+          taskWritten?: boolean;
           agents?: number;
           durationMs?: number;
           toolCalls?: number;
@@ -292,7 +303,7 @@ export function applySwarmEvent(s: SwarmState, e: SwarmEvent): SwarmState {
                 phase: 'running',
                 goal: e.goal,
                 model: e.model,
-                pipelineId: e.pipelineId,
+                pipelineId: e.pipelineId ?? null,
                 crew: e.agents ?? [],
                 agents: Object.fromEntries((e.agents ?? []).map(a => [a.id, 'idle' as AgentState])),
             };

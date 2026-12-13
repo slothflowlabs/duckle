@@ -685,15 +685,14 @@ fn handle_web(mut stream: TcpStream, state: &WebState) -> Result<(), String> {
         let body = req.body.clone();
         return run_stream(&mut stream, state, &who, &body);
     }
-    // The agent swarm streams the same way, under the same gate: its agents
-    // build and run pipelines in this workspace.
+    // The agent swarm streams the same way, under its own gate.
     if req.method == "POST" && req.path == "/api/swarm_stream" {
-        let who = match web_gate(&req, state, console_auth::Role::Operator, "editor.api") {
+        let who = match swarm_gate(&req, state) {
             Ok(w) => w,
             Err(reply) => return write_reply(&mut stream, &reply),
         };
         audit::record(&state.workspace, Some(&who), "editor.api", &req.path, audit::Outcome::Allowed);
-        return swarm_stream(&mut stream, state, &req.body);
+        return swarm_stream(&mut stream, state, &who, &req.body);
     }
     let reply = route_web(&req, state);
     write_reply(&mut stream, &reply)
@@ -1668,13 +1667,40 @@ fn run_stream(
 ///
 /// The workspace and the DuckDB binary are this server's, whatever the request
 /// says: an editor user points the swarm at a goal, not at a folder.
-fn swarm_stream(stream: &mut TcpStream, state: &WebState, body: &[u8]) -> Result<(), String> {
+/// Who may start a swarm. Its agents build and run pipelines in this
+/// workspace, as an operator may. A replication swarm's agents also save and
+/// reset a replication task, which only an administrator may do on
+/// /api/replications/definition and /destroy. A kind this server does not
+/// know is held to that stricter rule.
+fn swarm_gate(req: &Request, state: &WebState) -> Result<console_auth::Identity, Reply> {
+    let kind = serde_json::from_slice::<Value>(&req.body).ok().and_then(|v| v.get("kind").cloned());
+    let needed = match kind {
+        None | Some(Value::Null) => console_auth::Role::Operator,
+        Some(Value::String(k)) if k == "pipeline" => console_auth::Role::Operator,
+        Some(_) => console_auth::Role::Admin,
+    };
+    web_gate(req, state, needed, "editor.api")
+}
+
+/// The request the swarm gets: the page's, run in this server's workspace with
+/// its DuckDB, and for whoever signed in to start it, by this server's word
+/// rather than the page's: each replication action is recorded as theirs.
+/// None when the page sent no JSON object.
+fn swarm_request(state: &WebState, who: &console_auth::Identity, body: &[u8]) -> Option<Value> {
     let mut request: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     if !request.is_object() {
-        return write_reply(stream, &respond_err("400 Bad Request", "expected a JSON request"));
+        return None;
     }
     request["workspace"] = json!(state.workspace.to_string_lossy());
     request["duckdb"] = json!(state.duckdb.to_string_lossy());
+    request["by"] = json!(who.label);
+    Some(request)
+}
+
+fn swarm_stream(stream: &mut TcpStream, state: &WebState, who: &console_auth::Identity, body: &[u8]) -> Result<(), String> {
+    let Some(request) = swarm_request(state, who, body) else {
+        return write_reply(stream, &respond_err("400 Bad Request", "expected a JSON request"));
+    };
     if let Err(e) = crate::swarm_relay::server() {
         return write_reply(stream, &respond_err("503 Service Unavailable", &e));
     }
@@ -10312,5 +10338,82 @@ mod mcp_endpoint {
         assert_eq!(reply.code(), 200, "{}", String::from_utf8_lossy(&reply.body));
         let body: Value = serde_json::from_slice(&reply.body).unwrap();
         assert_eq!(body["result"], json!({}), "{body}");
+    }
+}
+
+/// Who may start a swarm in the web editor, and whose name its agents act in.
+#[cfg(test)]
+mod swarm_gate_tests {
+    use super::{console_auth, swarm_gate, swarm_request, Reply, Request, WebState};
+    use console_auth::Role;
+    use serde_json::json;
+
+    fn key(ws: &std::path::Path, role: Role) -> String {
+        let store = crate::auth_store::AuthStore::open(ws).unwrap();
+        format!("Bearer {}", store.create_api_key(role.as_str(), role, None).unwrap())
+    }
+
+    fn pools() -> duckle_duckdb_engine::pools::Gates {
+        duckle_duckdb_engine::pools::Gates::new(duckle_duckdb_engine::pools::Pools::from_limits(
+            Default::default(),
+        ))
+    }
+
+    fn request(method: &str, path: &str, auth: Option<&str>) -> Request {
+        Request {
+            method: method.into(),
+            path: path.into(),
+            query: Default::default(),
+            origin: None,
+            host: Some("duckle.example.com".into()),
+            authorization: auth.map(str::to_string),
+            cookie: None,
+            forwarded_proto: None,
+            body: Vec::new(),
+        }
+    }
+
+    /// A replication swarm saves, starts and resets a replication task, and
+    /// saving or resetting one is an administrator's, as on
+    /// /api/replications/definition and /destroy. A pipeline swarm stays an
+    /// operator's. A kind this server does not know is held to the stricter
+    /// rule. The swarm acts for whoever started it, by this server's word.
+    #[test]
+    fn a_replication_swarm_needs_an_administrator_and_acts_for_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().canonicalize().unwrap();
+        let (operator, admin) = (key(&ws, Role::Operator), key(&ws, Role::Admin));
+        let state = WebState {
+            workspace: ws.clone(),
+            duckdb: std::path::PathBuf::from("duckdb"),
+            dist: ws.clone(),
+            host: "0.0.0.0".into(),
+            run_lock: pools(),
+            console: console_auth::Console::configure(&ws, "0.0.0.0", Some("s3cret")).unwrap(),
+            editor_runs: Default::default(),
+        };
+        let swarm = |auth: &str, body: &str| {
+            let mut req = request("POST", "/api/swarm_stream", Some(auth));
+            req.body = body.as_bytes().to_vec();
+            req
+        };
+        let code = |r: Result<console_auth::Identity, Reply>| r.map(|_| 200).unwrap_or_else(|reply| reply.code());
+
+        for kind in [r#""#, r#","kind":"pipeline""#] {
+            let body = format!(r#"{{"goal":"revenue per region"{kind}}}"#);
+            assert_eq!(code(swarm_gate(&swarm(&operator, &body), &state)), 200, "{body}");
+        }
+        for kind in [r#""replication""#, r#""Replication""#, "7"] {
+            let body = format!(r#"{{"goal":"keep orders in step","kind":{kind}}}"#);
+            assert_eq!(code(swarm_gate(&swarm(&operator, &body), &state)), 403, "{body}");
+            assert_eq!(code(swarm_gate(&swarm(&admin, &body), &state)), 200, "{body}");
+        }
+
+        let body = r#"{"goal":"keep orders in step","kind":"replication","by":"someone else","workspace":"D:/other"}"#;
+        let who = swarm_gate(&swarm(&admin, body), &state).unwrap();
+        let sent = swarm_request(&state, &who, body.as_bytes()).unwrap();
+        assert_eq!(sent["by"], json!(who.label));
+        assert_eq!(sent["workspace"], json!(ws.to_string_lossy()));
+        assert!(swarm_request(&state, &who, b"[1]").is_none());
     }
 }

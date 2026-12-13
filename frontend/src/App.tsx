@@ -2682,6 +2682,8 @@ export default function App() {
     const [showReplication, setShowReplication] = useState(false);
     /** A task Duckie drafted, opened in the Replication editor until saved or closed. */
     const [replicationDraft, setReplicationDraft] = useState<unknown>(null);
+    /** A task to open the Replication window on, from the swarm. */
+    const [replicationFocus, setReplicationFocus] = useState<string | null>(null);
     const [deployModalPipelineId, setDeployModalPipelineId] = useState<string | null>(null);
 
     const openJobIds = useMemo(() => new Set(jobs.map(j => j.id)), [jobs]);
@@ -3175,6 +3177,10 @@ export default function App() {
                     onPipeline={handleSwarmPipeline}
                     onRun={handleSwarmRun}
                     onLive={handleSwarmLive}
+                    onReplication={task => {
+                        setReplicationFocus(task);
+                        setShowReplication(true);
+                    }}
                 />
             ) : null}
 
@@ -3359,9 +3365,11 @@ export default function App() {
                 <ReplicationModal
                     workspacePath={workspacePathState}
                     draft={replicationDraft}
+                    focus={replicationFocus}
                     onClose={() => {
                         setShowReplication(false);
                         setReplicationDraft(null);
+                        setReplicationFocus(null);
                     }}
                 />
             ) : null}

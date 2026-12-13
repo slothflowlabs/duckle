@@ -5,7 +5,7 @@
 
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { isWebBackend } from '../web-fs';
-import type { StageId, SwarmEvent } from './swarm-state';
+import type { StageId, SwarmEvent, SwarmKind } from './swarm-state';
 
 export type ProviderKind = 'anthropic-account' | 'anthropic-key' | 'openai-compatible';
 
@@ -24,6 +24,10 @@ export type SwarmRequest = {
     provider: SwarmProvider;
     /** The crew: any number of agents, at least one in Build. */
     agents: { id: string; name: string; stage: StageId; brief: string }[];
+    /** What the run makes. Default: a pipeline. */
+    kind?: SwarmKind;
+    /** A replication run: the task to work on. None: a new one. */
+    task?: string;
 };
 
 export type SwarmStatus = {

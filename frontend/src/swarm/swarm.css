@@ -503,6 +503,55 @@
     border-radius: 5px;
     padding: 1px 5px;
 }
+/* What the swarm makes: a pipeline or a replication task. */
+.sw-kind {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 3px;
+    margin-bottom: 10px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg-2);
+}
+.sw-kind button {
+    border: 0;
+    border-radius: 9px;
+    padding: 6px 8px;
+    background: transparent;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+.sw-kind button.is-on {
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+}
+.sw-task {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    color: var(--text-2);
+    font-size: 12px;
+}
+.sw-task select {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: 9px;
+    background: var(--bg-2);
+    color: var(--text-1);
+    font: inherit;
+}
+.sw-foot-pair {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
 .sw-suggest {
     display: flex;
     flex-direction: column;

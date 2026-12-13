@@ -29,6 +29,8 @@ type Props = {
     workspacePath: string | null;
     /** A definition Duckie drafted: opened in the editor, unsaved. */
     draft?: unknown;
+    /** A task to show opened, such as one the swarm worked on. */
+    focus?: string | null;
     onClose: () => void;
 };
 
@@ -103,11 +105,11 @@ function standing(s: ReplicationStatus): { label: string; tone: 'ok' | 'warn' | 
     return { label: 'Stopped', tone: 'idle' };
 }
 
-export default function ReplicationModal({ workspacePath, draft, onClose }: Props) {
+export default function ReplicationModal({ workspacePath, draft, focus, onClose }: Props) {
     const [tasks, setTasks] = useState<ReplicationStatus[]>([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
-    const [open, setOpen] = useState<string | null>(null);
+    const [open, setOpen] = useState<string | null>(focus ?? null);
     const [view, setView] = useState<ReplicationView | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
     const [outcome, setOutcome] = useState<{ task: string; result: Outcome } | null>(null);

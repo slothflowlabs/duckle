@@ -267,6 +267,8 @@ The crew has no fixed size. In the **Crew** tab, add as many agents as you like 
 
 Every step is a call to Duckle's own MCP tools, so a swarm can do nothing an agent connected over MCP could not. It writes one new pipeline of its own (`pipelines/swarm_*.json`) and never one you made, and its tools read only the workspace. Its checks are Duckle quality gates (`qa.unique`, `qa.notnull`, `qa.reconcile` and the like), so they stay in the pipeline and run every time it does. The canvas follows along: steps appear as they are written, and each run lights them up with their row counts.
 
+**A replication task instead of a pipeline.** Switch the mission from **Pipeline** to **Replication task**, and the crew works on a [Duckle Replication](#duckle-replication-tables-kept-in-step-across-databases-and-regions-replicate) task: a new one named from the goal (`replications/swarm_*.json`), or one you pick. Discover finds the saved connections and the source tables, Design plans each target, Build saves the definition and validates it against the source, Test starts the task and compares every table with its source, Repair fixes the definition, copies a table again or restarts the task (and resets it only when nothing else can recover it), and Review reports what it keeps in step, its latency and its backlog. Every tool acts on that one task, whatever name an agent passes: the swarm can list the workspace's other tasks but never change them, and no stage can remove a task. Each change goes into the task's event log under the agent's name (`swarm agent Tester`). In the web editor a replication swarm needs the admin role, as saving a task does, and the log also names who launched it (`swarm agent Tester for alice`). When it finishes, one click opens the task in the Replication window.
+
 Any model that can call tools:
 
 - **Claude**, through **your Anthropic account** or an **API key**. The account route uses Anthropic's own sign-in, [`ant auth login`](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart) (Windows builds on [the releases page](https://github.com/anthropics/anthropic-cli/releases)): no key to paste, and Duckle never sees or stores a credential. Use is billed to your Claude Console organization; Max, Ultra and Team plans include monthly API credits you can claim for it. Claude runs with adaptive thinking, whose summaries stream into the swarm view, and with Anthropic's server-side fallback for a declined turn.
@@ -2501,6 +2503,12 @@ Claude Code, Claude Desktop or any MCP client the same control, and
 public.orders from Postgres to MySQL and keep it in step") and it drafts a task.
 **Open in Replication** puts the draft in the Replication editor, unsaved: point
 each `connectionRef` at a saved connection, save, check and start it yourself.
+
+**From the swarm.** Switch the swarm's mission to **Replication task** and a
+crew of agents sets up a new task from the goal, or takes on the one you pick:
+it saves and validates the definition, starts the task, compares every table
+with its source and repairs what the comparison finds, each change logged under
+the agent's name. See [Swarm mode](#swarm-mode-a-goal-in-a-tested-pipeline-out).
 
 ### Backfill without the desktop app (`backfill`)
 

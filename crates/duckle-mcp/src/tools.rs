@@ -1812,6 +1812,32 @@ fn t_baseline_clear(args: &Value) -> Result<Value, String> {
         .map_err(|e| e.to_string())
 }
 
+thread_local! {
+    /// Who the replication tools record an action as taken by: "mcp" for a
+    /// client over the protocol. Only this process sets it (the swarm names
+    /// the agent whose call it is), so nothing a client sends can change it.
+    static ACTOR: std::cell::RefCell<String> = std::cell::RefCell::new("mcp".to_string());
+}
+
+/// Run `f` with the replication actions it takes recorded as taken by `by`.
+pub fn as_actor<T>(by: &str, f: impl FnOnce() -> T) -> T {
+    // Put the label back however `f` ends, a panic included: a tool call
+    // that panicked must not leave the next one recorded as its agent.
+    struct Restore(String);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let before = std::mem::take(&mut self.0);
+            ACTOR.with(|a| *a.borrow_mut() = before);
+        }
+    }
+    let _restore = Restore(ACTOR.with(|a| a.replace(by.to_string())));
+    f()
+}
+
+pub(crate) fn actor() -> String {
+    ACTOR.with(|a| a.borrow().clone())
+}
+
 /// Duckle Replication over MCP. Reading and control requests go through
 /// `duckle_duckdb_engine::replication`, the functions the CLI, the web console
 /// and the desktop app use. Anything that connects to a database runs
@@ -1855,21 +1881,21 @@ fn t_replication_events(args: &Value) -> Result<Value, String> {
 fn t_replication_save(args: &Value) -> Result<Value, String> {
     let ws = arg_str(args, "workspace").ok_or("missing 'workspace'")?;
     let def = args.get("definition").filter(|v| v.is_object()).ok_or("missing 'definition' (an object)")?;
-    duckle_duckdb_engine::replication::save_edited(std::path::Path::new(ws), def, "mcp")
+    duckle_duckdb_engine::replication::save_edited(std::path::Path::new(ws), def, &actor())
 }
 
 fn t_replication_start(args: &Value) -> Result<Value, String> {
     let (ws, task) = replication_target(args)?;
     let runner = resolve_runner().ok_or("duckle-runner binary not found; set DUCKLE_RUNNER_BIN")?;
     let duckdb = resolve_duckdb(None);
-    let pid = duckle_duckdb_engine::replication::launch(&runner, &ws, &task, duckdb.as_deref(), "mcp")?;
+    let pid = duckle_duckdb_engine::replication::launch(&runner, &ws, &task, duckdb.as_deref(), &actor())?;
     Ok(json!({ "started": task, "pid": pid }))
 }
 
 fn t_replication_stop(args: &Value) -> Result<Value, String> {
     use duckle_duckdb_engine::replication;
     let (ws, task) = replication_target(args)?;
-    replication::request_stop(&ws, &task, "mcp")?;
+    replication::request_stop(&ws, &task, &actor())?;
     Ok(json!({ "task": task, "stopRequested": true, "running": replication::state::is_running(&ws, &task) }))
 }
 
@@ -1877,7 +1903,7 @@ fn t_replication_reload(args: &Value) -> Result<Value, String> {
     let (ws, task) = replication_target(args)?;
     let table = arg_str(args, "table").ok_or("missing 'table' (schema.table)")?;
     let target = arg_str(args, "target");
-    duckle_duckdb_engine::replication::request_reload(&ws, &task, table, target, "mcp")?;
+    duckle_duckdb_engine::replication::request_reload(&ws, &task, table, target, &actor())?;
     Ok(json!({ "task": task, "table": table, "target": target, "reloadRequested": true }))
 }
 
@@ -1910,7 +1936,7 @@ fn t_replication_runner_with(args: &Value, verb: &str, pass: &[&str], extra: &[&
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    cmd.arg("replicate").arg(verb).arg(&task).arg("--workspace").arg(&ws).arg("--json").arg("--by").arg("mcp");
+    cmd.arg("replicate").arg(verb).arg(&task).arg("--workspace").arg(&ws).arg("--json").arg("--by").arg(actor());
     if let Some(d) = resolve_duckdb(None) {
         cmd.arg("--duckdb").arg(d);
     }
@@ -3678,5 +3704,40 @@ mod workspace_data_tools {
         assert_eq!(names, ["id", "customer", "amount"], "{out}");
         assert_eq!(out["sampleRows"].as_array().unwrap().len(), 2);
         let _ = std::fs::remove_dir_all(ws);
+    }
+}
+
+#[cfg(test)]
+mod replication_actor {
+    use super::*;
+
+    /// Every replication action records who took it. A client over the
+    /// protocol is "mcp"; the swarm runs each agent's calls as that agent.
+    /// Outside those calls the label is "mcp" again, even after one panicked.
+    #[test]
+    fn a_replication_action_is_recorded_as_whoever_the_call_runs_as() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().canonicalize().unwrap();
+        let ws = ws.to_string_lossy().to_string();
+        let definition = json!({
+            "name": "orders",
+            "source": { "componentId": "src.postgres", "properties": {}, "tables": ["public.orders"] },
+            "targets": [{ "name": "eu", "componentId": "snk.duckdb", "properties": { "database": "eu.duckdb" } }]
+        });
+        t_replication_save(&json!({ "workspace": ws, "definition": definition })).unwrap();
+        as_actor("swarm agent Fixer", || {
+            t_replication_stop(&json!({ "workspace": ws, "task": "orders" })).unwrap();
+        });
+        let crashed = std::panic::catch_unwind(|| as_actor("swarm agent Crash", || panic!("a tool panicked")));
+        assert!(crashed.is_err());
+        t_replication_reload(&json!({ "workspace": ws, "task": "orders", "table": "public.orders" })).unwrap();
+
+        let events = duckle_duckdb_engine::replication::state::read_events(std::path::Path::new(&ws), "orders", 10);
+        let by: Vec<(&str, &str)> = events.iter().map(|e| (e.kind.as_str(), e.by.as_str())).collect();
+        assert_eq!(
+            by,
+            [("definition", "mcp"), ("stop-requested", "swarm agent Fixer"), ("reload-requested", "mcp")],
+            "who each action is recorded as"
+        );
     }
 }
