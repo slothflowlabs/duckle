@@ -1,0 +1,847 @@
+//! The replication loop: read what changed at the source, store it, apply it
+//! to every target, and go round again.
+//!
+//! Each step is made durable before the next relies on it, which is what lets
+//! the loop be stopped, killed or crash anywhere:
+//!
+//! 1. a batch is stored (whole, or not at all) before the source is told it
+//!    may let go of those changes;
+//! 2. a target records a batch as applied only after every table in it has
+//!    landed, and applying a batch twice lands the same rows;
+//! 3. a table's first copy is taken while the slot already holds every change
+//!    made since, and those changes are applied after it.
+
+use super::apply;
+use super::pg::{self, Source};
+use super::state::{self, now_rfc3339, Desired, TablePhase, TableProgress, TableShape};
+use super::store::{self, Manifest};
+use super::task::{self, InitialLoad, Mode, TableName, Task, TargetSpec};
+use crate::DuckdbEngine;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+
+/// Fills in what a definition refers to - saved connections, `${ENV:...}`,
+/// the workspace - so the task can connect. Supplied by the caller, because
+/// the resolvers live in crates that depend on this one.
+pub type Resolver = Box<dyn Fn(&mut Task) -> Result<(), String> + Send + Sync>;
+
+/// How many stored batches one apply may take together. Applying several at
+/// once lands the same rows as applying them one by one, in far fewer writes.
+const MAX_BATCHES_PER_APPLY: usize = 50;
+
+/// What one pass did.
+#[derive(Debug, Default, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CycleReport {
+    /// The batch stored this pass, and the changes in it.
+    pub stored: Option<(u64, u64)>,
+    /// Per target: batches applied and the last one.
+    pub applied: Vec<(String, usize, u64)>,
+    /// Tables copied: target, table, rows.
+    /// Target, table, rows copied (None when the target could not be counted).
+    pub loaded: Vec<(String, String, Option<u64>)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture_error: Option<String>,
+    /// Per target: what stopped it this pass.
+    pub target_errors: Vec<(String, String)>,
+}
+
+impl CycleReport {
+    pub fn did_work(&self) -> bool {
+        self.stored.is_some() || self.applied.iter().any(|a| a.1 > 0) || !self.loaded.is_empty()
+    }
+
+    pub fn errors(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.capture_error.iter().map(|e| format!("capture: {e}")).collect();
+        out.extend(self.target_errors.iter().map(|(t, e)| format!("{t}: {e}")));
+        out
+    }
+}
+
+pub struct Replicator {
+    engine: DuckdbEngine,
+    workspace: PathBuf,
+    name: String,
+    actor: String,
+    resolve: Resolver,
+    task: Task,
+    definition_mtime: Option<SystemTime>,
+    /// The source has been checked and its publication and slot made, for the
+    /// definition as it now is.
+    prepared: bool,
+    shapes: BTreeMap<TableName, TableShape>,
+    started_at: String,
+}
+
+fn mtime(p: &Path) -> Option<SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
+fn host() -> String {
+    std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_default()
+}
+
+impl Replicator {
+    /// Load, check and resolve a task. Refuses a definition with errors.
+    pub fn new(engine: DuckdbEngine, workspace: &Path, name: &str, actor: &str, resolve: Resolver) -> Result<Self, String> {
+        let path = task::definition_path(workspace, name);
+        let mut task = task::load(workspace, name)?;
+        let issues = task::validate(&task);
+        let errs = task::errors(&issues);
+        if !errs.is_empty() {
+            return Err(errs.iter().map(|i| format!("{}: {}", i.field, i.message)).collect::<Vec<_>>().join("; "));
+        }
+        resolve(&mut task)?;
+        Ok(Replicator {
+            engine: engine.without_previews(),
+            workspace: workspace.to_path_buf(),
+            name: name.to_string(),
+            actor: actor.to_string(),
+            resolve,
+            task,
+            definition_mtime: mtime(&path),
+            prepared: false,
+            shapes: BTreeMap::new(),
+            started_at: now_rfc3339(),
+        })
+    }
+
+    pub fn task(&self) -> &Task {
+        &self.task
+    }
+
+    fn event(&self, kind: &str, message: &str) {
+        state::record_event(&self.workspace, &self.name, kind, &self.actor, &self.task.scrub(message));
+    }
+
+    fn beat(&self, phase: &str, message: Option<String>, error: Option<String>) {
+        let _ = state::write_heartbeat(
+            &self.workspace,
+            &self.name,
+            &state::Heartbeat {
+                pid: std::process::id(),
+                host: host(),
+                started_at: self.started_at.clone(),
+                beat_at: now_rfc3339(),
+                phase: phase.to_string(),
+                message,
+                error,
+            },
+        );
+    }
+
+    /// Pick up an edited definition between passes: a table added is copied and
+    /// then followed, one removed is let go.
+    fn reload_definition_if_changed(&mut self) -> Result<(), String> {
+        let path = task::definition_path(&self.workspace, &self.name);
+        let now = mtime(&path);
+        if now == self.definition_mtime {
+            return Ok(());
+        }
+        let mut fresh = task::load(&self.workspace, &self.name)?;
+        let issues = task::validate(&fresh);
+        let errs = task::errors(&issues);
+        if !errs.is_empty() {
+            return Err(format!(
+                "the edited definition has errors, so the previous one is kept: {}",
+                errs.iter().map(|i| format!("{}: {}", i.field, i.message)).collect::<Vec<_>>().join("; ")
+            ));
+        }
+        (self.resolve)(&mut fresh)?;
+        if fresh.slot() != self.task.slot() || fresh.publication() != self.task.publication() {
+            return Err("the slot or publication was renamed in the definition; stop the task and reset it to move to the new names".into());
+        }
+        self.task = fresh;
+        self.definition_mtime = now;
+        self.prepared = false;
+        self.event("definition", "definition changed; picked up");
+        Ok(())
+    }
+
+    fn source(&self) -> Result<Source<'_>, String> {
+        let owns = self.task.source.publication.as_deref().map(str::trim).unwrap_or("").is_empty();
+        Source::new(&self.engine, &self.task.source.properties, self.task.slot(), self.task.publication(), owns)
+    }
+
+    /// Check the source and make its publication and slot, once per definition.
+    fn prepare(&mut self) -> Result<(), String> {
+        let source = self.source()?;
+        let server = source.server()?;
+        if server.wal_level != "logical" {
+            return Err(format!(
+                "the source's wal_level is '{}'; reading changes needs 'logical'. Run ALTER SYSTEM SET wal_level = logical and restart PostgreSQL (on a managed service, set it in the parameter group)",
+                server.wal_level
+            ));
+        }
+        let names = self.task.tables();
+        let infos = source.tables(&names)?;
+        let missing: Vec<String> =
+            names.iter().filter(|n| !infos.iter().any(|i| &i.name == *n)).map(|n| n.to_string()).collect();
+        if !missing.is_empty() {
+            return Err(format!("not found at the source (or not visible to this user): {}", missing.join(", ")));
+        }
+        let needs_key = self.task.targets.iter().any(|t| t.mode == Mode::Mirror);
+        let problems: Vec<String> = infos.iter().flat_map(|i| pg::table_problems(i, needs_key)).collect();
+        if !problems.is_empty() {
+            return Err(problems.join("; "));
+        }
+        for w in infos.iter().flat_map(pg::table_warnings) {
+            self.event("warning", &w);
+        }
+        let via_root = server.version_num >= 130_000 && infos.iter().any(|i| i.kind == "p");
+        let added = source.ensure_publication(&infos, via_root)?;
+        if !added.is_empty() {
+            let list: Vec<String> = added.iter().map(|n| n.to_string()).collect();
+            self.event("source", &format!("publication {} now publishes {}", source.publication, list.join(", ")));
+        }
+
+        let mut cap = self.reconciled_capture()?;
+        match source.slot_state()? {
+            Some(slot) => {
+                if slot.plugin != "pgoutput" {
+                    return Err(format!("slot {} decodes with '{}'; this task needs a slot of its own", source.slot, slot.plugin));
+                }
+                if !slot.same_database {
+                    return Err(format!("slot {} belongs to another database on this server", source.slot));
+                }
+                if slot.wal_status == "lost" {
+                    return Err(format!(
+                        "slot {} lost the log it was holding (PostgreSQL removed it, usually because of max_slot_wal_keep_size), so changes are missing. Reset the task to start again from a fresh copy",
+                        source.slot
+                    ));
+                }
+                cap.lag_bytes = slot.lag_bytes;
+            }
+            None => {
+                if cap.last_seq > 0 || cap.end_lsn.is_some() {
+                    return Err(format!(
+                        "slot {} no longer exists, so the changes made since this task last read ({}) are gone. Reset the task to start again from a fresh copy of every table",
+                        source.slot,
+                        cap.end_lsn.clone().unwrap_or_default()
+                    ));
+                }
+                let at = source.create_slot()?;
+                self.event("source", &format!("created slot {} at {at}", source.slot));
+                cap.slot_created_lsn = Some(at);
+            }
+        }
+        self.shapes = infos.iter().map(|i| (i.name.clone(), i.shape())).collect();
+        cap.tables = infos.iter().map(|i| (i.name.to_string(), i.shape())).collect();
+        cap.updated_at = Some(now_rfc3339());
+        state::write_capture(&self.workspace, &self.name, &cap)?;
+        self.prepared = true;
+        Ok(())
+    }
+
+    /// The capture state, caught up with the store: a batch stored by a pass
+    /// that died before saving its state is still a batch that exists.
+    fn reconciled_capture(&self) -> Result<state::CaptureState, String> {
+        let mut cap = state::read_capture(&self.workspace, &self.name);
+        if let Some(&last) = store::list(&self.workspace, &self.name).last() {
+            if last > cap.last_seq {
+                let m = store::read_manifest(&self.workspace, &self.name, last)?;
+                cap.last_seq = last;
+                cap.end_lsn = Some(m.end_lsn);
+                cap.last_commit_ts = m.last_commit_ts;
+            }
+        }
+        Ok(cap)
+    }
+
+    /// Read and store what changed. Returns the batch stored, if any.
+    fn capture(&mut self) -> Result<Option<Manifest>, String> {
+        if !self.prepared {
+            self.prepare()?;
+        }
+        let source = self.source()?;
+        let mut cap = self.reconciled_capture()?;
+        if let Some(lsn) = &cap.end_lsn {
+            source.advance(lsn)?;
+        }
+        let messages = source.peek(self.task.options.max_batch_changes)?;
+        let seq = cap.last_seq + 1;
+        let decoded = pg::decode(seq, &messages, &self.shapes)?;
+        let mut stored = None;
+        if decoded.tables.values().any(|t| !t.rows.is_empty()) {
+            let m = store::write(&self.engine, &self.workspace, &self.name, seq, &decoded, &self.shapes)?;
+            cap.last_seq = seq;
+            cap.end_lsn = Some(m.end_lsn.clone());
+            cap.last_commit_ts = m.last_commit_ts.clone();
+            stored = Some(m);
+        } else if let Some(end) = decoded.end_lsn {
+            // Transactions that changed nothing this task holds: move past them,
+            // or the source would keep their log for nothing.
+            cap.end_lsn = Some(end);
+        }
+        if let Some(slot) = source.slot_state()? {
+            cap.lag_bytes = slot.lag_bytes;
+        }
+        cap.updated_at = Some(now_rfc3339());
+        state::write_capture(&self.workspace, &self.name, &cap)?;
+        if let Some(end) = &cap.end_lsn {
+            // Stored, so the source may let go now rather than next pass.
+            source.advance(end)?;
+        }
+        Ok(stored)
+    }
+
+    /// Turn reload requests into tables waiting for a fresh copy, and clear
+    /// them from the control file.
+    fn take_reloads(&self) -> Result<(), String> {
+        let control = state::read_control(&self.workspace, &self.name);
+        if control.reload.is_empty() {
+            return Ok(());
+        }
+        for r in &control.reload {
+            for target in &self.task.targets {
+                if r.target.as_deref().is_some_and(|t| t != target.name) {
+                    continue;
+                }
+                let mut st = state::read_target(&self.workspace, &self.name, &target.name);
+                let p = st.tables.entry(r.table.clone()).or_default();
+                p.phase = TablePhase::Pending;
+                p.loaded_at = None;
+                state::write_target(&self.workspace, &self.name, &target.name, &st)?;
+            }
+            self.event("reload", &format!("{} queued for a fresh copy (asked by {})", r.table, r.requested_by));
+        }
+        let taken = control.reload.clone();
+        state::update_control(&self.workspace, &self.name, &self.actor, |c| c.reload.retain(|r| !taken.contains(r)))?;
+        Ok(())
+    }
+
+    /// Copy one table to a target and give it the key its upsert needs.
+    fn load(&self, target: &TargetSpec, table: &TableName, key: &[String]) -> Result<Option<u64>, String> {
+        let doc = apply::load_doc(&self.task, target, table)?;
+        let run = format!("replication-{}-{}-load", self.name, target.name);
+        let result = self.engine.execute_pipeline_named(&doc, &run);
+        if result.status != "ok" {
+            return Err(format!(
+                "copying {table}: {}",
+                result.error.clone().unwrap_or_else(|| format!("the run ended {}", result.status))
+            ));
+        }
+        if target.initial_load == InitialLoad::Overwrite {
+            if let Some(sql) = apply::primary_key_sql(target, table, &apply::write_key(target.mode, key)) {
+                self.engine
+                    .run(None, &sql, false)
+                    .map_err(|e| format!("copied {table}, but could not give it a primary key: {e}"))?;
+            }
+        }
+        // Most database sinks count nothing, as a count would be another pass
+        // over the source. Such a copy is counted where it landed, and one that
+        // cannot be counted there is reported as not counted, never as 0 rows.
+        Ok(result.nodes.get("dst").and_then(|n| n.rows).or_else(|| count_target(&self.engine, target, table).ok()))
+    }
+
+    /// Bring one target up to date: copy what needs copying, then apply every
+    /// stored batch it has not, in order.
+    fn apply_target(&self, target: &TargetSpec, report: &mut CycleReport) -> Result<(), String> {
+        let ws = &self.workspace;
+        let mut st = state::read_target(ws, &self.name, &target.name);
+        let wanted: Vec<String> = self.task.tables().iter().map(|t| t.to_string()).collect();
+        for t in &wanted {
+            let p = st.tables.entry(t.clone()).or_default();
+            if p.phase == TablePhase::Removed {
+                p.phase = TablePhase::Pending;
+            }
+        }
+        for (t, p) in st.tables.iter_mut() {
+            if !wanted.contains(t) {
+                p.phase = TablePhase::Removed;
+            }
+        }
+
+        // First copies and reloads.
+        let pending: Vec<String> =
+            st.tables.iter().filter(|(_, p)| p.phase == TablePhase::Pending).map(|(t, _)| t.clone()).collect();
+        for t in pending {
+            let name = TableName::parse(&t).ok_or_else(|| format!("'{t}' is not a table name"))?;
+            let shape = self.shapes.get(&name).cloned().unwrap_or_default();
+            let p = st.tables.get_mut(&t).expect("listed above");
+            if target.initial_load == InitialLoad::None && p.loaded_at.is_none() {
+                p.phase = TablePhase::Ready;
+                p.columns = shape.columns.iter().map(|c| c.0.clone()).collect();
+                continue;
+            }
+            self.beat("loading", Some(format!("copying {t} to {}", target.name)), None);
+            let rows = self.load(target, &name, &shape.key)?;
+            let p = st.tables.get_mut(&t).expect("listed above");
+            *p = TableProgress {
+                phase: TablePhase::Ready,
+                loaded_at: Some(now_rfc3339()),
+                loaded_rows: rows,
+                columns: shape.columns.iter().map(|c| c.0.clone()).collect(),
+                ..p.clone()
+            };
+            state::write_target(ws, &self.name, &target.name, &st)?;
+            self.event("load", &format!("copied {t} to {}{}", target.name, counted(rows)));
+            report.loaded.push((target.name.clone(), t.clone(), rows));
+        }
+
+        // Stored batches, in order.
+        let waiting: Vec<u64> =
+            store::list(ws, &self.name).into_iter().filter(|s| *s > st.applied_seq).take(MAX_BATCHES_PER_APPLY).collect();
+        if waiting.is_empty() {
+            state::write_target(ws, &self.name, &target.name, &st)?;
+            report.applied.push((target.name.clone(), 0, st.applied_seq));
+            return Ok(());
+        }
+        if waiting[0] != st.applied_seq + 1 {
+            return Err(format!(
+                "batch {} is not in the store, so the batches after it cannot be applied in order. Reload every table on this target",
+                st.applied_seq + 1
+            ));
+        }
+        let run: Vec<u64> = waiting.iter().enumerate().take_while(|(i, s)| **s == waiting[0] + *i as u64).map(|(_, s)| *s).collect();
+        let mut manifests = Vec::new();
+        for seq in &run {
+            let m = store::read_manifest(ws, &self.name, *seq)?;
+            store::verify(ws, &self.name, &m)?;
+            manifests.push(m);
+        }
+        let ready: Vec<apply::TableBatches> = apply::by_table(ws, &self.name, &manifests)
+            .into_iter()
+            .filter(|b| st.tables.get(&b.table.to_string()).is_some_and(|p| p.phase == TablePhase::Ready))
+            .collect();
+        if !ready.is_empty() {
+            for b in &ready {
+                self.add_new_columns(target, b, &mut st)?;
+            }
+            self.beat("applying", Some(format!("applying batches {}-{} to {}", run[0], run[run.len() - 1], target.name)), None);
+            let (doc, sinks) = apply::apply_doc(target, &ready)?;
+            let label = format!("replication-{}-{}", self.name, target.name);
+            let result = self.engine.execute_pipeline_named(&doc, &label);
+            if result.status != "ok" {
+                let mut parts: Vec<String> = sinks
+                    .iter()
+                    .filter_map(|(id, table)| {
+                        let n = result.nodes.get(id)?;
+                        n.error.as_ref().map(|e| format!("{table}: {e}"))
+                    })
+                    .collect();
+                if parts.is_empty() {
+                    parts.push(result.error.clone().unwrap_or_else(|| format!("the apply ended {}", result.status)));
+                }
+                return Err(format!("applying batches {}-{}: {}", run[0], run[run.len() - 1], parts.join("; ")));
+            }
+        }
+        for m in &manifests {
+            for t in &m.tables {
+                if let Some(p) = st.tables.get_mut(&t.table).filter(|p| p.phase == TablePhase::Ready) {
+                    p.inserts += t.counts.inserts;
+                    p.updates += t.counts.updates;
+                    p.deletes += t.counts.deletes;
+                    p.truncates += t.counts.truncates;
+                }
+            }
+        }
+        let last = manifests.last().expect("at least one batch");
+        st.applied_seq = last.seq;
+        st.applied_at = Some(now_rfc3339());
+        if let Some(ts) = &last.last_commit_ts {
+            st.last_commit_ts = Some(ts.clone());
+            if let Ok(t) = chrono::DateTime::parse_from_str(&format!("{ts}00"), "%Y-%m-%d %H:%M:%S%.f%z") {
+                let secs = (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_milliseconds() as f64 / 1000.0;
+                st.last_latency_seconds = Some(secs.max(0.0));
+            }
+        }
+        st.error = None;
+        st.error_at = None;
+        st.failures = 0;
+        state::write_target(ws, &self.name, &target.name, &st)?;
+        report.applied.push((target.name.clone(), manifests.len(), last.seq));
+        Ok(())
+    }
+
+    /// A column added at the source arrives in a batch before the target table
+    /// has it. A PostgreSQL target is given it, typed as the source declares
+    /// it; anywhere else the apply stops and says what to add.
+    fn add_new_columns(&self, target: &TargetSpec, b: &apply::TableBatches, st: &mut state::TargetState) -> Result<(), String> {
+        let table = b.table.to_string();
+        let Some(p) = st.tables.get_mut(&table) else { return Ok(()) };
+        if p.columns.is_empty() {
+            p.columns = b.columns.clone();
+            return Ok(());
+        }
+        let new: Vec<String> = b.columns.iter().filter(|c| !p.columns.contains(c) && !apply::is_meta(c)).cloned().collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        let declared = |c: &str| {
+            self.shapes
+                .get(&b.table)
+                .and_then(|s| s.columns.iter().find(|(n, _)| n == c).map(|(_, t)| t.clone()))
+                .unwrap_or_else(|| "text".into())
+        };
+        if target.component_id != "snk.postgres" {
+            let adds: Vec<String> = new.iter().map(|c| format!("{c} ({})", declared(c))).collect();
+            return Err(format!(
+                "{table} gained column(s) {} at the source; add them to the target table, and the task carries on by itself",
+                adds.join(", ")
+            ));
+        }
+        let (schema, name) = task::target_table(target, &b.table);
+        let qi = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+        let qualified = match schema {
+            Some(s) => format!("{}.{}", qi(&s), qi(&name)),
+            None => qi(&name),
+        };
+        let attach = crate::plan::db_attach(&serde_json::Value::Object(target.properties.clone()), "postgres", 5432, false);
+        for c in &new {
+            let statement = format!("ALTER TABLE {qualified} ADD COLUMN IF NOT EXISTS {} {}", qi(c), declared(c));
+            self.engine
+                .run(None, &format!("{attach}CALL postgres_execute('duckle_dst', '{}');", statement.replace('\'', "''")), false)
+                .map_err(|e| format!("{table}: adding column {c} on the target: {e}"))?;
+            self.event("schema", &format!("added column {c} to {table} on {}", target.name));
+        }
+        p.columns.extend(new);
+        Ok(())
+    }
+
+    /// When a target that failed may try again: doubling, up to five minutes.
+    fn backed_off(st: &state::TargetState) -> bool {
+        if st.failures == 0 {
+            return false;
+        }
+        let wait = Duration::from_secs((1u64 << st.failures.min(8)).min(300));
+        st.error_at
+            .as_deref()
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+            .map(|t| chrono::Utc::now() - t.with_timezone(&chrono::Utc) < chrono::Duration::from_std(wait).unwrap_or_default())
+            .unwrap_or(false)
+    }
+
+    /// One pass: capture, then every target. A source that cannot be read does
+    /// not stop the targets catching up on what was already stored, and one
+    /// target failing does not hold up the others.
+    pub fn cycle(&mut self) -> CycleReport {
+        let mut report = CycleReport::default();
+        // Every error below is scrubbed where it is caught: from here it goes
+        // to the status, the events and whoever asked.
+        if let Err(e) = self.reload_definition_if_changed() {
+            report.capture_error = Some(self.task.scrub(&e));
+            return report;
+        }
+        if let Err(e) = self.take_reloads() {
+            report.capture_error = Some(self.task.scrub(&e));
+        }
+        self.beat("capturing", None, None);
+        match self.capture() {
+            Ok(Some(m)) => report.stored = Some((m.seq, m.changes())),
+            Ok(None) => {}
+            Err(e) => {
+                self.prepared = false;
+                report.capture_error = Some(self.task.scrub(&e));
+            }
+        }
+        for target in self.task.targets.clone() {
+            let mut st = state::read_target(&self.workspace, &self.name, &target.name);
+            if Self::backed_off(&st) {
+                continue;
+            }
+            if let Err(e) = self.apply_target(&target, &mut report) {
+                let e = self.task.scrub(&e);
+                st = state::read_target(&self.workspace, &self.name, &target.name);
+                let repeated = st.error.as_deref() == Some(e.as_str());
+                st.failures = st.failures.saturating_add(1);
+                st.error = Some(e.clone());
+                st.error_at = Some(now_rfc3339());
+                let _ = state::write_target(&self.workspace, &self.name, &target.name, &st);
+                if !repeated {
+                    self.event("error", &format!("{}: {e}", target.name));
+                }
+                report.target_errors.push((target.name.clone(), e));
+            }
+        }
+        let applied_by_all = self
+            .task
+            .targets
+            .iter()
+            .map(|t| state::read_target(&self.workspace, &self.name, &t.name).applied_seq)
+            .min()
+            .unwrap_or(0);
+        store::prune(&self.workspace, &self.name, applied_by_all, self.task.options.retain_hours);
+        report
+    }
+
+    /// Run until stopped: by the flag, or by a stop asked for in the control
+    /// file, or after `max_cycles` passes. Holds the task for its whole life,
+    /// so a second runner of the same task is refused.
+    pub fn run(&mut self, max_cycles: Option<u64>, stop: Arc<AtomicBool>) -> Result<u64, String> {
+        let _held = state::claim(&self.workspace, &self.name)?;
+        state::update_control(&self.workspace, &self.name, &self.actor, |c| c.desired = Desired::Running)?;
+        store::clean_partial(&self.workspace, &self.name);
+        self.started_at = now_rfc3339();
+        self.event("start", &format!("started (process {})", std::process::id()));
+        let mut cycles = 0u64;
+        let mut failures = 0u32;
+        let mut last_error: Option<String> = None;
+        let wants_stop = |ws: &Path, name: &str| {
+            stop.load(Ordering::Relaxed) || state::read_control(ws, name).desired == Desired::Stopped
+        };
+        while !wants_stop(&self.workspace, &self.name) {
+            let report = self.cycle();
+            cycles += 1;
+            let errors = report.errors();
+            let pause = if errors.is_empty() {
+                failures = 0;
+                if last_error.take().is_some() {
+                    self.event("recovered", "running normally again");
+                }
+                let phase = if report.did_work() { "running" } else { "idle" };
+                self.beat(phase, Some(summary(&report)), None);
+                if report.did_work() {
+                    Duration::ZERO
+                } else {
+                    Duration::from_millis(self.task.options.idle_ms)
+                }
+            } else {
+                failures = failures.saturating_add(1);
+                let joined = errors.join("; ");
+                if report.capture_error.is_some() && last_error.as_deref() != Some(joined.as_str()) {
+                    self.event("error", &joined);
+                }
+                last_error = Some(joined.clone());
+                self.beat("waiting", Some(summary(&report)), Some(joined));
+                Duration::from_secs((1u64 << failures.min(8)).min(300))
+            };
+            if max_cycles.is_some_and(|m| cycles >= m) {
+                break;
+            }
+            let until = Instant::now() + pause;
+            let mut checked = Instant::now();
+            while Instant::now() < until {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                if checked.elapsed() >= Duration::from_secs(1) {
+                    if state::read_control(&self.workspace, &self.name).desired == Desired::Stopped {
+                        break;
+                    }
+                    checked = Instant::now();
+                }
+                std::thread::sleep(Duration::from_millis(100).min(until.saturating_duration_since(Instant::now())));
+            }
+        }
+        self.beat("stopped", None, None);
+        self.event("stop", &format!("stopped after {cycles} pass(es)"));
+        Ok(cycles)
+    }
+}
+
+fn summary(r: &CycleReport) -> String {
+    let mut parts = Vec::new();
+    if let Some((seq, n)) = r.stored {
+        parts.push(format!("stored batch {seq} ({n} changes)"));
+    }
+    for (t, n, last) in &r.applied {
+        if *n > 0 {
+            parts.push(format!("{t}: applied {n} batch(es) to {last}"));
+        }
+    }
+    for (t, table, rows) in &r.loaded {
+        parts.push(format!("{t}: copied {table}{}", counted(*rows)));
+    }
+    if parts.is_empty() {
+        "no new changes".into()
+    } else {
+        parts.join("; ")
+    }
+}
+
+/// Ask a task to stop. A running task stops after the batch in flight.
+pub fn request_stop(workspace: &Path, name: &str, by: &str) -> Result<(), String> {
+    task::load(workspace, name)?;
+    state::update_control(workspace, name, by, |c| c.desired = Desired::Stopped)?;
+    state::record_event(workspace, name, "stop-requested", by, "stop requested");
+    Ok(())
+}
+
+/// Ask for a table to be copied again, on one target or all of them.
+pub fn request_reload(workspace: &Path, name: &str, table: &str, target: Option<&str>, by: &str) -> Result<(), String> {
+    let t = task::load(workspace, name)?;
+    let parsed = TableName::parse(table).ok_or_else(|| format!("'{table}' is not schema.table"))?;
+    if !t.tables().contains(&parsed) {
+        return Err(format!("{parsed} is not one of this task's tables"));
+    }
+    if let Some(target) = target {
+        if t.target(target).is_none() {
+            return Err(format!("this task has no target named {target}"));
+        }
+    }
+    state::update_control(workspace, name, by, |c| {
+        c.reload.push(state::ReloadRequest {
+            table: parsed.to_string(),
+            target: target.map(str::to_string),
+            requested_at: now_rfc3339(),
+            requested_by: by.to_string(),
+        })
+    })?;
+    state::record_event(workspace, name, "reload-requested", by, &format!("reload of {parsed} requested"));
+    Ok(())
+}
+
+/// Start again from nothing: forget what was captured and applied, remove the
+/// slot, and copy every table afresh on the next run. For a slot that lost its
+/// log, or a target that must be rebuilt. Refused while the task runs.
+pub fn reset(engine: &DuckdbEngine, workspace: &Path, task: &Task, by: &str) -> Result<Vec<String>, String> {
+    reset_unscrubbed(engine, workspace, task, by).map_err(|e| task.scrub(&e))
+}
+
+fn reset_unscrubbed(engine: &DuckdbEngine, workspace: &Path, task: &Task, by: &str) -> Result<Vec<String>, String> {
+    if state::is_running(workspace, &task.name) {
+        return Err(format!("{} is running; stop it first", task.name));
+    }
+    let owns = task.source.publication.as_deref().map(str::trim).unwrap_or("").is_empty();
+    let source = Source::new(engine, &task.source.properties, task.slot(), task.publication(), owns)?;
+    let mut done = Vec::new();
+    if source.slot_state()?.is_some() {
+        source.drop_all().map(|d| done.extend(d.into_iter().filter(|s| s.contains("slot"))))?;
+    }
+    let dir = state::runtime_dir(workspace, &task.name);
+    let control = state::read_control(workspace, &task.name);
+    for f in ["capture.json", "status.json"] {
+        let _ = std::fs::remove_file(dir.join(f));
+    }
+    for t in &task.targets {
+        let _ = std::fs::remove_file(state::target_path(workspace, &task.name, &t.name));
+    }
+    let _ = std::fs::remove_dir_all(store::changes_dir(workspace, &task.name));
+    state::update_control(workspace, &task.name, by, |c| *c = state::Control { desired: control.desired, ..Default::default() })?;
+    done.push("cleared captured changes and progress; every table is copied again on the next run".into());
+    state::record_event(workspace, &task.name, "reset", by, &done.join("; "));
+    Ok(done)
+}
+
+/// Remove a task: its slot and publication at the source, what it kept here,
+/// and (unless kept) its definition. Target tables are left as they are.
+pub fn remove(engine: &DuckdbEngine, workspace: &Path, task: &Task, keep_definition: bool) -> Result<Vec<String>, String> {
+    remove_unscrubbed(engine, workspace, task, keep_definition).map_err(|e| task.scrub(&e))
+}
+
+fn remove_unscrubbed(engine: &DuckdbEngine, workspace: &Path, task: &Task, keep_definition: bool) -> Result<Vec<String>, String> {
+    if state::is_running(workspace, &task.name) {
+        return Err(format!("{} is running; stop it first", task.name));
+    }
+    let owns = task.source.publication.as_deref().map(str::trim).unwrap_or("").is_empty();
+    let source = Source::new(engine, &task.source.properties, task.slot(), task.publication(), owns)?;
+    let mut done = source.drop_all()?;
+    let dir = state::runtime_dir(workspace, &task.name);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).map_err(|e| format!("remove {}: {e}", dir.display()))?;
+        done.push("removed its captured changes and progress".into());
+    }
+    if !keep_definition {
+        let def = task::definition_path(workspace, &task.name);
+        std::fs::remove_file(&def).map_err(|e| format!("remove {}: {e}", def.display()))?;
+        done.push(format!("removed {}", def.display()));
+    }
+    Ok(done)
+}
+
+/// Rows on each side, per table and target, for checking a copy by eye.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Comparison {
+    pub target: String,
+    pub table: String,
+    pub source_rows: Option<u64>,
+    pub target_rows: Option<u64>,
+    /// Batches captured but not yet applied to this target: counts differ
+    /// while there are any.
+    pub backlog: u64,
+    pub matches: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// Count rows at the source and on each target that DuckDB can reach directly.
+pub fn compare(engine: &DuckdbEngine, workspace: &Path, task: &Task, only_table: Option<&str>) -> Result<Vec<Comparison>, String> {
+    let mut rows = compare_unscrubbed(engine, workspace, task, only_table).map_err(|e| task.scrub(&e))?;
+    for c in &mut rows {
+        c.note = c.note.as_deref().map(|n| task.scrub(n));
+    }
+    Ok(rows)
+}
+
+fn compare_unscrubbed(engine: &DuckdbEngine, workspace: &Path, task: &Task, only_table: Option<&str>) -> Result<Vec<Comparison>, String> {
+    let owns = task.source.publication.as_deref().map(str::trim).unwrap_or("").is_empty();
+    let source = Source::new(engine, &task.source.properties, task.slot(), task.publication(), owns)?;
+    let captured = state::read_capture(workspace, &task.name).last_seq;
+    let mut out = Vec::new();
+    for table in task.tables() {
+        if only_table.is_some_and(|t| TableName::parse(t).as_ref() != Some(&table)) {
+            continue;
+        }
+        let source_rows = source.count(&table).ok();
+        for target in &task.targets {
+            let st = state::read_target(workspace, &task.name, &target.name);
+            let (target_rows, note) = match count_target(engine, target, &table) {
+                Ok(n) => (Some(n), None),
+                Err(e) => (None, Some(e)),
+            };
+            let backlog = captured.saturating_sub(st.applied_seq);
+            let comparable = target.mode == Mode::Mirror;
+            out.push(Comparison {
+                target: target.name.clone(),
+                table: table.to_string(),
+                source_rows,
+                target_rows,
+                backlog,
+                matches: comparable && source_rows.is_some() && source_rows == target_rows,
+                note: note.or_else(|| (!comparable).then(|| "a history target holds every change, not the same rows".into())),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// ` (N rows)` after a copy, or nothing when it could not be counted.
+fn counted(rows: Option<u64>) -> String {
+    rows.map(|n| format!(" ({n} rows)")).unwrap_or_default()
+}
+
+fn count_target(engine: &DuckdbEngine, target: &TargetSpec, table: &TableName) -> Result<u64, String> {
+    let (schema, name) = task::target_table(target, table);
+    let qi = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    let props = serde_json::Value::Object(target.properties.clone());
+    let lit = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    let sql = match target.component_id.as_str() {
+        "snk.postgres" | "snk.mysql" => {
+            let ext = if target.component_id == "snk.postgres" { ("postgres", 5432) } else { ("mysql", 3306) };
+            let attach = crate::plan::db_attach(&props, ext.0, ext.1, true);
+            let from = match schema {
+                Some(s) => format!("duckle_src.{}.{}", qi(&s), qi(&name)),
+                None => format!("duckle_src.{}", qi(&name)),
+            };
+            format!("{attach}SELECT count(*)::BIGINT AS n FROM {from};")
+        }
+        "snk.duckdb" | "snk.sqlite" => {
+            let db = props.get("database").and_then(|v| v.as_str()).ok_or("the target has no database file")?;
+            let kind = if target.component_id == "snk.sqlite" { ", TYPE sqlite" } else { "" };
+            format!("ATTACH {} AS t (READ_ONLY{kind}); SELECT count(*)::BIGINT AS n FROM t.{};", lit(db), qi(&name))
+        }
+        // Through the same extension the sink writes with by default.
+        "snk.sqlserver" => {
+            let attach = crate::plan::mssql_attach(&props);
+            if attach.is_empty() {
+                return Err("the target has no host".into());
+            }
+            let from = match schema {
+                Some(s) => format!("duckle_dst.{}.{}", qi(&s), qi(&name)),
+                None => format!("duckle_dst.{}", qi(&name)),
+            };
+            format!("{attach}SELECT count(*)::BIGINT AS n FROM {from};")
+        }
+        other => return Err(format!("counting rows on {other} is not available yet; check it with a query on the target")),
+    };
+    let rows = engine.run_rows(None, &sql).map_err(|e| e.to_string())?;
+    rows.first()
+        .and_then(|r| r.get("n"))
+        .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+        .ok_or_else(|| "no count came back".into())
+}

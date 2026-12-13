@@ -261,6 +261,11 @@ pub fn run() {
             plans_save,
             plans_delete,
             plans_run,
+            replication_list,
+            replication_get,
+            replication_save,
+            replication_control,
+            replication_destroy,
             external_components,
             workspace_catalog,
             workspace_catalog_rebuild,
@@ -1193,6 +1198,163 @@ fn plans_delete(workspace_path: String, id: String) -> Result<Vec<plans::Plan>, 
 #[tauri::command]
 async fn plans_run(workspace_path: String, id: String) -> Result<plans::PlanRun, String> {
     scheduler()?.run_plan_now(std::path::Path::new(&workspace_path), &id).await
+}
+
+// ---- Replication --------------------------------------------------------
+//
+// Duckle Replication tasks live in `<workspace>/replications/`, their state
+// under `.duckle/replication/`. Showing and editing them is file work, done
+// here. Starting one launches the bundled runner as a background process that
+// outlives this window, as a task has to. Anything that connects to a
+// database - checking a source, comparing counts, resetting or removing a
+// task - also goes through the runner, the program that runs the task, so a
+// check reaches the database exactly the way the task will.
+
+/// The bundled runner, staged in a directory of its own: a running task holds
+/// its executable open, and that must never block staging the copy the web
+/// panel or the MCP server runs from.
+fn replication_runner(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    if EMBEDDED_RUNNER.is_empty() {
+        return Err("This build does not bundle duckle-runner, which runs replication tasks".into());
+    }
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("app data dir: {}", e))?
+        .join("engines")
+        .join("replication");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {}", dir.display(), e))?;
+    let runner = dir.join(format!("duckle-runner{}", if cfg!(windows) { ".exe" } else { "" }));
+    write_embedded_if_changed(&runner, EMBEDDED_RUNNER)?;
+    Ok(runner)
+}
+
+/// What `duckle-runner replicate <verb> <task> --json` printed. Exit 1 with
+/// JSON is an answer too: a check that found problems, counts that differ.
+fn replication_runner_verb(
+    runner: &std::path::Path,
+    workspace: &str,
+    task: &str,
+    verb: &str,
+    extra: &[String],
+) -> Result<JsonValue, String> {
+    let mut cmd = std::process::Command::new(runner);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd.args(["replicate", verb, task, "--workspace", workspace, "--json", "--by", "desktop"]);
+    if let Some(d) = DUCKDB_BIN.get() {
+        cmd.arg("--duckdb").arg(d);
+    }
+    cmd.args(extra);
+    let out = cmd.output().map_err(|e| format!("run {}: {}", runner.display(), e))?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    match (out.status.code(), serde_json::from_str::<JsonValue>(stdout.trim())) {
+        (Some(0 | 1), Ok(v)) => Ok(v),
+        _ => {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            Err(if stderr.trim().is_empty() { stdout.trim().to_string() } else { stderr.trim().to_string() })
+        }
+    }
+}
+
+fn replication_task_name(task: &str) -> Result<(), String> {
+    if duckle_duckdb_engine::replication::task::valid_name(task, 48) {
+        Ok(())
+    } else {
+        Err(format!("'{}' is not a replication task name", task))
+    }
+}
+
+#[tauri::command]
+fn replication_list(workspace_path: String) -> Vec<duckle_duckdb_engine::replication::TaskStatus> {
+    duckle_duckdb_engine::replication::list(std::path::Path::new(&workspace_path))
+}
+
+/// One task: where it stands, its definition with secrets masked, its events.
+#[tauri::command]
+fn replication_get(workspace_path: String, task: String) -> Result<JsonValue, String> {
+    duckle_duckdb_engine::replication::view(std::path::Path::new(&workspace_path), &task)
+}
+
+/// Create or replace a definition. A `***` shown in place of a secret keeps it.
+#[tauri::command]
+fn replication_save(workspace_path: String, definition: JsonValue) -> Result<JsonValue, String> {
+    duckle_duckdb_engine::replication::save_edited(std::path::Path::new(&workspace_path), &definition, "desktop")
+}
+
+/// Start, stop, reload a table of, check, or compare a task.
+#[tauri::command]
+async fn replication_control(
+    app: tauri::AppHandle,
+    workspace_path: String,
+    task: String,
+    action: String,
+    table: Option<String>,
+    target: Option<String>,
+) -> Result<JsonValue, String> {
+    use duckle_duckdb_engine::replication;
+    replication_task_name(&task)?;
+    let ws = PathBuf::from(&workspace_path);
+    let table = table.filter(|s| !s.trim().is_empty());
+    let target = target.filter(|s| !s.trim().is_empty());
+    match action.as_str() {
+        "stop" => {
+            replication::request_stop(&ws, &task, "desktop")?;
+            Ok(serde_json::json!({ "stopRequested": task, "running": replication::state::is_running(&ws, &task) }))
+        }
+        "reload" => {
+            let table = table.ok_or("reload needs a table")?;
+            replication::request_reload(&ws, &task, &table, target.as_deref(), "desktop")?;
+            Ok(serde_json::json!({ "reloadRequested": table }))
+        }
+        "start" | "validate" | "compare" => {
+            let runner = replication_runner(&app)?;
+            tokio::task::spawn_blocking(move || match action.as_str() {
+                "start" => {
+                    let pid = replication::launch(&runner, &ws, &task, DUCKDB_BIN.get().map(PathBuf::as_path), "desktop")?;
+                    Ok(serde_json::json!({ "started": task, "pid": pid }))
+                }
+                // The shapes the console's routes answer with, so one page
+                // reads both.
+                "validate" => replication_runner_verb(&runner, &workspace_path, &task, "validate", &[]),
+                _ => {
+                    let extra: Vec<String> =
+                        table.map(|t| vec!["--table".to_string(), t]).unwrap_or_default();
+                    let rows = replication_runner_verb(&runner, &workspace_path, &task, "compare", &extra)?;
+                    Ok(serde_json::json!({ "comparison": rows }))
+                }
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        }
+        other => Err(format!("unknown action '{}': start, stop, reload, validate or compare", other)),
+    }
+}
+
+/// Reset (capture everything again) or remove a task. Both refuse while it runs.
+#[tauri::command]
+async fn replication_destroy(
+    app: tauri::AppHandle,
+    workspace_path: String,
+    task: String,
+    action: String,
+    keep_definition: Option<bool>,
+) -> Result<JsonValue, String> {
+    replication_task_name(&task)?;
+    if action != "reset" && action != "remove" {
+        return Err(format!("unknown action '{}': reset or remove", action));
+    }
+    let runner = replication_runner(&app)?;
+    let mut extra = vec!["--yes".to_string()];
+    if action == "remove" && keep_definition.unwrap_or(false) {
+        extra.push("--keep-definition".into());
+    }
+    tokio::task::spawn_blocking(move || replication_runner_verb(&runner, &workspace_path, &task, &action, &extra))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 // ---- Workspace catalog --------------------------------------------------

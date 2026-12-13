@@ -80,6 +80,7 @@ pub mod occurrences;
 pub mod outcache;
 pub mod params;
 pub mod pgoutput;
+pub mod replication;
 pub mod retry;
 pub mod sla;
 pub mod plans;

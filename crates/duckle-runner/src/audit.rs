@@ -401,6 +401,15 @@ pub fn requirement(method: &str, path: &str) -> (Role, &'static str) {
         ("GET", "/api/backfills") => (Role::Viewer, "backfills.read"),
         ("POST", "/api/backfills") => (Role::Operator, "backfill.write"),
 
+        // Duckle Replication. Where a task stands is a viewer's business;
+        // starting, stopping, reloading and checking one is an operator's.
+        // What it reads and writes, and throwing away what it captured, are
+        // an admin's, like deploying a pipeline.
+        ("GET", "/api/replications") => (Role::Viewer, "replications.read"),
+        ("POST", "/api/replications") => (Role::Operator, "replication.control"),
+        ("POST", "/api/replications/definition") => (Role::Admin, "replication.write"),
+        ("POST", "/api/replications/destroy") => (Role::Admin, "replication.destroy"),
+
         // #300: a scraper is a reader. Named here rather than left to the
         // fallback, which would demand admin - and handing a monitoring agent a
         // credential that can also add users and deploy pipelines is a worse
@@ -458,6 +467,19 @@ mod tests {
                 route.1
             );
         }
+    }
+
+    /// Watching a replication task only reads; starting, stopping, reloading,
+    /// checking and comparing one is an operator's work; writing a definition
+    /// (it holds connection details) and resetting or removing a task (it
+    /// throws away what was captured) are an administrator's.
+    #[test]
+    fn replication_routes_need_the_role_their_act_does() {
+        use super::{requirement, Role};
+        assert_eq!(requirement("GET", "/api/replications"), (Role::Viewer, "replications.read"));
+        assert_eq!(requirement("POST", "/api/replications"), (Role::Operator, "replication.control"));
+        assert_eq!(requirement("POST", "/api/replications/definition"), (Role::Admin, "replication.write"));
+        assert_eq!(requirement("POST", "/api/replications/destroy"), (Role::Admin, "replication.destroy"));
     }
 
     /// #259: every route dispatch_console serves needs a line in `requirement`.

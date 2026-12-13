@@ -81,6 +81,7 @@ https://github.com/user-attachments/assets/8bfac3fa-3f91-4b43-b5d8-a526716c8ef1
 - [Workspace + Git flow](#workspace-and-git-flow)
 - [Schedules](#schedules-and-triggers)
 - [Plans](#plans-several-pipelines-in-an-order-you-chose)
+- [Replication](#duckle-replication-tables-kept-in-step-across-databases-and-regions-replicate)
 - [Server deployment](#server-deployment-build-pipeline)
 - [Sign-in and roles](#sign-in-and-roles)
 - [How a request is decided](#how-a-request-is-decided)
@@ -2384,6 +2385,106 @@ from every other replica's. The first run starts at the end of the log, so load
 the table once with the MySQL source. A log purged before a run read it fails
 that run rather than skip its changes, and the error says so. TLS follows
 MySQL's `--ssl-mode`, preferred by default.
+
+### Duckle Replication: tables kept in step across databases and regions (`replicate`)
+
+A replication task keeps tables in other databases, in another region or on
+another engine, in step with a PostgreSQL source, change by change. It reads
+the source's change log once, through one replication slot, stores each batch
+of changes in the workspace, and applies every insert, update, delete and
+truncate to each target in commit order. Open it from **Home > Operate >
+Replication** in the desktop app or in `duckle serve`'s web editor, from the
+**Replication** tab of the web console, from the command line, or from an agent
+over MCP.
+
+A task is `replications/<task>.json` in the workspace:
+
+```json
+{
+  "name": "orders-eu",
+  "source": {
+    "componentId": "src.postgres",
+    "properties": { "connectionRef": "pg-prod" },
+    "tables": ["public.orders", "public.customers"]
+  },
+  "targets": [
+    { "name": "eu", "componentId": "snk.postgres", "properties": { "connectionRef": "pg-eu" } },
+    { "name": "audit", "componentId": "snk.duckdb", "properties": { "database": "/data/orders.duckdb" }, "mode": "history" }
+  ]
+}
+```
+
+```bash
+duckle-runner replicate validate orders-eu --workspace ws   # the source, each table and its key; changes nothing
+duckle-runner replicate start orders-eu --workspace ws      # runs in the background until stopped
+duckle-runner replicate status orders-eu --workspace ws     # each target and table: copied, applied, how far behind
+duckle-runner replicate compare orders-eu --workspace ws    # row counts at the source and on each target
+duckle-runner replicate stop orders-eu --workspace ws       # after the batch in flight
+```
+
+`reload --table` copies one table again, `reset --yes` forgets what was captured
+and copies everything afresh, `remove --yes` drops the slot and the publication
+so the source stops keeping log for the task, and `events` lists what happened
+and who asked for it. `--json` prints any of them for a script.
+
+**First a copy, then the changes.** The slot is made before a table is first
+copied, so a change made during the copy is applied after it, by key. A
+*mirror* target (the default) holds the same rows as the source: an insert or
+update lands by primary key, a delete removes the row, a key change moves it,
+and a truncate empties the table. A *history* target keeps every change as a
+row of its own, with `_duckle_op`, `_duckle_lsn`, `_duckle_xid` and
+`_duckle_commit_ts`, and deletes nothing; `ORDER BY _duckle_batch, _duckle_seq`
+reads it in commit order, the first copy being batch 0. `initialLoad` is
+`overwrite` (the default), `truncate` to keep the target's own table
+definition, or `none` when the target already holds the rows.
+
+**Nothing lost, nothing applied twice.** A batch is written to the workspace
+before the source is told it may let go of that part of its log, each target
+records the last batch it applied, and applying a batch again changes nothing.
+A transaction is never split, however large. A target that fails tries again,
+waiting twice as long each time up to five minutes, without holding up the
+others, and a source that cannot be reached does not stop the targets catching
+up on what is already stored. Applied batches are kept for `retainHours` (24).
+
+**What it refuses.** A table PostgreSQL could not identify rows of, with no
+primary key or with `REPLICA IDENTITY NOTHING`, is refused before it is added
+to the publication, because publishing it would make PostgreSQL reject every
+UPDATE and DELETE on it in your application. A table under `REPLICA IDENTITY
+FULL` with no key can go to a history target, not a mirror, which matches rows
+on a key. A slot that disappeared, dropped or
+invalidated by `max_slot_wal_keep_size`, is not silently made again, which
+would skip every change in between: the task stops and says so, and `reset`
+copies afresh. A column added at the source is added to a PostgreSQL target;
+any other target stops and names the column to add, then carries on by itself.
+
+**Running it.** `start` runs a task in a process of its own, so it keeps going
+after the window that started it closes. Under `duckle serve`, a task that was
+started and whose process is gone, after a restart of the machine or a crash,
+is started again within 30 seconds, and one that cannot be started is tried
+less and less often, up to every 15 minutes; a stopped task stays stopped. A definition
+edited while the task runs is picked up between batches. Status reports each
+target's backlog and how far behind it is, and how much log the source holds
+for the task, with a warning past `maxLagMb` (4096).
+
+**Targets.** PostgreSQL, MySQL, SQL Server, DuckDB and SQLite, each run against
+a real database by the test suite, and each counted by `compare`. Oracle,
+Snowflake and Databricks go through the same sinks but have not yet been run
+against a live server, and `compare` cannot count them yet.
+
+**Who may do what.** Under `duckle serve`, a viewer sees tasks; an operator
+starts, stops, checks, compares and copies a table again; only an administrator
+writes a definition or resets or removes a task, in the web editor as on the
+console. Put credentials in a saved connection (`connectionRef`) or
+`${ENV:NAME}`: a password written into a definition is saved with a warning and
+shown as `***` wherever the definition is shown, and saving `***` back keeps the
+saved value.
+
+**From an agent.** The MCP server's `replication_list`, `replication_status`,
+`replication_events`, `replication_save`, `replication_validate`,
+`replication_start`, `replication_stop`, `replication_reload`,
+`replication_compare`, `replication_reset` and `replication_remove` tools give
+Claude Code, Claude Desktop or any MCP client the same control, and
+`duckle serve` offers them at `/api/mcp` under the caller's role.
 
 ### Backfill without the desktop app (`backfill`)
 

@@ -57,6 +57,7 @@ mod selfextract;
 mod quack_serve;
 mod work;
 mod sequence_cmd;
+mod replicate_cmd;
 mod swarm_relay;
 mod mcp_http;
 mod xsd_cmd;
@@ -73,6 +74,8 @@ USAGE:
     duckle-runner test [<file.test.json> ...] [--case <name>] [--workspace <dir>]
     duckle-runner cache <list|clear>       (stage outputs kept for reuse)
     duckle-runner sequence <status|plan|apply> <file.json>
+    duckle-runner replicate <list|status|run|start|stop|...> [task]
+                                           (keep tables in other databases in step)
     duckle-runner deliveries <status|retry>  (#325 subscription pump ledger)
     duckle-runner python <check|prepare>   (the workspace's Python environment)
     duckle-runner xsd <list|accept>       (accepted XML parser contracts)
@@ -2593,6 +2596,11 @@ fn main() -> ExitCode {
     // like every other verb, or it is parsed as a bare pipeline path.
     if std::env::args().nth(1).as_deref() == Some("sequence") {
         return sequence_cmd::run();
+    }
+    // `replicate` -> Duckle Replication: keep tables in other databases in
+    // step with a source database by reading its change log.
+    if std::env::args().nth(1).as_deref() == Some("replicate") {
+        return replicate_cmd::run();
     }
     // `backfill` -> inspect and edit the state a pipeline resumes from, without
     // the desktop app. Must sit above the fallthrough run path, or the verb is

@@ -1362,6 +1362,147 @@ export async function plansRun(workspacePath: string, id: string): Promise<PlanR
     return await invoke<PlanRun>('plans_run', { workspacePath, id });
 }
 
+// ---- Replication -------------------------------------------------------
+
+/** Where one table stands on one target. */
+export type ReplicationTableStatus = {
+    table: string;
+    /** pending: waiting for its first copy or a reload; ready: changes apply to it. */
+    phase: 'pending' | 'ready' | 'removed';
+    /** null until copied, and after a copy the target could not count. */
+    loadedRows: number | null;
+    loadedAt?: string;
+    inserts: number;
+    updates: number;
+    deletes: number;
+    truncates: number;
+};
+
+export type ReplicationTargetStatus = {
+    name: string;
+    component: string;
+    mode: 'mirror' | 'history';
+    appliedSeq: number;
+    /** Batches captured but not yet applied here. */
+    backlog: number;
+    /** How far behind the source, in seconds. */
+    latencySeconds?: number;
+    lastCommitTs?: string;
+    appliedAt?: string;
+    error?: string;
+    failures: number;
+    tables: ReplicationTableStatus[];
+};
+
+export type ReplicationStatus = {
+    name: string;
+    description?: string;
+    source: string;
+    tables: string[];
+    /** A process holds the task now. */
+    running: boolean;
+    /** What someone last asked for: a started task the supervisor keeps running. */
+    desired: 'running' | 'stopped';
+    phase: string;
+    message?: string;
+    error?: string;
+    startedAt?: string;
+    beatAt?: string;
+    slot: string;
+    capturedSeq: number;
+    capturedLsn?: string;
+    lastCommitTs?: string;
+    /** Log the source keeps for this task. */
+    lagBytes: number;
+    lagging: boolean;
+    storedBatches: number;
+    targets: ReplicationTargetStatus[];
+    /** The definition could not be read; nothing else here is reliable. */
+    definitionError?: string;
+};
+
+export type ReplicationEvent = { at: string; kind: string; by: string; message: string };
+
+export type ReplicationView = {
+    status: ReplicationStatus;
+    /** As saved, with a plain-text secret shown as ***. Null when it cannot be read. */
+    definition: Record<string, unknown> | null;
+    events: ReplicationEvent[];
+};
+
+export type ReplicationIssue = { severity: 'error' | 'warning'; field: string; message: string };
+
+export type ReplicationCheck = {
+    definition: ReplicationIssue[];
+    /** Null when the definition has errors, so the source was not reached. */
+    source: {
+        error?: string;
+        server?: { walLevel: string; versionNum: number; maxSlots: number; usedSlots: number; canReplicate: boolean };
+        tables?: [string, string[]][];
+        slotExists?: boolean;
+        lagBytes?: number;
+        problems?: string[];
+        warnings?: string[];
+    } | null;
+};
+
+export type ReplicationComparison = {
+    target: string;
+    table: string;
+    sourceRows?: number | null;
+    targetRows?: number | null;
+    backlog: number;
+    matches: boolean;
+    note?: string;
+};
+
+/**
+ * Replication tasks of a workspace. Every call is answered by the desktop or by
+ * `duckle-runner serve` with the same functions the management console uses, so
+ * a task looks and behaves the same from all three.
+ */
+export async function replicationList(workspacePath: string): Promise<ReplicationStatus[]> {
+    if (!isTauri() && !isWebBackend()) return [];
+    return (await invoke<ReplicationStatus[]>('replication_list', { workspacePath })) ?? [];
+}
+
+export async function replicationGet(workspacePath: string, task: string): Promise<ReplicationView> {
+    return await invoke<ReplicationView>('replication_get', { workspacePath, task });
+}
+
+export async function replicationSave(
+    workspacePath: string,
+    definition: unknown,
+): Promise<{ task: string; warnings: ReplicationIssue[] }> {
+    return await invoke('replication_save', { workspacePath, definition });
+}
+
+/** Start, stop, reload one table of, check, or compare a task. */
+export async function replicationControl(
+    workspacePath: string,
+    task: string,
+    action: 'start' | 'stop' | 'reload' | 'validate' | 'compare',
+    opts: { table?: string; target?: string } = {},
+): Promise<Record<string, unknown>> {
+    return await invoke('replication_control', {
+        workspacePath,
+        task,
+        action,
+        table: opts.table ?? null,
+        target: opts.target ?? null,
+    });
+}
+
+/** Reset (copy every table again) or remove a task. Both refuse while it runs. */
+export async function replicationDestroy(
+    workspacePath: string,
+    task: string,
+    action: 'reset' | 'remove',
+    keepDefinition = false,
+): Promise<{ done: string[] }> {
+    return await invoke('replication_destroy', { workspacePath, task, action, keepDefinition });
+}
+
 // ---- App update check --------------------------------------------------
 
 export type UpdateInfo = {

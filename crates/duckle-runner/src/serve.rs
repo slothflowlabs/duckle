@@ -374,6 +374,9 @@ pub fn run() -> Result<(), String> {
     migrate_legacy_schedules(&workspace);
 
     spawn_scheduler(state.clone());
+    // Replication tasks that were running before this server stopped, or
+    // whose process died, are started again.
+    crate::replicate_cmd::supervise(state.workspace.clone(), state.duckdb.clone());
 
     let addr = format!("{}:{}", args.host, args.port);
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -742,6 +745,9 @@ fn route_web(req: &Request, state: &WebState) -> Reply {
     // connections, which is to say credentials, needs admin.
     let needed = match cmd {
         Some(c) if c.starts_with("connection") => console_auth::Role::Admin,
+        // A replication definition holds connection details, and a reset or
+        // remove throws away what a task captured: admin, as on the console.
+        Some("replication_save" | "replication_destroy") => console_auth::Role::Admin,
         _ => console_auth::Role::Operator,
     };
     let action = if req.path.starts_with("/api/") { "editor.api" } else { "editor.open" };
@@ -1211,6 +1217,26 @@ fn dispatch_cmd(state: &WebState, who: &console_auth::Identity, cmd: &str, body:
             }) {
                 Ok(list) => respond_json(&serde_json::to_value(&list).unwrap_or(json!([]))),
                 Err(e) => respond_err("500 Internal Server Error", &e),
+            }
+        }
+        // Duckle Replication from the Home tile: the functions the console's
+        // /api/replications routes call, so both answer alike.
+        "replication_list" => respond_json(&json!(duckle_duckdb_engine::replication::list(&state.workspace))),
+        "replication_get" | "replication_control" | "replication_save" | "replication_destroy" => {
+            let args: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+            let by = who.label.as_str();
+            let result = match cmd {
+                "replication_get" => match args.get("task").and_then(|v| v.as_str()) {
+                    Some(task) => duckle_duckdb_engine::replication::view(&state.workspace, task),
+                    None => Err("missing task".to_string()),
+                },
+                "replication_control" => crate::replicate_cmd::api_action(&state.workspace, &state.duckdb, &args, by),
+                "replication_save" => crate::replicate_cmd::api_save(&state.workspace, &args, by),
+                _ => crate::replicate_cmd::api_destroy(&state.workspace, &state.duckdb, &args, by),
+            };
+            match result {
+                Ok(v) => respond_json(&v),
+                Err(e) => respond_err("400 Bad Request", &e),
             }
         }
         // Test a connection as the Connections editor holds it, saved or not.
@@ -2172,6 +2198,14 @@ fn metrics_body(state: &State) -> String {
     out
 }
 
+/// A replication answer, or what stopped it as a 400.
+fn replication_reply(r: Result<Value, String>) -> Reply {
+    match r {
+        Ok(v) => respond_json(&v),
+        Err(e) => respond_err("400 Bad Request", &e),
+    }
+}
+
 /// #295: create, retry or cancel a backfill over the API.
 ///
 /// Create and retry EXECUTE, which can take hours, so they are accepted and run
@@ -2713,6 +2747,28 @@ fn dispatch_console(req: &Request, state: &Arc<State>, who: console_auth::Identi
             ),
         },
         ("POST", "/api/backfills") => api_backfill_action(state, req),
+        // Duckle Replication: the operations the CLI and the MCP tools use.
+        ("GET", "/api/replications") => replication_reply(crate::replicate_cmd::api_get(
+            &state.workspace,
+            req.query.get("task").map(|s| s.as_str()),
+        )),
+        ("POST", "/api/replications") => replication_reply(crate::replicate_cmd::api_action(
+            &state.workspace,
+            &state.duckdb,
+            &serde_json::from_slice(&req.body).unwrap_or(Value::Null),
+            &who.label,
+        )),
+        ("POST", "/api/replications/definition") => replication_reply(crate::replicate_cmd::api_save(
+            &state.workspace,
+            &serde_json::from_slice(&req.body).unwrap_or(Value::Null),
+            &who.label,
+        )),
+        ("POST", "/api/replications/destroy") => replication_reply(crate::replicate_cmd::api_destroy(
+            &state.workspace,
+            &state.duckdb,
+            &serde_json::from_slice(&req.body).unwrap_or(Value::Null),
+            &who.label,
+        )),
         ("GET", "/api/log") => respond_json(&api_log(state, &req.query)),
         ("GET", "/api/catalog") => respond_json(&api_catalog(state)),
         ("GET", "/api/batches") => respond_json(&json!({ "batches": duckle_duckdb_engine::batch::statuses(&state.workspace) }),
@@ -9814,6 +9870,57 @@ mod tests {
             src.contains(&format!("recovery::{}(workspace", "reclaim_abandoned")),
             "runs and backfill slices are no longer reconciled at startup"
         );
+    }
+
+    /// A replication definition holds connection details, and a reset or a
+    /// remove throws away what a task captured: in the editor, as on the
+    /// console, those two are an administrator's. Reading and controlling a
+    /// task are an operator's.
+    #[test]
+    fn only_an_administrator_can_save_or_destroy_a_replication_task() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().canonicalize().unwrap();
+        let operator = {
+            let store = crate::auth_store::AuthStore::open(&ws).unwrap();
+            format!("Bearer {}", store.create_api_key("op", console_auth::Role::Operator, None).unwrap())
+        };
+        let state = WebState {
+            workspace: ws.clone(),
+            duckdb: std::path::PathBuf::from("duckdb"),
+            dist: ws.clone(),
+            host: "0.0.0.0".into(),
+            run_lock: Gates::new(duckle_duckdb_engine::pools::Pools::from_limits(Default::default())),
+            console: console_auth::Console::configure(&ws, "0.0.0.0", Some("s3cret")).unwrap(),
+            editor_runs: Default::default(),
+        };
+        let ask = |auth: &str, cmd: &str, body: serde_json::Value| {
+            let mut req = request("POST", &format!("/api/cmd/{cmd}"), Some(auth));
+            req.body = serde_json::to_vec(&body).unwrap();
+            route_web(&req, &state)
+        };
+        let definition = serde_json::json!({ "definition": {
+            "name": "orders",
+            "source": { "componentId": "src.postgres", "properties": {}, "tables": ["public.orders"] },
+            "targets": [{ "name": "eu", "componentId": "snk.duckdb", "properties": { "database": "eu.duckdb" } }]
+        }});
+        let saved_file = ws.join("replications").join("orders.json");
+
+        assert_eq!(ask(&operator, "replication_save", definition.clone()).code(), 403, "an operator wrote a definition");
+        assert!(!saved_file.exists());
+        let saved = ask("Bearer s3cret", "replication_save", definition);
+        assert_eq!(saved.code(), 200, "{}", String::from_utf8_lossy(&saved.body));
+        assert!(saved_file.exists());
+
+        let listed = ask(&operator, "replication_list", serde_json::json!({}));
+        assert_eq!(listed.code(), 200, "{}", String::from_utf8_lossy(&listed.body));
+        let tasks: serde_json::Value = serde_json::from_slice(&listed.body).unwrap();
+        assert_eq!(tasks[0]["name"], "orders", "{tasks}");
+        let stop = ask(&operator, "replication_control", serde_json::json!({ "task": "orders", "action": "stop" }));
+        assert_eq!(stop.code(), 200, "an operator controls a task: {}", String::from_utf8_lossy(&stop.body));
+
+        let remove = serde_json::json!({ "task": "orders", "action": "remove" });
+        assert_eq!(ask(&operator, "replication_destroy", remove).code(), 403, "an operator removed a task");
+        assert!(saved_file.exists());
     }
 
 }

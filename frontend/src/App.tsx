@@ -35,6 +35,7 @@ import {
 } from './tauri-bridge';
 import ScheduleEditorModal from './workflow-ui/ScheduleEditorModal';
 import PlansModal from './workflow-ui/PlansModal';
+import ReplicationModal from './workflow-ui/ReplicationModal';
 import DeployModal from './workflow-ui/DeployModal';
 import BackfillModal from './workflow-ui/BackfillModal';
 import RunParametersModal from './workflow-ui/RunParametersModal';
@@ -2678,6 +2679,7 @@ export default function App() {
     const [showTrust, setShowTrust] = useState(false);
     const [showCatalog, setShowCatalog] = useState(false);
     const [showPlans, setShowPlans] = useState(false);
+    const [showReplication, setShowReplication] = useState(false);
     const [deployModalPipelineId, setDeployModalPipelineId] = useState<string | null>(null);
 
     const openJobIds = useMemo(() => new Set(jobs.map(j => j.id)), [jobs]);
@@ -2966,6 +2968,7 @@ export default function App() {
                         ),
                     openSchedules: () => handleSchedulePipeline(activeJobId),
                     openPlans: () => setShowPlans(true),
+                    openReplication: () => setShowReplication(true),
                     openBuild: () => handleBuildPipeline(activeJobId),
                     openLineage: () => setShowLineage(true),
                     openTrust: () => setShowTrust(true),
@@ -3342,6 +3345,9 @@ export default function App() {
                         }))}
                     onClose={() => setShowPlans(false)}
                 />
+            ) : null}
+            {showReplication ? (
+                <ReplicationModal workspacePath={workspacePathState} onClose={() => setShowReplication(false)} />
             ) : null}
             {showMcpModal ? <McpModal onClose={() => setShowMcpModal(false)} /> : null}
             {showSettings ? (

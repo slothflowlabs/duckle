@@ -325,6 +325,78 @@ pub fn list_tools() -> Value {
             json!({ "type": "object", "properties": {
                 "workspace": { "type": "string" }
             }, "required": ["workspace"] })),
+        tool("replication_list",
+            "List the workspace's Duckle Replication tasks. Each keeps tables in other databases (PostgreSQL, MySQL, SQL Server, Oracle, Snowflake, Databricks, DuckDB, SQLite) in step with a PostgreSQL source by reading its change log. For each: running or stopped, how far capture has read, the log the source keeps for it, and every target's backlog, latency and error.",
+            json!({ "type": "object", "properties": {
+                "workspace": { "type": "string", "description": "Workspace folder" }
+            }, "required": ["workspace"] })),
+        tool("replication_status",
+            "One replication task in detail: { status, definition }. status: capture position, each target's applied batch, backlog, latency and last error, and each table's phase (pending, ready) with its insert, update and delete counts. definition: the task as saved, with any plain-text secret shown as *** (send *** back in replication_save to keep it). Reads files only; never touches a database.",
+            json!({ "type": "object", "properties": {
+                "workspace": { "type": "string" },
+                "task": { "type": "string", "description": "Task name (replications/<task>.json)" }
+            }, "required": ["workspace", "task"] })),
+        tool("replication_events",
+            "What happened to a replication task, oldest first: starts, stops, table loads, reloads, errors and who asked for each.",
+            json!({ "type": "object", "properties": {
+                "workspace": { "type": "string" },
+                "task": { "type": "string" },
+                "limit": { "type": "integer", "description": "Most recent events to return. Default 50." }
+            }, "required": ["workspace", "task"] })),
+        tool("replication_save",
+            "Create or replace a replication task definition, written to replications/<name>.json. Shape: { name, description?, source: { componentId: 'src.postgres', properties: { connectionRef or host/port/database/user/password }, tables: ['schema.table', ...] }, targets: [ { name, componentId: 'snk.postgres' | 'snk.mysql' | 'snk.sqlserver' | 'snk.oracle' | 'snk.snowflake' | 'snk.databricks' | 'snk.duckdb' | 'snk.sqlite', properties, schema?, mode?: 'mirror' | 'history', initialLoad?: 'overwrite' | 'truncate' | 'none' } ], options?: { maxBatchChanges, idleMs, retainHours, maxLagMb } }. Refused when it has errors; warnings are returned. Put credentials in a saved connection (connectionRef) or ${ENV:KEY}, never a literal password. A running task takes the new definition between batches.",
+            json!({ "type": "object", "properties": {
+                "workspace": { "type": "string" },
+                "definition": { "type": "object", "description": "The task definition" }
+            }, "required": ["workspace", "definition"] })),
+        tool("replication_validate",
+            "Check a replication task without changing anything: the definition, and at the source that logical decoding is on (wal_level=logical), every table exists and can be published without breaking UPDATE or DELETE in the source application, and a replication slot is free. Needs the duckle-runner binary.",
+            json!({ "type": "object", "properties": {
+                "workspace": { "type": "string" },
+                "task": { "type": "string" }
+            }, "required": ["workspace", "task"] })),
+        tool("replication_start",
+            "Start a replication task in a background process of its own on this machine. It copies each table once, then applies every change as it is committed, until stopped. Returns once the process holds the task.",
+            json!({ "type": "object", "properties": {
+                "workspace": { "type": "string" },
+                "task": { "type": "string" }
+            }, "required": ["workspace", "task"] })),
+        tool("replication_stop",
+            "Ask a running replication task to stop after the batch in flight. Nothing is lost: it resumes where it stopped.",
+            json!({ "type": "object", "properties": {
+                "workspace": { "type": "string" },
+                "task": { "type": "string" }
+            }, "required": ["workspace", "task"] })),
+        tool("replication_reload",
+            "Copy one table again from the source, to one target or to all of them, on the task's next pass. Changes made meanwhile are applied after the copy.",
+            json!({ "type": "object", "properties": {
+                "workspace": { "type": "string" },
+                "task": { "type": "string" },
+                "table": { "type": "string", "description": "schema.table" },
+                "target": { "type": "string", "description": "Target name. Default: every target." }
+            }, "required": ["workspace", "task", "table"] })),
+        tool("replication_compare",
+            "Count rows at the source and on each target, per table, and say which differ and whether batches are still waiting to be applied. Needs the duckle-runner binary.",
+            json!({ "type": "object", "properties": {
+                "workspace": { "type": "string" },
+                "task": { "type": "string" },
+                "table": { "type": "string", "description": "schema.table. Default: every table." }
+            }, "required": ["workspace", "task"] })),
+        tool("replication_reset",
+            "DESTRUCTIVE. Forget everything a replication task captured, drop its replication slot, and copy every table afresh on its next start. Refused while it runs. Pass confirm: true only when the user asked for it.",
+            json!({ "type": "object", "properties": {
+                "workspace": { "type": "string" },
+                "task": { "type": "string" },
+                "confirm": { "type": "boolean" }
+            }, "required": ["workspace", "task", "confirm"] })),
+        tool("replication_remove",
+            "DESTRUCTIVE. Drop a replication task's slot and publication at the source and everything it kept here; with keepDefinition the definition file stays. Target tables are left as they are. Refused while it runs. Pass confirm: true only when the user asked for it.",
+            json!({ "type": "object", "properties": {
+                "workspace": { "type": "string" },
+                "task": { "type": "string" },
+                "confirm": { "type": "boolean" },
+                "keepDefinition": { "type": "boolean" }
+            }, "required": ["workspace", "task", "confirm"] })),
         tool("create_connection",
             "Create a workspace saved connection JSON so pipelines can reference its fields. Writes connections/<id>.json and registers it in repository.json when present.",
             json!({ "type": "object", "properties": {
@@ -378,6 +450,17 @@ pub fn call_tool(params: Value) -> Result<Value, (i64, String)> {
         "backfill_list" => t_backfill_list(&args),
         "backfill_set" => t_backfill_set(&args),
         "backfill_clear" => t_backfill_clear(&args),
+        "replication_list" => t_replication_list(&args),
+        "replication_status" => t_replication_status(&args),
+        "replication_events" => t_replication_events(&args),
+        "replication_save" => t_replication_save(&args),
+        "replication_validate" => t_replication_runner(&args, "validate", &[]),
+        "replication_start" => t_replication_start(&args),
+        "replication_stop" => t_replication_stop(&args),
+        "replication_reload" => t_replication_reload(&args),
+        "replication_compare" => t_replication_runner(&args, "compare", &["table"]),
+        "replication_reset" => t_replication_destroy(&args, "reset"),
+        "replication_remove" => t_replication_destroy(&args, "remove"),
         "baseline_list" => t_baseline_list(&args),
         "baseline_inspect" => t_baseline_inspect(&args),
         "baseline_accept" => t_baseline_accept(&args),
@@ -1727,6 +1810,126 @@ fn t_baseline_clear(args: &Value) -> Result<Value, String> {
     duckle_duckdb_engine::baseline::clear(&ws, &name, node)
         .map(|dropped| json!({ "ok": true, "dropped": dropped }))
         .map_err(|e| e.to_string())
+}
+
+/// Duckle Replication over MCP. Reading and control requests go through
+/// `duckle_duckdb_engine::replication`, the functions the CLI, the web console
+/// and the desktop app use. Anything that connects to a database runs
+/// `duckle-runner replicate`, the one place saved connections and secrets are
+/// resolved, so an agent reaches nothing the other surfaces do not.
+fn replication_target(args: &Value) -> Result<(PathBuf, String), String> {
+    let ws = arg_str(args, "workspace").ok_or("missing 'workspace'")?;
+    let task = arg_str(args, "task").ok_or("missing 'task'")?;
+    if !duckle_duckdb_engine::replication::task::valid_name(task, 48) {
+        return Err(format!("'{task}' is not a replication task name"));
+    }
+    Ok((PathBuf::from(ws), task.to_string()))
+}
+
+fn t_replication_list(args: &Value) -> Result<Value, String> {
+    let ws = arg_str(args, "workspace").ok_or("missing 'workspace'")?;
+    let tasks = duckle_duckdb_engine::replication::list(std::path::Path::new(ws));
+    Ok(json!({ "tasks": serde_json::to_value(&tasks).unwrap_or(json!([])) }))
+}
+
+fn t_replication_status(args: &Value) -> Result<Value, String> {
+    let (ws, task) = replication_target(args)?;
+    let mut v = duckle_duckdb_engine::replication::view(&ws, &task)?;
+    // Events have their own tool, with a limit; the definition is what an
+    // agent needs here, to edit it.
+    if let Some(o) = v.as_object_mut() {
+        o.remove("events");
+    }
+    Ok(v)
+}
+
+fn t_replication_events(args: &Value) -> Result<Value, String> {
+    use duckle_duckdb_engine::replication;
+    let (ws, task) = replication_target(args)?;
+    replication::task::load(&ws, &task)?;
+    let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50).clamp(1, 1000) as usize;
+    let events = replication::state::read_events(&ws, &task, limit);
+    Ok(json!({ "task": task, "events": serde_json::to_value(&events).unwrap_or(json!([])) }))
+}
+
+fn t_replication_save(args: &Value) -> Result<Value, String> {
+    let ws = arg_str(args, "workspace").ok_or("missing 'workspace'")?;
+    let def = args.get("definition").filter(|v| v.is_object()).ok_or("missing 'definition' (an object)")?;
+    duckle_duckdb_engine::replication::save_edited(std::path::Path::new(ws), def, "mcp")
+}
+
+fn t_replication_start(args: &Value) -> Result<Value, String> {
+    let (ws, task) = replication_target(args)?;
+    let runner = resolve_runner().ok_or("duckle-runner binary not found; set DUCKLE_RUNNER_BIN")?;
+    let duckdb = resolve_duckdb(None);
+    let pid = duckle_duckdb_engine::replication::launch(&runner, &ws, &task, duckdb.as_deref(), "mcp")?;
+    Ok(json!({ "started": task, "pid": pid }))
+}
+
+fn t_replication_stop(args: &Value) -> Result<Value, String> {
+    use duckle_duckdb_engine::replication;
+    let (ws, task) = replication_target(args)?;
+    replication::request_stop(&ws, &task, "mcp")?;
+    Ok(json!({ "task": task, "stopRequested": true, "running": replication::state::is_running(&ws, &task) }))
+}
+
+fn t_replication_reload(args: &Value) -> Result<Value, String> {
+    let (ws, task) = replication_target(args)?;
+    let table = arg_str(args, "table").ok_or("missing 'table' (schema.table)")?;
+    let target = arg_str(args, "target");
+    duckle_duckdb_engine::replication::request_reload(&ws, &task, table, target, "mcp")?;
+    Ok(json!({ "task": task, "table": table, "target": target, "reloadRequested": true }))
+}
+
+fn t_replication_destroy(args: &Value, verb: &str) -> Result<Value, String> {
+    if args.get("confirm").and_then(|v| v.as_bool()) != Some(true) {
+        return Err(format!(
+            "replication_{verb} is destructive and needs confirm: true. Ask the user first."
+        ));
+    }
+    let mut extra: Vec<&str> = vec!["--yes"];
+    if verb == "remove" && args.get("keepDefinition").and_then(|v| v.as_bool()) == Some(true) {
+        extra.push("--keep-definition");
+    }
+    t_replication_runner_with(args, verb, &[], &extra)
+}
+
+fn t_replication_runner(args: &Value, verb: &str, pass: &[&str]) -> Result<Value, String> {
+    t_replication_runner_with(args, verb, pass, &[])
+}
+
+/// Run `duckle-runner replicate <verb> <task> --json`, passing the named string
+/// arguments on as `--<name> <value>`. Exit 0 and 1 both carry a JSON answer
+/// (1 is "it ran, and found a problem"); anything else is an error.
+fn t_replication_runner_with(args: &Value, verb: &str, pass: &[&str], extra: &[&str]) -> Result<Value, String> {
+    let (ws, task) = replication_target(args)?;
+    let runner = resolve_runner().ok_or("duckle-runner binary not found; set DUCKLE_RUNNER_BIN")?;
+    let mut cmd = std::process::Command::new(&runner);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd.arg("replicate").arg(verb).arg(&task).arg("--workspace").arg(&ws).arg("--json").arg("--by").arg("mcp");
+    if let Some(d) = resolve_duckdb(None) {
+        cmd.arg("--duckdb").arg(d);
+    }
+    for name in pass {
+        if let Some(v) = arg_str(args, name) {
+            cmd.arg(format!("--{name}")).arg(v);
+        }
+    }
+    cmd.args(extra);
+    let out = cmd.output().map_err(|e| format!("run {}: {e}", runner.display()))?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    match (out.status.code(), serde_json::from_str::<Value>(stdout.trim())) {
+        (Some(code @ (0 | 1)), Ok(v)) => Ok(json!({ "ok": code == 0, "result": v })),
+        _ => Err(format!(
+            "duckle-runner replicate {verb} failed: {}",
+            if stderr.trim().is_empty() { stdout.trim() } else { stderr.trim() }
+        )),
+    }
 }
 
 fn backfill_target(args: &Value) -> Result<(PathBuf, String), String> {

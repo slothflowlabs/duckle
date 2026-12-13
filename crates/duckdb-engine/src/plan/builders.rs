@@ -6240,7 +6240,7 @@ pub(crate) fn attach_prelude(component_id: &str, props: &JsonValue) -> String {
 /// connection string is the extension's `key=value;...` form; the alias is the
 /// standard `duckle_dst` so build_relational_sink writes through it with plain
 /// CREATE/INSERT. Empty when no host (the caller then errors clearly downstream).
-fn mssql_attach(props: &JsonValue) -> String {
+pub(crate) fn mssql_attach(props: &JsonValue) -> String {
     let host = string_prop(props, "host").unwrap_or_default();
     if host.is_empty() {
         return String::new();

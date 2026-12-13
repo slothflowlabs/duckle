@@ -22841,7 +22841,7 @@ fn duckdb_type_to_delta(ty: &str) -> Option<String> {
 const PG_CDC_META: &[&str] = &["_op", "_lsn", "_xid", "_commit_ts"];
 
 /// Bytes from the hex `encode(data, 'hex')` returns.
-fn decode_hex(s: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn decode_hex(s: &str) -> Result<Vec<u8>, String> {
     if s.len() % 2 != 0 {
         return Err(format!("odd-length hex ({} chars)", s.len()));
     }
@@ -22857,7 +22857,7 @@ fn decode_hex(s: &str) -> Result<Vec<u8>, String> {
 
 /// A pgoutput commit time - microseconds since 2000-01-01 UTC, PostgreSQL's
 /// epoch - as text DuckDB reads straight into a TIMESTAMPTZ.
-fn pg_epoch_micros_to_text(micros: i64) -> String {
+pub(crate) fn pg_epoch_micros_to_text(micros: i64) -> String {
     let epoch = chrono::NaiveDate::from_ymd_opt(2000, 1, 1)
         .and_then(|d| d.and_hms_opt(0, 0, 0))
         .expect("2000-01-01 is a date");
@@ -22870,7 +22870,7 @@ fn pg_epoch_micros_to_text(micros: i64) -> String {
 /// source column declares (`format_type` output). Anything without an exact
 /// DuckDB equivalent stays as PostgreSQL's own text: an unconstrained numeric
 /// has no scale to cast to, and narrowing it to a double would change it.
-fn pg_text_cast(col: &str, pg_type: &str) -> String {
+pub(crate) fn pg_text_cast(col: &str, pg_type: &str) -> String {
     let t = pg_type.trim().to_ascii_lowercase();
     let cast = |ty: &str| format!("CAST({col} AS {ty})");
     if t.ends_with("[]") {

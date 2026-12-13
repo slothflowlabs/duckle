@@ -471,7 +471,7 @@ pub(crate) fn redact_secret_values(sql: &str, secrets: &[Secret]) -> String {
 /// or the end of the string. So every real occurrence is still redacted,
 /// including short values: the length floor that this deliberately does NOT
 /// reintroduce is what would leak them.
-fn replace_delimited(haystack: &str, needle: &str, placeholder: &str) -> String {
+pub(crate) fn replace_delimited(haystack: &str, needle: &str, placeholder: &str) -> String {
     if needle.is_empty() || !haystack.contains(needle) {
         return haystack.to_string();
     }

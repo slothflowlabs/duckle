@@ -1,0 +1,754 @@
+//! Duckle Replication against a real PostgreSQL.
+//!
+//! Needs a server with `wal_level=logical` and a role that may create
+//! publications and replication slots, through the DUCKLE_PG_HOST / _PORT /
+//! _DB / _USER / _PASS the other live Postgres tests read, plus
+//! DUCKLE_DUCKDB_BIN. The MySQL and SQL Server target tests also need
+//! DUCKLE_MYSQL_* and DUCKLE_MSSQL_*. Without them the tests skip. For a
+//! throwaway source:
+//!
+//!   docker run -d -p 55432:5432 -e POSTGRES_PASSWORD=pw postgres:17-alpine -c wal_level=logical
+//!   DUCKLE_PG_HOST=127.0.0.1 DUCKLE_PG_PORT=55432 DUCKLE_PG_PASS=pw
+//!
+//! Each test owns its tables, task, slot and publication by name and removes
+//! them first, so a run that died halfway does not poison the next. They run
+//! one at a time: making a slot waits for every open transaction on the
+//! server, including another test's.
+
+use duckle_duckdb_engine::replication::{self, state, CycleReport, Replicator, Task};
+use duckle_duckdb_engine::DuckdbEngine;
+use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::Mutex;
+
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+struct Live {
+    bin: String,
+    dsn: String,
+    props: Value,
+}
+
+fn live() -> Option<Live> {
+    let bin = std::env::var("DUCKLE_DUCKDB_BIN").ok().filter(|b| Path::new(b).exists())?;
+    let host = std::env::var("DUCKLE_PG_HOST").ok().filter(|h| !h.trim().is_empty())?;
+    let var = |k: &str, default: &str| std::env::var(k).unwrap_or_else(|_| default.to_string());
+    let port: u64 = var("DUCKLE_PG_PORT", "5432").parse().unwrap_or(5432);
+    let (db, user, pass) = (var("DUCKLE_PG_DB", "postgres"), var("DUCKLE_PG_USER", "postgres"), var("DUCKLE_PG_PASS", ""));
+    Some(Live {
+        bin,
+        dsn: format!("host={host} port={port} dbname={db} user={user} password={pass}"),
+        props: json!({ "host": host, "port": port, "database": db, "user": user, "password": pass }),
+    })
+}
+
+macro_rules! live_or_skip {
+    () => {
+        match live() {
+            Some(l) => l,
+            None => {
+                eprintln!("skipping: set DUCKLE_DUCKDB_BIN and DUCKLE_PG_HOST to run");
+                return;
+            }
+        }
+    };
+}
+
+fn duckdb(bin: &str, script: &str) -> Vec<Value> {
+    let out = std::process::Command::new(bin).args([":memory:", "-json", "-c", script]).output().expect("duckdb runs");
+    assert!(out.status.success(), "`{script}` failed: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout);
+    serde_json::from_str(text.trim()).unwrap_or_default()
+}
+
+fn q(s: &str) -> String {
+    s.replace('\'', "''")
+}
+
+impl Live {
+    /// Statements on the source, each in its own transaction.
+    fn exec(&self, statements: &[&str]) {
+        for sql in statements {
+            duckdb(
+                &self.bin,
+                &format!(
+                    "LOAD postgres; ATTACH '{}' AS pg (TYPE postgres); CALL postgres_execute('pg', '{}');",
+                    q(&self.dsn),
+                    q(sql)
+                ),
+            );
+        }
+    }
+
+    fn rows(&self, sql: &str) -> Vec<Value> {
+        duckdb(
+            &self.bin,
+            &format!(
+                "LOAD postgres; ATTACH '{}' AS pg (TYPE postgres, READ_ONLY); SELECT * FROM postgres_query('pg', '{}');",
+                q(&self.dsn),
+                q(sql)
+            ),
+        )
+    }
+
+    /// Remove what an earlier run of a test left: its slot, publication,
+    /// tables and target schema.
+    fn reset(&self, task: &str, tables: &[&str]) {
+        let slot = format!("duckle_{}", task.replace('-', "_"));
+        self.exec(&[
+            &format!("SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = '{slot}'"),
+            &format!("DROP PUBLICATION IF EXISTS {slot}"),
+            "DROP SCHEMA IF EXISTS rp_replica CASCADE",
+        ]);
+        for t in tables {
+            self.exec(&[&format!("DROP TABLE IF EXISTS {t} CASCADE")]);
+        }
+    }
+
+    fn engine(&self) -> DuckdbEngine {
+        DuckdbEngine::new(self.bin.clone().into())
+    }
+
+    fn task(&self, ws: &Path, def: Value) -> Task {
+        let mut def = def;
+        def["source"]["componentId"] = json!("src.postgres");
+        def["source"]["properties"] = self.props.clone();
+        let t: Task = serde_json::from_value(def).expect("a task");
+        replication::task::save(ws, &t).expect("saved");
+        t
+    }
+
+    fn replicator(&self, ws: &Path, name: &str) -> Replicator {
+        Replicator::new(self.engine(), ws, name, "test", Box::new(|_: &mut Task| Ok(()))).expect("replicator")
+    }
+}
+
+/// Rows of a DuckDB target table.
+fn target(bin: &str, db: &Path, sql: &str) -> Vec<Value> {
+    let path = db.to_string_lossy().replace('\\', "/");
+    duckdb(bin, &format!("ATTACH '{}' AS d (READ_ONLY); USE d; {sql}", q(&path)))
+}
+
+fn ok(r: &CycleReport) {
+    assert!(r.errors().is_empty(), "the pass failed: {:?}", r.errors());
+}
+
+/// Pass after pass until one finds nothing to do, each one clean.
+fn settle(r: &mut Replicator) -> Vec<CycleReport> {
+    let mut out = Vec::new();
+    for _ in 0..10 {
+        let rep = r.cycle();
+        ok(&rep);
+        let busy = rep.did_work();
+        out.push(rep);
+        if !busy {
+            return out;
+        }
+    }
+    panic!("still busy after 10 passes: {out:?}");
+}
+
+fn ids_and_notes(rows: &[Value]) -> Vec<(i64, String)> {
+    rows.iter()
+        .map(|r| (r["id"].as_i64().unwrap_or(-1), r["note"].as_str().unwrap_or("NULL").to_string()))
+        .collect()
+}
+
+/// The whole contract on one table: every row copied once, then every insert,
+/// update, delete and move to a new key applied in commit order, with typed
+/// values, and nothing applied twice.
+#[test]
+fn a_table_is_copied_then_every_change_is_applied_in_order() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-basic", &["public.rp_basic"]);
+    l.exec(&[
+        "CREATE TABLE public.rp_basic(id int PRIMARY KEY, note text, amount numeric(10,2), placed timestamptz, ok boolean)",
+        "INSERT INTO public.rp_basic VALUES (1, 'one', 1.50, '2026-01-02 03:04:05+00', true), (2, 'two', NULL, NULL, false), (3, 'three', 3, NULL, NULL)",
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    let db = ws.path().join("copy.duckdb");
+    l.task(
+        ws.path(),
+        json!({
+            "name": "rp-basic",
+            "source": { "tables": ["public.rp_basic"] },
+            "targets": [{ "name": "local", "componentId": "snk.duckdb",
+                          "properties": { "database": db.to_string_lossy() } }]
+        }),
+    );
+    let mut r = l.replicator(ws.path(), "rp-basic");
+    let first = settle(&mut r);
+    let loaded: Vec<_> = first.iter().flat_map(|c| c.loaded.clone()).collect();
+    assert_eq!(loaded, vec![("local".to_string(), "public.rp_basic".to_string(), Some(3))], "{first:?}");
+    let all = "SELECT id, note, CAST(amount AS VARCHAR) AS amount, ok FROM rp_basic ORDER BY id";
+    assert_eq!(
+        ids_and_notes(&target(&l.bin, &db, all)),
+        vec![(1, "one".into()), (2, "two".into()), (3, "three".into())]
+    );
+
+    l.exec(&[
+        "INSERT INTO public.rp_basic VALUES (4, 'four', 4.25, now(), true)",
+        "UPDATE public.rp_basic SET note = 'uno', amount = 1.75 WHERE id = 1",
+        "DELETE FROM public.rp_basic WHERE id = 2",
+        "UPDATE public.rp_basic SET id = 30 WHERE id = 3",
+    ]);
+    let passes = settle(&mut r);
+    assert!(passes[0].stored.is_some(), "the changes were captured: {passes:?}");
+    let rows = target(&l.bin, &db, all);
+    assert_eq!(
+        ids_and_notes(&rows),
+        vec![(1, "uno".into()), (4, "four".into()), (30, "three".into())],
+        "inserted, updated, deleted, moved: {rows:?}"
+    );
+    assert_eq!(rows[0]["amount"], json!("1.75"), "numeric arrives as a number: {rows:?}");
+    assert_eq!(rows[1]["ok"], json!(true), "boolean arrives as a boolean: {rows:?}");
+
+    let status = replication::status(ws.path(), "rp-basic").unwrap();
+    let t = &status.targets[0];
+    assert_eq!(t.backlog, 0, "{status:?}");
+    assert_eq!(t.applied_seq, status.captured_seq);
+    let table = &t.tables[0];
+    assert_eq!((table.inserts, table.updates, table.deletes), (1, 2, 1), "{table:?}");
+
+    let cmp = replication::compare(&l.engine(), ws.path(), r.task(), None).unwrap();
+    assert!(cmp.iter().all(|c| c.matches), "{cmp:?}");
+    assert_eq!(cmp[0].source_rows, Some(3));
+}
+
+/// A task stopped anywhere loses nothing and applies nothing twice: a new
+/// process takes up from what was stored, and a batch applied again - as
+/// after a crash between applying and recording it - lands the same rows.
+#[test]
+fn a_restarted_task_resumes_and_a_repeated_batch_changes_nothing() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-resume", &["public.rp_resume"]);
+    l.exec(&[
+        "CREATE TABLE public.rp_resume(id int PRIMARY KEY, note text)",
+        "INSERT INTO public.rp_resume VALUES (1, 'a'), (2, 'b')",
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    let db = ws.path().join("copy.duckdb");
+    l.task(
+        ws.path(),
+        json!({
+            "name": "rp-resume",
+            "source": { "tables": ["public.rp_resume"] },
+            "targets": [{ "name": "local", "componentId": "snk.duckdb",
+                          "properties": { "database": db.to_string_lossy() } }]
+        }),
+    );
+    settle(&mut l.replicator(ws.path(), "rp-resume"));
+
+    // Changes while nothing runs are held by the slot, not lost.
+    l.exec(&["UPDATE public.rp_resume SET note = 'b2' WHERE id = 2", "INSERT INTO public.rp_resume VALUES (3, 'c')"]);
+    settle(&mut l.replicator(ws.path(), "rp-resume"));
+    let all = "SELECT id, note FROM rp_resume ORDER BY id";
+    let want = vec![(1, "a".to_string()), (2, "b2".to_string()), (3, "c".to_string())];
+    assert_eq!(ids_and_notes(&target(&l.bin, &db, all)), want);
+
+    // As if the process died after applying but before recording it.
+    let mut st = state::read_target(ws.path(), "rp-resume", "local");
+    assert!(st.applied_seq >= 1, "{st:?}");
+    st.applied_seq = 0;
+    state::write_target(ws.path(), "rp-resume", "local", &st).unwrap();
+    let again = settle(&mut l.replicator(ws.path(), "rp-resume"));
+    assert!(again[0].applied.iter().any(|a| a.1 > 0), "the batches were applied again: {again:?}");
+    assert_eq!(ids_and_notes(&target(&l.bin, &db, all)), want, "and changed nothing");
+}
+
+/// A TRUNCATE empties the target table, and rows inserted after it arrive.
+#[test]
+fn a_truncate_empties_the_target_and_later_rows_arrive() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-trunc", &["public.rp_trunc"]);
+    l.exec(&[
+        "CREATE TABLE public.rp_trunc(id int PRIMARY KEY, note text)",
+        "INSERT INTO public.rp_trunc VALUES (1, 'a'), (2, 'b')",
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    let db = ws.path().join("copy.duckdb");
+    l.task(
+        ws.path(),
+        json!({
+            "name": "rp-trunc",
+            "source": { "tables": ["public.rp_trunc"] },
+            "targets": [{ "name": "local", "componentId": "snk.duckdb",
+                          "properties": { "database": db.to_string_lossy() } }]
+        }),
+    );
+    let mut r = l.replicator(ws.path(), "rp-trunc");
+    settle(&mut r);
+    l.exec(&[
+        "INSERT INTO public.rp_trunc VALUES (3, 'c')",
+        "TRUNCATE public.rp_trunc",
+        "INSERT INTO public.rp_trunc VALUES (100, 'after')",
+    ]);
+    settle(&mut r);
+    let all = "SELECT id, note FROM rp_trunc ORDER BY id";
+    assert_eq!(ids_and_notes(&target(&l.bin, &db, all)), vec![(100, "after".into())]);
+    let st = replication::status(ws.path(), "rp-trunc").unwrap();
+    assert_eq!(st.targets[0].tables[0].truncates, 1, "{st:?}");
+}
+
+/// A table PostgreSQL could not identify rows of would make every UPDATE and
+/// DELETE on it fail in the source application once published. It is refused
+/// before anything is published.
+#[test]
+fn a_table_publishing_would_break_is_refused_before_it_is_published() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-nokey", &["public.rp_nokey"]);
+    l.exec(&["CREATE TABLE public.rp_nokey(x int, y text)", "INSERT INTO public.rp_nokey VALUES (1, 'a')"]);
+    let ws = tempfile::tempdir().unwrap();
+    l.task(
+        ws.path(),
+        json!({
+            "name": "rp-nokey",
+            "source": { "tables": ["public.rp_nokey"] },
+            "targets": [{ "name": "local", "componentId": "snk.duckdb",
+                          "properties": { "database": ws.path().join("c.duckdb").to_string_lossy() } }]
+        }),
+    );
+    let rep = l.replicator(ws.path(), "rp-nokey").cycle();
+    let err = rep.capture_error.clone().unwrap_or_default();
+    assert!(err.contains("no primary key"), "{rep:?}");
+    let published = l.rows("SELECT count(*)::int AS n FROM pg_publication_tables WHERE pubname = 'duckle_rp_nokey'");
+    assert_eq!(published[0]["n"], json!(0), "nothing was published");
+    let slots = l.rows("SELECT count(*)::int AS n FROM pg_replication_slots WHERE slot_name = 'duckle_rp_nokey'");
+    assert_eq!(slots[0]["n"], json!(0), "and no slot holds log for it");
+    // The application's own writes still work.
+    l.exec(&["UPDATE public.rp_nokey SET y = 'b' WHERE x = 1", "DELETE FROM public.rp_nokey WHERE x = 1"]);
+}
+
+/// A history target keeps every change as its own row, in commit order, under
+/// an id that stays the same if a batch is applied again.
+#[test]
+fn a_history_target_keeps_every_change() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-hist", &["public.rp_hist"]);
+    l.exec(&["CREATE TABLE public.rp_hist(id int PRIMARY KEY, note text)", "INSERT INTO public.rp_hist VALUES (1, 'a')"]);
+    let ws = tempfile::tempdir().unwrap();
+    let db = ws.path().join("hist.duckdb");
+    l.task(
+        ws.path(),
+        json!({
+            "name": "rp-hist",
+            "source": { "tables": ["public.rp_hist"] },
+            "targets": [{ "name": "audit", "componentId": "snk.duckdb", "mode": "history",
+                          "properties": { "database": db.to_string_lossy() } }]
+        }),
+    );
+    let mut r = l.replicator(ws.path(), "rp-hist");
+    settle(&mut r);
+    l.exec(&[
+        "UPDATE public.rp_hist SET note = 'b' WHERE id = 1",
+        "INSERT INTO public.rp_hist VALUES (2, 'c')",
+        "DELETE FROM public.rp_hist WHERE id = 1",
+    ]);
+    settle(&mut r);
+    let sql = "SELECT id, note, _duckle_op AS op FROM rp_hist ORDER BY _duckle_batch NULLS FIRST, _duckle_seq NULLS FIRST";
+    let rows = target(&l.bin, &db, sql);
+    let ops: Vec<(i64, String)> =
+        rows.iter().map(|r| (r["id"].as_i64().unwrap_or(-1), r["op"].as_str().unwrap_or("?").to_string())).collect();
+    assert_eq!(
+        ops,
+        vec![(1, "snapshot".into()), (1, "update".into()), (2, "insert".into()), (1, "delete".into())],
+        "{rows:?}"
+    );
+    let mut st = state::read_target(ws.path(), "rp-hist", "audit");
+    st.applied_seq = 0;
+    state::write_target(ws.path(), "rp-hist", "audit", &st).unwrap();
+    settle(&mut l.replicator(ws.path(), "rp-hist"));
+    assert_eq!(target(&l.bin, &db, sql).len(), 4, "a repeated batch adds no rows");
+}
+
+/// Into PostgreSQL (here a second schema of the same server): the copy gets
+/// the source's primary key, so upserts work, and a column added at the
+/// source is added to the target before the rows that carry it.
+#[test]
+fn a_postgres_target_gets_the_key_and_new_columns() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-pg", &["public.rp_pg"]);
+    l.exec(&[
+        "CREATE SCHEMA rp_replica",
+        "CREATE TABLE public.rp_pg(id int PRIMARY KEY, note text)",
+        "INSERT INTO public.rp_pg VALUES (1, 'a'), (2, 'b')",
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    l.task(
+        ws.path(),
+        json!({
+            "name": "rp-pg",
+            "source": { "tables": ["public.rp_pg"] },
+            "targets": [{ "name": "replica", "componentId": "snk.postgres", "schema": "rp_replica",
+                          "properties": l.props.clone() }]
+        }),
+    );
+    let mut r = l.replicator(ws.path(), "rp-pg");
+    settle(&mut r);
+    let pk = l.rows(
+        "SELECT count(*)::int AS n FROM pg_index WHERE indrelid = 'rp_replica.rp_pg'::regclass AND indisprimary",
+    );
+    assert_eq!(pk[0]["n"], json!(1), "the copy has a primary key");
+
+    l.exec(&[
+        "ALTER TABLE public.rp_pg ADD COLUMN extra text",
+        "UPDATE public.rp_pg SET extra = 'x', note = 'a2' WHERE id = 1",
+        "UPDATE public.rp_pg SET id = 20 WHERE id = 2",
+        "INSERT INTO public.rp_pg VALUES (3, 'c', 'y')",
+    ]);
+    settle(&mut r);
+    let rows = l.rows("SELECT id, note, extra FROM rp_replica.rp_pg ORDER BY id");
+    let got: Vec<(i64, String, String)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r["id"].as_i64().unwrap_or(-1),
+                r["note"].as_str().unwrap_or("NULL").into(),
+                r["extra"].as_str().unwrap_or("NULL").into(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![(1, "a2".into(), "x".into()), (3, "c".into(), "y".into()), (20, "b".into(), "NULL".into())],
+        "{rows:?}"
+    );
+}
+
+/// A slot that disappeared took the changes it was holding with it. The task
+/// says so and stops, rather than making a new slot and silently skipping
+/// them; a reset copies every table again.
+#[test]
+fn a_lost_slot_is_not_silently_made_again() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-lost", &["public.rp_lost"]);
+    l.exec(&["CREATE TABLE public.rp_lost(id int PRIMARY KEY, note text)", "INSERT INTO public.rp_lost VALUES (1, 'a')"]);
+    let ws = tempfile::tempdir().unwrap();
+    let db = ws.path().join("copy.duckdb");
+    let t = l.task(
+        ws.path(),
+        json!({
+            "name": "rp-lost",
+            "source": { "tables": ["public.rp_lost"] },
+            "targets": [{ "name": "local", "componentId": "snk.duckdb",
+                          "properties": { "database": db.to_string_lossy() } }]
+        }),
+    );
+    let mut r = l.replicator(ws.path(), "rp-lost");
+    settle(&mut r);
+    l.exec(&["INSERT INTO public.rp_lost VALUES (2, 'b')"]);
+    settle(&mut r);
+    drop(r);
+
+    l.exec(&[
+        "SELECT pg_drop_replication_slot('duckle_rp_lost')",
+        "INSERT INTO public.rp_lost VALUES (3, 'lost with the slot')",
+    ]);
+    let rep = l.replicator(ws.path(), "rp-lost").cycle();
+    let err = rep.capture_error.clone().unwrap_or_default();
+    assert!(err.contains("eset"), "the task says to reset: {rep:?}");
+    let slots = l.rows("SELECT count(*)::int AS n FROM pg_replication_slots WHERE slot_name = 'duckle_rp_lost'");
+    assert_eq!(slots[0]["n"], json!(0), "no slot was made behind the operator's back");
+
+    replication::reset(&l.engine(), ws.path(), &t, "test").unwrap();
+    settle(&mut l.replicator(ws.path(), "rp-lost"));
+    let all = "SELECT id, note FROM rp_lost ORDER BY id";
+    assert_eq!(
+        ids_and_notes(&target(&l.bin, &db, all)),
+        vec![(1, "a".into()), (2, "b".into()), (3, "lost with the slot".into())],
+        "the reset copied the table again"
+    );
+}
+
+/// One transaction larger than a batch is read whole, and lands whole.
+#[test]
+fn a_transaction_larger_than_a_batch_lands_whole() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-big", &["public.rp_big"]);
+    l.exec(&["CREATE TABLE public.rp_big(id int PRIMARY KEY, note text)"]);
+    let ws = tempfile::tempdir().unwrap();
+    let db = ws.path().join("copy.duckdb");
+    l.task(
+        ws.path(),
+        json!({
+            "name": "rp-big",
+            "source": { "tables": ["public.rp_big"] },
+            "targets": [{ "name": "local", "componentId": "snk.duckdb",
+                          "properties": { "database": db.to_string_lossy() } }],
+            "options": { "maxBatchChanges": 500 }
+        }),
+    );
+    let mut r = l.replicator(ws.path(), "rp-big");
+    settle(&mut r);
+    l.exec(&[
+        "INSERT INTO public.rp_big SELECT g, 'row ' || g FROM generate_series(1, 5000) g",
+        "UPDATE public.rp_big SET note = 'even' WHERE id % 2 = 0",
+    ]);
+    settle(&mut r);
+    let n = target(&l.bin, &db, "SELECT count(*) AS n, count(*) FILTER (WHERE note = 'even') AS even FROM rp_big");
+    assert_eq!((n[0]["n"].as_i64(), n[0]["even"].as_i64()), (Some(5000), Some(2500)), "{n:?}");
+}
+
+/// Into MySQL: the same contract, through its own upsert.
+#[test]
+fn a_mysql_target_follows_inserts_updates_deletes_and_moves() {
+    let l = live_or_skip!();
+    let Some(mysql) = mysql_props() else {
+        return eprintln!("skipping: set DUCKLE_MYSQL_HOST to run");
+    };
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-my", &["public.rp_my"]);
+    l.exec(&[
+        "CREATE TABLE public.rp_my(id int PRIMARY KEY, note text, amount numeric(10,2))",
+        "INSERT INTO public.rp_my VALUES (1, 'a', 1.5), (2, 'b', 2.5), (3, 'c', NULL)",
+    ]);
+    let schema = mysql["database"].as_str().unwrap_or("duckle").to_string();
+    mysql_exec(&l.bin, &mysql, "DROP TABLE IF EXISTS rp_my");
+    let ws = tempfile::tempdir().unwrap();
+    l.task(
+        ws.path(),
+        json!({
+            "name": "rp-my",
+            "source": { "tables": ["public.rp_my"] },
+            "targets": [{ "name": "my", "componentId": "snk.mysql", "schema": schema, "properties": mysql.clone() }]
+        }),
+    );
+    let mut r = l.replicator(ws.path(), "rp-my");
+    let first = settle(&mut r);
+    let loaded: Vec<_> = first.iter().flat_map(|c| c.loaded.clone()).collect();
+    assert_eq!(loaded, vec![("my".to_string(), "public.rp_my".to_string(), Some(3))], "the copy says what it copied: {first:?}");
+    l.exec(&[
+        "UPDATE public.rp_my SET note = 'a2', amount = 9.25 WHERE id = 1",
+        "DELETE FROM public.rp_my WHERE id = 2",
+        "UPDATE public.rp_my SET id = 30 WHERE id = 3",
+        "INSERT INTO public.rp_my VALUES (4, 'd', 4)",
+    ]);
+    settle(&mut r);
+    let rows = mysql_rows(&l.bin, &mysql, "SELECT id, note, CAST(amount AS CHAR) AS amount FROM rp_my ORDER BY id");
+    assert_eq!(
+        ids_and_notes(&rows),
+        vec![(1, "a2".into()), (4, "d".into()), (30, "c".into())],
+        "{rows:?}"
+    );
+    assert_eq!(rows[0]["amount"], json!("9.25"), "{rows:?}");
+    let cmp = replication::compare(&l.engine(), ws.path(), r.task(), None).unwrap();
+    assert!(cmp.iter().all(|c| c.matches), "{cmp:?}");
+}
+
+/// Into SQL Server: the same contract, through MERGE.
+#[test]
+fn a_sqlserver_target_follows_inserts_updates_deletes_and_moves() {
+    let l = live_or_skip!();
+    let Some(mssql) = mssql_props() else {
+        return eprintln!("skipping: set DUCKLE_MSSQL_HOST to run");
+    };
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-ms", &["public.rp_ms"]);
+    l.exec(&[
+        "CREATE TABLE public.rp_ms(id int PRIMARY KEY, note text)",
+        "INSERT INTO public.rp_ms VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    l.task(
+        ws.path(),
+        json!({
+            "name": "rp-ms",
+            "source": { "tables": ["public.rp_ms"] },
+            "targets": [{ "name": "ms", "componentId": "snk.sqlserver", "schema": "dbo", "properties": mssql.clone() }]
+        }),
+    );
+    let mut r = l.replicator(ws.path(), "rp-ms");
+    let first = settle(&mut r);
+    let loaded: Vec<_> = first.iter().flat_map(|c| c.loaded.clone()).collect();
+    assert_eq!(loaded, vec![("ms".to_string(), "public.rp_ms".to_string(), Some(3))], "the copy says what it copied: {first:?}");
+    l.exec(&[
+        "UPDATE public.rp_ms SET note = 'a2' WHERE id = 1",
+        "DELETE FROM public.rp_ms WHERE id = 2",
+        "UPDATE public.rp_ms SET id = 30 WHERE id = 3",
+        "INSERT INTO public.rp_ms VALUES (4, 'd')",
+    ]);
+    settle(&mut r);
+    let cmp = replication::compare(&l.engine(), ws.path(), r.task(), None).unwrap();
+    assert!(cmp.iter().all(|c| c.matches), "{cmp:?}");
+    let rows = mssql_rows(&l, &mssql, "SELECT id, note FROM dbo.rp_ms ORDER BY id");
+    assert_eq!(ids_and_notes(&rows), vec![(1, "a2".into()), (4, "d".into()), (30, "c".into())], "{rows:?}");
+}
+
+/// Into a SQLite file, through the same sink a pipeline uses: the first copy,
+/// then inserts, updates, deletes and a key that moved.
+#[test]
+fn a_sqlite_target_follows_inserts_updates_deletes_and_moves() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-lite", &["public.rp_lite"]);
+    l.exec(&[
+        "CREATE TABLE public.rp_lite(id int PRIMARY KEY, note text, amount numeric(10,2))",
+        "INSERT INTO public.rp_lite VALUES (1, 'a', 1.5), (2, 'b', 2.5), (3, 'c', NULL)",
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    let file = ws.path().join("copy.sqlite");
+    l.task(
+        ws.path(),
+        json!({
+            "name": "rp-lite",
+            "source": { "tables": ["public.rp_lite"] },
+            "targets": [{ "name": "lite", "componentId": "snk.sqlite",
+                          "properties": { "database": file.to_string_lossy() } }]
+        }),
+    );
+    let mut r = l.replicator(ws.path(), "rp-lite");
+    let first = settle(&mut r);
+    let loaded: Vec<_> = first.iter().flat_map(|c| c.loaded.clone()).collect();
+    assert_eq!(loaded, vec![("lite".to_string(), "public.rp_lite".to_string(), Some(3))], "{first:?}");
+    l.exec(&[
+        "UPDATE public.rp_lite SET note = 'a2', amount = 9.25 WHERE id = 1",
+        "DELETE FROM public.rp_lite WHERE id = 2",
+        "UPDATE public.rp_lite SET id = 30 WHERE id = 3",
+        "INSERT INTO public.rp_lite VALUES (4, 'd', 4)",
+    ]);
+    settle(&mut r);
+    let path = file.to_string_lossy().replace('\\', "/");
+    let rows = duckdb(
+        &l.bin,
+        &format!(
+            "LOAD sqlite; ATTACH '{}' AS s (TYPE sqlite, READ_ONLY); \
+             SELECT id, note, CAST(amount AS VARCHAR) AS amount FROM s.rp_lite ORDER BY id",
+            q(&path)
+        ),
+    );
+    assert_eq!(
+        ids_and_notes(&rows),
+        vec![(1, "a2".into()), (4, "d".into()), (30, "c".into())],
+        "{rows:?}"
+    );
+    let cmp = replication::compare(&l.engine(), ws.path(), r.task(), None).unwrap();
+    assert!(cmp.iter().all(|c| c.matches), "{cmp:?}");
+}
+
+/// DuckDB quotes the whole connection string when it cannot connect, password
+/// and all. Nothing a task reports may carry one: not a check, a pass, a
+/// comparison, a reset or a remove, and not its events or status on disk, which
+/// the editor, the console and every agent read. Needs only DuckDB: both ends
+/// are a port nothing listens on.
+#[test]
+fn an_unreachable_server_never_reports_a_password() {
+    let Some(bin) = std::env::var("DUCKLE_DUCKDB_BIN").ok().filter(|b| Path::new(b).exists()) else {
+        return eprintln!("skipping: set DUCKLE_DUCKDB_BIN to run");
+    };
+    let (source_secret, target_secret) = ("Src-Sekret-4821", "Tgt-Sekret-9930");
+    let ws = tempfile::tempdir().unwrap();
+    let task: Task = serde_json::from_value(json!({
+        "name": "rp-leak",
+        "source": { "componentId": "src.postgres", "tables": ["public.x"],
+                    "properties": { "host": "127.0.0.1", "port": 9, "database": "postgres", "user": "postgres", "password": source_secret } },
+        "targets": [{ "name": "eu", "componentId": "snk.postgres",
+                      "properties": { "host": "127.0.0.1", "port": 9, "database": "postgres", "user": "postgres", "password": target_secret } }]
+    }))
+    .unwrap();
+    replication::task::save(ws.path(), &task).unwrap();
+    let engine = DuckdbEngine::new(bin.into());
+    let clean = |what: &str, text: String| {
+        assert!(!text.contains(source_secret) && !text.contains(target_secret), "{what} carries a password: {text}");
+    };
+
+    clean("the check", format!("{:?}", replication::validate_live(&engine, &task)));
+    match Replicator::new(engine.clone(), ws.path(), "rp-leak", "test", Box::new(|_: &mut Task| Ok(()))) {
+        Ok(mut r) => {
+            for _ in 0..2 {
+                clean("a pass", format!("{:?}", r.cycle()));
+            }
+        }
+        Err(e) => clean("starting", e),
+    }
+    clean("the comparison", format!("{:?}", replication::compare(&engine, ws.path(), &task, None)));
+    clean("a reset", format!("{:?}", replication::reset(&engine, ws.path(), &task, "test")));
+    clean("a remove", format!("{:?}", replication::remove(&engine, ws.path(), &task, true)));
+
+    let mut dirs = vec![ws.path().join(".duckle")];
+    let mut read = 0;
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                read += 1;
+                clean(&path.display().to_string(), String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned());
+            }
+        }
+    }
+    assert!(read > 0, "the task wrote nothing to look at");
+}
+
+fn mysql_props() -> Option<Value> {
+    let host = std::env::var("DUCKLE_MYSQL_HOST").ok().filter(|h| !h.trim().is_empty())?;
+    let var = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
+    Some(json!({
+        "host": host,
+        "port": var("DUCKLE_MYSQL_PORT", "3306").parse::<u64>().unwrap_or(3306),
+        "database": var("DUCKLE_MYSQL_DB", "duckle"),
+        "user": var("DUCKLE_MYSQL_USER", "root"),
+        "password": var("DUCKLE_MYSQL_PASS", ""),
+    }))
+}
+
+fn mysql_attach(p: &Value) -> String {
+    format!(
+        "LOAD mysql; ATTACH 'host={} port={} database={} user={} password={}' AS my (TYPE mysql);",
+        p["host"].as_str().unwrap_or_default(),
+        p["port"],
+        p["database"].as_str().unwrap_or_default(),
+        p["user"].as_str().unwrap_or_default(),
+        q(p["password"].as_str().unwrap_or_default())
+    )
+}
+
+fn mysql_exec(bin: &str, p: &Value, sql: &str) {
+    duckdb(bin, &format!("{} CALL mysql_execute('my', '{}');", mysql_attach(p), q(sql)));
+}
+
+fn mysql_rows(bin: &str, p: &Value, sql: &str) -> Vec<Value> {
+    duckdb(bin, &format!("{} SELECT * FROM mysql_query('my', '{}');", mysql_attach(p), q(sql)))
+}
+
+fn mssql_props() -> Option<Value> {
+    let host = std::env::var("DUCKLE_MSSQL_HOST").ok().filter(|h| !h.trim().is_empty())?;
+    let var = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
+    Some(json!({
+        "host": host,
+        "port": var("DUCKLE_MSSQL_PORT", "1433").parse::<u64>().unwrap_or(1433),
+        "database": var("DUCKLE_MSSQL_DB", "master"),
+        "user": var("DUCKLE_MSSQL_USER", "sa"),
+        "password": var("DUCKLE_MSSQL_PASS", ""),
+        "trustCert": true,
+    }))
+}
+
+/// SQL Server rows, read through the engine's own SQL Server source.
+fn mssql_rows(l: &Live, p: &Value, sql: &str) -> Vec<Value> {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("rows.csv").to_string_lossy().replace('\\', "/");
+    let mut props = p.clone();
+    props["query"] = json!(sql);
+    let doc: duckle_duckdb_engine::PipelineDoc = serde_json::from_value(json!({
+        "nodes": [
+            { "id": "s", "position": { "x": 0, "y": 0 },
+              "data": { "label": "s", "componentId": "src.sqlserver", "properties": props } },
+            { "id": "k", "position": { "x": 0, "y": 0 },
+              "data": { "label": "k", "componentId": "snk.csv", "properties": { "path": out, "hasHeader": true } } }
+        ],
+        "edges": [{ "id": "e", "source": "s", "target": "k" }]
+    }))
+    .unwrap();
+    let r = l.engine().execute_pipeline_named(&doc, "rp_read_mssql");
+    assert_eq!(r.status, "ok", "reading SQL Server: {:?}", r.error);
+    duckdb(&l.bin, &format!("SELECT * FROM read_csv_auto('{}')", q(&out)))
+}

@@ -364,6 +364,26 @@ fn spec(tool: &str) -> Option<Spec> {
                 ("validate", Value),
             ],
         ),
+        // Replication: reading where a task stands, running it, changing it.
+        "replication_list" => (Some(Viewer), &[("workspace", Workspace)]),
+        "replication_status" => (Some(Viewer), &[("workspace", Workspace), ("task", Name)]),
+        "replication_events" => (Some(Viewer), &[("workspace", Workspace), ("task", Name), ("limit", Value)]),
+        "replication_validate" | "replication_start" | "replication_stop" => {
+            (Some(Operator), &[("workspace", Workspace), ("task", Name)])
+        }
+        "replication_reload" => (
+            Some(Operator),
+            &[("workspace", Workspace), ("task", Name), ("table", Value), ("target", Name)],
+        ),
+        "replication_compare" => (Some(Operator), &[("workspace", Workspace), ("task", Name), ("table", Value)]),
+        // An admin's on both servers, as on the console and in the editor's own
+        // save: a definition decides where a database's rows are sent.
+        "replication_save" => (Some(Admin), &[("workspace", Workspace), ("definition", Code)]),
+        "replication_reset" => (Some(Admin), &[("workspace", Workspace), ("task", Name), ("confirm", Value)]),
+        "replication_remove" => (
+            Some(Admin),
+            &[("workspace", Workspace), ("task", Name), ("confirm", Value), ("keepDefinition", Value)],
+        ),
         // Credentials.
         "list_connections" => (Some(Admin), &[("workspace", Workspace)]),
         "create_connection" => (
@@ -817,6 +837,25 @@ mod tests {
         assert_eq!(tools_called(&seen).len(), 1);
         let (_, _, seen) = post(&editor, Role::Operator, call("run_pipeline", code));
         assert_eq!(tools_called(&seen).len(), 1);
+    }
+
+    /// A replication definition decides where a database's rows go, so saving
+    /// one is an administrator's on both servers: the editor saves a pipeline
+    /// for an operator, but its own replication save is an admin's, and this
+    /// way in must be no wider.
+    #[test]
+    fn only_an_administrator_saves_a_replication_definition_on_either_server() {
+        let (_tmp, ws) = workspace();
+        let gates = gates();
+        let definition = json!({ "definition": { "name": "orders-eu" } });
+        for author in [Role::Admin, Role::Operator] {
+            let server = mount(&ws, &gates, author);
+            let (_, body, seen) = post(&server, Role::Operator, call("replication_save", definition.clone()));
+            assert_eq!(body["result"]["isError"], json!(true), "{body}");
+            assert!(tools_called(&seen).is_empty(), "an operator's save reached duckle-mcp");
+            let (_, _, seen) = post(&server, Role::Admin, call("replication_save", definition.clone()));
+            assert_eq!(tools_called(&seen).len(), 1);
+        }
     }
 
     #[test]

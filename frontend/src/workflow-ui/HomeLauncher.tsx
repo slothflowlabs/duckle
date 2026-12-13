@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
     AlertTriangle,
+    ArrowLeftRight,
     BookMarked,
     Boxes,
     ChevronLeft,
@@ -100,6 +101,7 @@ export type LauncherActions = {
     openRuns: () => void;
     openSchedules: () => void;
     openPlans: () => void;
+    openReplication: () => void;
     openBuild: () => void;
     openWebConsole?: () => void;
     openLineage: () => void;
@@ -179,6 +181,16 @@ export function buildModules(a: LauncherActions): LauncherModule[] {
             open: a.openPlans,
             // No disabledReason: a plan belongs to the workspace and orders pipelines
             // across it, so it is worth opening before any one of them is.
+        },
+        {
+            id: 'replication',
+            name: 'Replication',
+            blurb: 'Keep tables in another database or region in step with a source, change by change',
+            group: 'operate',
+            icon: ArrowLeftRight,
+            status: 'ready',
+            open: a.openReplication,
+            note: 'Reads a PostgreSQL source from its change log',
         },
         {
             id: 'build',
