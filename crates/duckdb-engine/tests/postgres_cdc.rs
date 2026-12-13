@@ -194,6 +194,91 @@ fn changes_arrive_once_in_order_and_survive_a_failed_run() {
     std::env::remove_var("DUCKLE_WORKSPACE");
 }
 
+/// An UPDATE that moves a row to a new key arrives as a delete of the old key
+/// and then the new row. Delivered as one update, an upsert keyed on the
+/// table's key kept the row under both keys: the old one was never removed.
+#[test]
+fn a_key_change_is_a_delete_of_the_old_key_then_the_new_row() {
+    key_change("cdc_moves", false);
+}
+
+/// The same under REPLICA IDENTITY FULL, where the server marks every column
+/// as part of the identity and sends the whole old row with every update: the
+/// key is the table's primary key, and an update that leaves it alone stays
+/// one update.
+#[test]
+fn a_key_change_under_replica_identity_full_is_a_delete_then_the_new_row() {
+    key_change("cdc_moves_full", true);
+}
+
+fn key_change(table: &str, full: bool) {
+    let l = live_or_skip!();
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let slot = format!("duckle_test_{table}");
+    let slot = slot.as_str();
+    l.reset(table, slot);
+    l.exec(&[&format!("CREATE TABLE {table}(id int PRIMARY KEY, note text)")]);
+    if full {
+        l.exec(&[&format!("ALTER TABLE {table} REPLICA IDENTITY FULL")]);
+    }
+    let ws = tempfile::tempdir().unwrap();
+    std::env::set_var("DUCKLE_WORKSPACE", ws.path());
+    let copy = ws.path().join("copy.duckdb").to_string_lossy().replace('\\', "/");
+    let out = |n: u32| ws.path().join(format!("out{n}.csv")).to_string_lossy().replace('\\', "/");
+    let run = |n: u32| {
+        l.engine.execute_pipeline_named(
+            &doc(
+                json!([
+                    cdc(&l, table, slot),
+                    node("k", "snk.csv", json!({ "path": out(n), "hasHeader": true })),
+                    node("u", "snk.duckdb", json!({
+                        "database": copy, "tableName": "moves", "mode": "upsert",
+                        "conflictColumns": ["id"], "deleteColumn": "_op", "deleteValue": "delete"
+                    })),
+                ]),
+                json!([edge("e1", "c", "k"), edge("e2", "c", "u")]),
+            ),
+            table,
+        )
+    };
+    let ids = || -> Vec<i64> {
+        let out = std::process::Command::new(&l.bin)
+            .args([":memory:", "-json", "-c", &format!("ATTACH '{copy}' AS d (READ_ONLY); SELECT id FROM d.moves ORDER BY id")])
+            .output()
+            .expect("duckdb runs");
+        let rows: Vec<Value> = serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim()).unwrap_or_default();
+        rows.iter().filter_map(|r| r["id"].as_i64()).collect()
+    };
+
+    assert_eq!(run(1).status, "ok", "the slot is made");
+    l.exec(&[&format!("INSERT INTO {table} VALUES (1, 'one')")]);
+    let r = run(2);
+    assert_eq!(r.status, "ok", "{:?}", r.error);
+    assert_eq!(ids(), vec![1]);
+
+    l.exec(&[&format!("UPDATE {table} SET id = 7, note = 'moved' WHERE id = 1")]);
+    let r = run(3);
+    assert_eq!(r.status, "ok", "{:?}", r.error);
+    let got = l.rows(&out(3));
+    let ops: Vec<(String, i64)> = got
+        .iter()
+        .map(|v| (v["_op"].as_str().unwrap_or("?").to_string(), v["id"].as_i64().unwrap_or(-1)))
+        .collect();
+    assert_eq!(ops, vec![("delete".into(), 1), ("update".into(), 7)], "{got:?}");
+    assert_eq!(ids(), vec![7], "the row under its old key is gone");
+
+    l.exec(&[&format!("UPDATE {table} SET note = 'again' WHERE id = 7")]);
+    let r = run(4);
+    assert_eq!(r.status, "ok", "{:?}", r.error);
+    let got = l.rows(&out(4));
+    assert_eq!(got.len(), 1, "an update that keeps its key is one update: {got:?}");
+    assert_eq!((got[0]["_op"].as_str(), got[0]["note"].as_str()), (Some("update"), Some("again")));
+    assert_eq!(ids(), vec![7]);
+
+    l.reset(table, slot);
+    std::env::remove_var("DUCKLE_WORKSPACE");
+}
+
 /// A large value an UPDATE did not touch is not sent. Taken from the old row
 /// image under REPLICA IDENTITY FULL, and refused - naming the fix - without
 /// it, because a NULL in its place would let a downstream upsert erase it.

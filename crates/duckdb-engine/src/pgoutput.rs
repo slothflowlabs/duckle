@@ -31,6 +31,8 @@ pub enum Op {
     Insert,
     Update,
     Delete,
+    /// The table was emptied. Only `decode_all` produces it.
+    Truncate,
 }
 
 impl Op {
@@ -39,6 +41,7 @@ impl Op {
             Op::Insert => "insert",
             Op::Update => "update",
             Op::Delete => "delete",
+            Op::Truncate => "truncate",
         }
     }
 }
@@ -56,6 +59,50 @@ pub struct Change {
     /// For a DELETE sent with only the replica identity, the non-key columns
     /// are None: the server did not send them, which is not the same as NULL.
     pub values: Vec<Option<String>>,
+    /// The row before an UPDATE, as far as the server sent it.
+    pub old: Option<OldRow>,
+}
+
+/// What an UPDATE says about the row it replaced, aligned to the relation's
+/// columns like `values`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OldRow {
+    /// The replica identity key alone, the other columns None. Sent only when
+    /// the update changed the key, so the row has to go from under the old
+    /// one: an upsert keyed on it would otherwise keep both.
+    Key(Vec<Option<String>>),
+    /// Every column (REPLICA IDENTITY FULL), sent with every update.
+    Full(Vec<Option<String>>),
+}
+
+impl Change {
+    /// For an UPDATE that moved its row to another key, the old row as the
+    /// server sent it (aligned to the relation's columns); None when the key
+    /// stayed as it was, or nothing was sent to tell by.
+    ///
+    /// `key` is the positions of the columns rows are matched on, usually the
+    /// primary key. Empty means the replica identity the server marked; under
+    /// REPLICA IDENTITY FULL that is every column, so with no key given an
+    /// update there is never taken for a move.
+    pub fn moved_from(&self, rel: &Relation, key: &[usize]) -> Option<&[Option<String>]> {
+        let (old, key): (&[Option<String>], Vec<usize>) = match self.old.as_ref()? {
+            OldRow::Key(old) if key.is_empty() => {
+                (old, rel.columns.iter().enumerate().filter(|(_, c)| c.key).map(|(i, _)| i).collect())
+            }
+            OldRow::Key(old) | OldRow::Full(old) => (old, key.to_vec()),
+        };
+        if key.is_empty() {
+            return None;
+        }
+        let at = |v: &[Option<String>], i: usize| v.get(i).cloned().flatten();
+        let mut moved = false;
+        for &i in &key {
+            // A key value the server did not send: nothing to tell by.
+            let was = at(old, i)?;
+            moved |= Some(was) != at(&self.values, i);
+        }
+        moved.then_some(old)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -119,9 +166,18 @@ impl Decoder {
                 }
                 let new = r.tuple()?;
                 // Only a FULL old image ('O') holds every column; a key image
-                // ('K') cannot stand in for a non-key value.
-                let full_old = old.filter(|(t, _)| *t == b'O').map(|(_, v)| v);
-                self.change(Op::Update, oid, new, full_old)
+                // ('K') cannot stand in for a non-key value, but it is kept:
+                // it is how a reader learns the row moved to a new key.
+                let (kept, full_old) = match old {
+                    Some((b'O', v)) => (Some(OldRow::Full(texts(&v))), Some(v)),
+                    Some((_, v)) => (Some(OldRow::Key(texts(&v))), None),
+                    None => (None, None),
+                };
+                let mut change = self.change(Op::Update, oid, new, full_old)?;
+                if let Some(c) = change.as_mut() {
+                    c.old = kept;
+                }
+                Ok(change)
             }
             b'D' => {
                 let oid = r.i32()? as u32;
@@ -203,8 +259,49 @@ impl Decoder {
             commit_lsn: self.commit_lsn,
             commit_ts_micros: self.commit_ts_micros,
             values,
+            old: None,
         }))
     }
+
+    /// Decode one message into every change it carries: as `decode`, except
+    /// that a TRUNCATE becomes one change per table it emptied rather than an
+    /// error. For a reader that can apply a truncate, which a row feed cannot.
+    pub fn decode_all(&mut self, msg: &[u8]) -> Result<Vec<Change>, String> {
+        if msg.first() != Some(&b'T') {
+            return Ok(self.decode(msg)?.into_iter().collect());
+        }
+        let mut r = Reader { buf: msg, at: 1 };
+        let n = r.i32()?.max(0) as usize;
+        let _options = r.u8()?;
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            let oid = r.i32()? as u32;
+            if !self.relations.contains_key(&oid) {
+                return Err(format!("pgoutput: a truncate of relation {oid} arrived before its description"));
+            }
+            out.push(Change {
+                op: Op::Truncate,
+                relation_oid: oid,
+                xid: self.xid,
+                commit_lsn: self.commit_lsn,
+                commit_ts_micros: self.commit_ts_micros,
+                values: Vec::new(),
+                old: None,
+            });
+        }
+        Ok(out)
+    }
+}
+
+/// A tuple's values as text, an unchanged value as None.
+fn texts(tuple: &[Value]) -> Vec<Option<String>> {
+    tuple
+        .iter()
+        .map(|v| match v {
+            Value::Text(s) => Some(s.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// An LSN in PostgreSQL's own text form, `X/Y` in hex.
@@ -405,6 +502,110 @@ mod tests {
         let err = d.decode(&update).expect_err("must not become NULL");
         assert!(err.contains("REPLICA IDENTITY FULL"), "{err}");
         assert!(err.contains("note"), "names the column: {err}");
+    }
+
+    /// An UPDATE that moved the row to a new key carries the old key, and it
+    /// reaches the reader.
+    #[test]
+    fn a_key_change_keeps_the_old_key() {
+        let update = Msg::new(b'U')
+            .i32(16384)
+            .u8(b'K')
+            .tuple(&[Some(Some("1")), Some(None)])
+            .u8(b'N')
+            .tuple(&[Some(Some("7")), Some(Some("moved"))])
+            .0;
+        let (_, changes) = decoded(&[begin(1, 0), relation(), update]);
+        assert_eq!(changes[0].old, Some(OldRow::Key(vec![Some("1".into()), None])));
+        assert_eq!(changes[0].values, vec![Some("7".into()), Some("moved".into())]);
+    }
+
+    /// public.orders under REPLICA IDENTITY FULL: the server marks every
+    /// column as part of the identity.
+    fn relation_full() -> Vec<u8> {
+        Msg::new(b'R')
+            .i32(16384)
+            .cstr("public")
+            .cstr("orders")
+            .u8(b'f')
+            .i16(2)
+            .u8(1).cstr("id").i32(23).i32(-1)
+            .u8(1).cstr("note").i32(25).i32(-1)
+            .0
+    }
+
+    fn update(old: Option<(u8, &[Option<Option<&str>>])>, new: &[Option<Option<&str>>]) -> Vec<u8> {
+        let mut m = Msg::new(b'U').i32(16384);
+        if let Some((tag, cols)) = old {
+            m = m.u8(tag).tuple(cols);
+        }
+        m.u8(b'N').tuple(new).0
+    }
+
+    #[test]
+    fn an_update_that_moved_its_key_says_where_it_came_from() {
+        let moved = update(Some((b'K', &[Some(Some("1")), Some(None)])), &[Some(Some("7")), Some(Some("x"))]);
+        let (d, changes) = decoded(&[begin(1, 0), relation(), moved]);
+        let rel = d.relation(16384).unwrap();
+        let was: &[Option<String>] = &[Some("1".into()), None];
+        assert_eq!(changes[0].moved_from(rel, &[]), Some(was), "judged by the identity the server marked");
+        assert_eq!(changes[0].moved_from(rel, &[0]), Some(was), "or by the key given");
+    }
+
+    /// PostgreSQL also sends the key image when the key is stored out of line,
+    /// changed or not; an update that kept its key did not move.
+    #[test]
+    fn an_update_that_kept_its_key_did_not_move() {
+        let resent = update(Some((b'K', &[Some(Some("7")), Some(None)])), &[Some(Some("7")), Some(Some("x"))]);
+        let plain = update(None, &[Some(Some("7")), Some(Some("y"))]);
+        let (d, changes) = decoded(&[begin(1, 0), relation(), resent, plain]);
+        let rel = d.relation(16384).unwrap();
+        assert_eq!(changes[0].moved_from(rel, &[]), None);
+        assert_eq!(changes[1].moved_from(rel, &[0]), None);
+    }
+
+    #[test]
+    fn under_full_identity_a_move_is_judged_by_the_key_given() {
+        let same = update(Some((b'O', &[Some(Some("1")), Some(Some("was"))])), &[Some(Some("1")), Some(Some("is"))]);
+        let moved = update(Some((b'O', &[Some(Some("1")), Some(Some("was"))])), &[Some(Some("7")), Some(Some("is"))]);
+        let (d, changes) = decoded(&[begin(1, 0), relation_full(), same, moved]);
+        let rel = d.relation(16384).unwrap();
+        assert_eq!(changes[0].moved_from(rel, &[0]), None, "the key stayed");
+        let was: &[Option<String>] = &[Some("1".into()), Some("was".into())];
+        assert_eq!(changes[1].moved_from(rel, &[0]), Some(was), "the whole old row");
+        assert_eq!(changes[1].moved_from(rel, &[]), None, "every column is marked, so no key, no move");
+    }
+
+    #[test]
+    fn a_full_old_row_is_kept_whole_and_an_update_without_one_has_none() {
+        let full = Msg::new(b'U')
+            .i32(16384)
+            .u8(b'O')
+            .tuple(&[Some(Some("1")), Some(Some("was"))])
+            .u8(b'N')
+            .tuple(&[Some(Some("1")), Some(Some("is"))])
+            .0;
+        let plain = Msg::new(b'U').i32(16384).u8(b'N').tuple(&[Some(Some("1")), Some(Some("is"))]).0;
+        let (_, changes) = decoded(&[begin(1, 0), relation(), full, plain]);
+        assert_eq!(changes[0].old, Some(OldRow::Full(vec![Some("1".into()), Some("was".into())])));
+        assert_eq!(changes[1].old, None);
+    }
+
+    /// A truncate is a change a replica must apply, so decode_all gives one per
+    /// table it emptied, in order with the rest; decode still refuses it.
+    #[test]
+    fn decode_all_turns_a_truncate_into_a_change_per_table() {
+        let mut d = Decoder::default();
+        d.decode(&begin(5, 9)).unwrap();
+        d.decode(&relation()).unwrap();
+        let truncate = Msg::new(b'T').i32(1).u8(0).i32(16384).0;
+        let changes = d.decode_all(&truncate).expect("a truncate is a change here");
+        assert_eq!(changes.len(), 1);
+        assert_eq!((changes[0].op, changes[0].relation_oid, changes[0].xid), (Op::Truncate, 16384, 5));
+        assert!(changes[0].values.is_empty());
+        assert!(d.decode(&truncate).is_err(), "decode alone still refuses it");
+        let insert = Msg::new(b'I').i32(16384).u8(b'N').tuple(&[Some(Some("1")), Some(None)]).0;
+        assert_eq!(d.decode_all(&insert).unwrap()[0].op, Op::Insert);
     }
 
     #[test]

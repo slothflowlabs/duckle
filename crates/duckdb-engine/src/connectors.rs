@@ -18486,6 +18486,16 @@ impl DuckdbEngine {
                 PG_CDC_META.join(", ")
             )));
         }
+        // The primary key, which an UPDATE that moves a row is judged by.
+        let primary_key: Vec<String> = query(&format!(
+            "SELECT a.attname::text AS name FROM pg_index i JOIN pg_attribute a \
+             ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) \
+             WHERE i.indrelid = to_regclass({}) AND i.indisprimary",
+            lit(&qualified)
+        ))?
+        .iter()
+        .filter_map(|r| text(r, "name"))
+        .collect();
 
         // The publication, then the slot.
         let has_publication = !query(&format!(
@@ -18622,15 +18632,27 @@ impl DuckdbEngine {
                 elsewhere += 1;
                 continue;
             }
-            let mut row = serde_json::Map::new();
-            row.insert("_op".into(), JsonValue::from(change.op.as_str()));
-            row.insert("_lsn".into(), JsonValue::from(crate::pgoutput::format_lsn(change.commit_lsn)));
-            row.insert("_xid".into(), JsonValue::from(change.xid.to_string()));
-            row.insert("_commit_ts".into(), JsonValue::from(pg_epoch_micros_to_text(change.commit_ts_micros)));
-            for (col, value) in rel.columns.iter().zip(change.values) {
-                row.insert(col.name.clone(), value.map(JsonValue::from).unwrap_or(JsonValue::Null));
+            let row = |op: &str, values: &[Option<String>]| {
+                let mut row = serde_json::Map::new();
+                row.insert("_op".into(), JsonValue::from(op));
+                row.insert("_lsn".into(), JsonValue::from(crate::pgoutput::format_lsn(change.commit_lsn)));
+                row.insert("_xid".into(), JsonValue::from(change.xid.to_string()));
+                row.insert("_commit_ts".into(), JsonValue::from(pg_epoch_micros_to_text(change.commit_ts_micros)));
+                for (col, value) in rel.columns.iter().zip(values) {
+                    row.insert(col.name.clone(), value.clone().map(JsonValue::from).unwrap_or(JsonValue::Null));
+                }
+                JsonValue::Object(row).to_string()
+            };
+            // An UPDATE that moved the row to a new key: the row under the old
+            // key goes first, or an upsert keyed on it keeps both.
+            let key: Vec<usize> = primary_key
+                .iter()
+                .filter_map(|k| rel.columns.iter().position(|c| &c.name == k))
+                .collect();
+            if let Some(old) = change.moved_from(rel, &key) {
+                rows.push(row("delete", old));
             }
-            rows.push(JsonValue::Object(row).to_string());
+            rows.push(row(change.op.as_str(), &change.values));
         }
 
         // Materialize, typed as the table declares. Every value arrives as
