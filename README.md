@@ -1608,6 +1608,17 @@ One field rather than a checkbox and a column, because a checkbox ticked with no
 column chosen is a state the engine would have to guess at, and guessing which
 column holds the geometry is how the wrong one gets sorted on.
 
+### GeoParquet file options
+
+The **Geospatial** sink's GeoParquet output takes the Parquet sink's compression,
+ZSTD compression level and row group size, read by the same code, plus a
+**GeoParquet version**. V1 writes the GeoParquet 1.0 footer most readers
+understand; V2 writes GeoParquet 2.0, with geometry stored as Parquet's native
+`GEOMETRY` type. The version goes out as `GEOPARQUET_VERSION`: `PARQUET_VERSION`
+is the Parquet format version and leaves the footer at 1.0.0. A field left unset
+changes nothing, so DuckDB's defaults apply as before: Snappy, row groups of
+122,880 rows, GeoParquet 1.0.
+
 ### A map of a GEOMETRY column
 
 A preview with a `GEOMETRY` column offers **View on map**: in a node's

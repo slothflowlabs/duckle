@@ -66,7 +66,7 @@ COMPONENTS = {
     'ctl.foreach': {
         'kind': 'control',
         'summary': 'Runs a referenced pipeline once per upstream row. ${ITER_INDEX} + ${ITER_ITEM_<FIELD>} (uppercased) substituted into the sub-pipeline props. Side-effect model.',
-        'params': ['pipelineRef', 'itemKey', 'concurrency', 'dispatch', 'maxAttempts', 'retryBackoff', 'retryInitialSeconds', 'retryMaxSeconds'],
+        'params': ['pipelineRef', 'itemKey', 'settings', 'concurrency', 'dispatch', 'maxAttempts', 'retryBackoff', 'retryInitialSeconds', 'retryMaxSeconds'],
     },
     'ctl.iterate': {
         'kind': 'control',
@@ -676,7 +676,7 @@ COMPONENTS = {
     'snk.spatial': {
         'kind': 'sink',
         'summary': 'Write geospatial files via the spatial extension',
-        'params': ['path', 'driver', 'encoding', 'hilbertColumn'],
+        'params': ['path', 'driver', 'encoding', 'hilbertColumn', 'compression', 'compressionLevel', 'rowGroupSize', 'geoparquetVersion'],
     },
     'snk.sql': {
         'kind': 'sink',

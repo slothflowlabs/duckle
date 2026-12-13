@@ -30115,6 +30115,69 @@ fn a_shapefile_keeps_non_latin_attributes_when_an_encoding_is_declared() {
     assert!(cpg.exists(), "no .cpg sidecar was written beside the shapefile");
 }
 
+/// #418: a GeoParquet file comes out with the codec, row group size and
+/// GeoParquet version it was given, on both execution paths. Read from the
+/// file's own metadata, because the SQL saying so is not the file being so.
+#[test]
+fn a_geoparquet_file_is_written_with_the_options_it_was_given() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    // 5,000 rows: DuckDB's default row group (122,880) would hold all of them.
+    let rows: Vec<String> = (0..5000).map(|i| format!("{i},{},{}", i % 180, i % 90)).collect();
+    let csv = write_file(tmp.path(), "points.csv", &format!("id,lon,lat\n{}\n", rows.join("\n")));
+
+    for per_stage in [false, true] {
+        let out = out_path(tmp.path(), &format!("points-{per_stage}.parquet"));
+        let d = doc(
+            json!([
+                node("s", "src.csv", json!({ "path": csv, "hasHeader": true })),
+                node(
+                    "g",
+                    "xf.geo.create",
+                    json!({ "source": "xy", "xColumn": "lon", "yColumn": "lat", "outputColumn": "geom" }),
+                ),
+                node(
+                    "k",
+                    "snk.spatial",
+                    json!({
+                        "path": out, "driver": "GeoParquet", "compression": "zstd",
+                        "compressionLevel": 9, "rowGroupSize": 2048, "geoparquetVersion": "v2"
+                    }),
+                ),
+            ]),
+            json!([main_edge("e1", "s", "g"), main_edge("e2", "g", "k")]),
+        );
+        let r = if per_stage {
+            // Naming a target defeats batching, so this takes the per-stage path.
+            engine.execute_pipeline_with_events(&d, Some("k"), None, |_| {})
+        } else {
+            engine.execute_pipeline(&d)
+        };
+        assert_eq!(r.status, "ok", "per_stage={per_stage}: run failed: {:?}", r.error);
+
+        let meta = |sql: &str| scalar_string(&sql.replace("{out}", &out));
+        assert_eq!(
+            meta("SELECT string_agg(DISTINCT compression, ',') FROM parquet_metadata('{out}')"),
+            "ZSTD",
+            "per_stage={per_stage}"
+        );
+        let groups: u64 =
+            meta("SELECT count(DISTINCT row_group_id) FROM parquet_metadata('{out}')").parse().unwrap();
+        assert!(groups > 1, "per_stage={per_stage}: {groups} row group(s), the size was not applied");
+        assert_eq!(
+            meta(
+                "SELECT json_extract_string(decode(value), '$.version') \
+                 FROM parquet_kv_metadata('{out}') WHERE decode(key) = 'geo'"
+            ),
+            "2.0.0",
+            "per_stage={per_stage}: not a GeoParquet 2 footer"
+        );
+        let logical = meta("SELECT logical_type FROM parquet_schema('{out}') WHERE name = 'geom'");
+        assert!(logical.starts_with("GeometryType"), "per_stage={per_stage}: geom is {logical:?}");
+        assert_eq!(meta("SELECT count(*) FROM '{out}'"), "5000", "per_stage={per_stage}");
+    }
+}
+
 /// #330 follow-up: a cursor placed in a HEADER never reached the wire.
 ///
 /// The substitution builds a shadowed copy of the spec and rewrites its url,

@@ -7302,6 +7302,27 @@ pub(crate) fn build_spatial_sink(props: &JsonValue, from_view: &str) -> String {
     // key and the geometry keeps its CRS. So the option sits where it is looked for and
     // goes out through the writer that works.
     if driver.eq_ignore_ascii_case("geoparquet") || driver.eq_ignore_ascii_case("parquet") {
+        // #418: the Parquet sink's codec and row group options, from the same
+        // helpers. Unset writes nothing, so a node saved before they existed emits
+        // byte-for-byte the SQL it did and keeps DuckDB's defaults.
+        let mut options = vec!["FORMAT PARQUET".to_string()];
+        options.extend(parquet_compression_options(props, None));
+        options.extend(parquet_row_group_option(props));
+        // GEOPARQUET_VERSION, not PARQUET_VERSION: that one is the Parquet format
+        // version, and with it the `geo` footer stays 1.0.0 (measured on DuckDB
+        // 2.0.1). V2 writes a 2.0.0 footer and the native GEOMETRY logical type.
+        // A value DuckDB does not know goes through and fails the write loudly.
+        if let Some(v) = string_prop(props, "geoparquetVersion") {
+            let v = match v.trim().to_ascii_uppercase().as_str() {
+                "1" => "V1".to_string(),
+                "2" => "V2".to_string(),
+                other => other.to_string(),
+            };
+            if !v.is_empty() {
+                options.push(format!("GEOPARQUET_VERSION '{}'", sql_escape(&v)));
+            }
+        }
+        let options = options.join(", ");
         // #241 follow-up: the Hilbert option (#319) was only on snk.parquet, so the
         // sink someone reaches for when the work IS geospatial was the one without
         // the spatial optimisation. Same helper as the Parquet sink rather than a
@@ -7311,7 +7332,7 @@ pub(crate) fn build_spatial_sink(props: &JsonValue, from_view: &str) -> String {
         // pruning, and the GDAL drivers below have no row groups.
         return match hilbert_order(props, from_view) {
             None => format!(
-                "COPY (SELECT * FROM {}) TO '{}' (FORMAT PARQUET)",
+                "COPY (SELECT * FROM {}) TO '{}' ({options})",
                 quote_ident(from_view),
                 sql_escape(&path)
             ),
@@ -7320,7 +7341,7 @@ pub(crate) fn build_spatial_sink(props: &JsonValue, from_view: &str) -> String {
                 // loads it: a GEOMETRY read back from a plain Parquet file does not
                 // taint this stage, and ST_Hilbert would then fail at write time,
                 // after the whole pipeline had already run.
-                "{}COPY (SELECT * FROM {} {}) TO '{}' (FORMAT PARQUET)",
+                "{}COPY (SELECT * FROM {} {}) TO '{}' ({options})",
                 crate::policy::duckdb_extension_prelude("spatial", false),
                 quote_ident(from_view),
                 order_by,
@@ -10664,37 +10685,10 @@ pub(crate) fn build_sql_sink(props: &JsonValue, from_view: &str) -> Result<Strin
 
 pub(crate) fn build_parquet_sink(props: &JsonValue, from_view: &str) -> String {
     let path = string_prop(props, "path").unwrap_or_default();
-    // #174: the UI exposes "None" as a compression option, but DuckDB only
-    // accepts UNCOMPRESSED for "no compression" - a literal NONE / None / ""
-    // fails with "Expected compression argument to be any of [uncompressed,
-    // ...]". Normalize any none-ish value to UNCOMPRESSED.
-    let compression = {
-        let c = string_prop(props, "compression").unwrap_or_else(|| "ZSTD".into());
-        let c = c.trim();
-        if c.is_empty() || c.eq_ignore_ascii_case("none") {
-            "UNCOMPRESSED".to_string()
-        } else {
-            c.to_string()
-        }
-    };
     let partition = columns_from_props(props, "partitionBy").unwrap_or_default();
-    let mut options = vec![
-        "FORMAT PARQUET".to_string(),
-        format!("COMPRESSION '{}'", sql_escape(&compression)),
-    ];
-    // #175: optional COMPRESSION_LEVEL. DuckDB (1.5.4) accepts a level ONLY for
-    // the ZSTD codec ("Compression level is only supported for the ZSTD
-    // compression codec"), so emit it only for ZSTD and ignore it otherwise -
-    // an unsupported combination would fail the whole write.
-    if compression.eq_ignore_ascii_case("ZSTD") {
-        let level = props.get("compressionLevel").and_then(|v| {
-            v.as_i64()
-                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
-        });
-        if let Some(n) = level {
-            options.push(format!("COMPRESSION_LEVEL {}", n));
-        }
-    }
+    let mut options = vec!["FORMAT PARQUET".to_string()];
+    // An unset codec has always meant ZSTD on this sink.
+    options.extend(parquet_compression_options(props, Some("ZSTD")));
     // #175: optional Parquet format version. V1 (DuckDB's default) preserves
     // maximum downstream compatibility; only emit PARQUET_VERSION when the user
     // opts into V2, so absent / V1 keeps the default untouched.
@@ -10704,17 +10698,7 @@ pub(crate) fn build_parquet_sink(props: &JsonValue, from_view: &str) -> String {
             options.push("PARQUET_VERSION V2".to_string());
         }
     }
-    // Forward the "Row group size" UI field. Without it DuckDB falls back to
-    // its internal default (~122,880 rows); a larger value (e.g. 1,000,000)
-    // cuts per-row-group metadata overhead on big writes. Accept a number or a
-    // numeric string; ignore absent / zero (keep DuckDB's default).
-    let row_group_size = props.get("rowGroupSize").and_then(|v| {
-        v.as_u64()
-            .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
-    });
-    if let Some(n) = row_group_size.filter(|n| *n > 0) {
-        options.push(format!("ROW_GROUP_SIZE {}", n));
-    }
+    options.extend(parquet_row_group_option(props));
     if !partition.is_empty() {
         let cols = partition
             .iter()
@@ -10748,6 +10732,58 @@ pub(crate) fn build_parquet_sink(props: &JsonValue, from_view: &str) -> String {
             options.join(", ")
         ),
     }
+}
+
+/// COMPRESSION, and for ZSTD a COMPRESSION_LEVEL, for a Parquet write. Shared by
+/// the Parquet sink and the Geospatial sink's GeoParquet (#418) so the two cannot
+/// drift. `default_codec` is what an unset `compression` writes; `None` writes
+/// nothing and leaves the codec to DuckDB.
+fn parquet_compression_options(props: &JsonValue, default_codec: Option<&str>) -> Vec<String> {
+    let Some(compression) =
+        string_prop(props, "compression").or_else(|| default_codec.map(String::from))
+    else {
+        return Vec::new();
+    };
+    // #174: the UI exposes "None" as a compression option, but DuckDB only
+    // accepts UNCOMPRESSED for "no compression" - a literal NONE / None / ""
+    // fails with "Expected compression argument to be any of [uncompressed,
+    // ...]". Normalize any none-ish value to UNCOMPRESSED.
+    let compression = {
+        let c = compression.trim();
+        if c.is_empty() || c.eq_ignore_ascii_case("none") {
+            "UNCOMPRESSED".to_string()
+        } else {
+            c.to_string()
+        }
+    };
+    let mut options = vec![format!("COMPRESSION '{}'", sql_escape(&compression))];
+    // #175: optional COMPRESSION_LEVEL. DuckDB (1.5.4) accepts a level ONLY for
+    // the ZSTD codec ("Compression level is only supported for the ZSTD
+    // compression codec"), so emit it only for ZSTD and ignore it otherwise -
+    // an unsupported combination would fail the whole write.
+    if compression.eq_ignore_ascii_case("ZSTD") {
+        let level = props.get("compressionLevel").and_then(|v| {
+            v.as_i64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+        });
+        if let Some(n) = level {
+            options.push(format!("COMPRESSION_LEVEL {}", n));
+        }
+    }
+    options
+}
+
+/// ROW_GROUP_SIZE for a Parquet write when one is set, shared the same way.
+fn parquet_row_group_option(props: &JsonValue) -> Option<String> {
+    // Forward the "Row group size" UI field. Without it DuckDB falls back to
+    // its internal default (~122,880 rows); a larger value (e.g. 1,000,000)
+    // cuts per-row-group metadata overhead on big writes. Accept a number or a
+    // numeric string; ignore absent / zero (keep DuckDB's default).
+    let row_group_size = props.get("rowGroupSize").and_then(|v| {
+        v.as_u64()
+            .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+    });
+    row_group_size.filter(|n| *n > 0).map(|n| format!("ROW_GROUP_SIZE {}", n))
 }
 
 /// The `ORDER BY ST_Hilbert(...)` clause for a Parquet write, when one is asked

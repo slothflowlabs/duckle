@@ -1919,6 +1919,55 @@ function synthFileSink(comp: ComponentDef): ComponentManifest {
                         description:
                             'Name a GEOMETRY column to sort rows along a Hilbert curve before writing, so geometries that are close on the ground land in the same row group and a spatial filter can skip more of the file. The curve is scaled to this dataset’s own extent, which costs one extra pass over the data. Leave empty to write rows in the order they arrive.',
                     },
+                    {
+                        // #418. The Parquet sink's file options, for the same file
+                        // format: GeoParquet took none, so its codec, row groups and
+                        // GeoParquet version were whatever DuckDB defaulted to. Same
+                        // values as the Parquet sink, read by the same engine code.
+                        key: 'compression',
+                        label: 'Compression',
+                        kind: 'select',
+                        defaultValue: 'snappy',
+                        visibleWhen: { key: 'driver', equals: 'GeoParquet' },
+                        options: [
+                            { label: 'Snappy (fast)', value: 'snappy' },
+                            { label: 'Zstd (smaller)', value: 'zstd' },
+                            { label: 'Gzip', value: 'gzip' },
+                            { label: 'LZ4', value: 'lz4' },
+                            { label: 'None', value: 'none' },
+                        ],
+                    },
+                    {
+                        key: 'compressionLevel',
+                        label: 'Compression level',
+                        kind: 'integer',
+                        visibleWhen: [
+                            { key: 'driver', equals: 'GeoParquet' },
+                            { key: 'compression', equals: 'zstd' },
+                        ],
+                        description: 'ZSTD only (1-22). Leave empty to let DuckDB pick its default. Higher = smaller files, slower writes.',
+                    },
+                    {
+                        key: 'rowGroupSize',
+                        label: 'Row group size',
+                        kind: 'integer',
+                        visibleWhen: { key: 'driver', equals: 'GeoParquet' },
+                        description: 'Number of rows per row group. Leave empty for DuckDB’s default of 122,880.',
+                    },
+                    {
+                        // GEOPARQUET_VERSION, not PARQUET_VERSION: that one is the
+                        // Parquet format version and leaves the `geo` footer at 1.0.0.
+                        key: 'geoparquetVersion',
+                        label: 'GeoParquet version',
+                        kind: 'select',
+                        defaultValue: 'v1',
+                        visibleWhen: { key: 'driver', equals: 'GeoParquet' },
+                        options: [
+                            { label: 'V1 (widest reader support)', value: 'v1' },
+                            { label: 'V2 (native Parquet geometry type)', value: 'v2' },
+                        ],
+                        description: 'V1 writes the GeoParquet 1.0 footer most readers understand. V2 writes GeoParquet 2.0, with geometry stored as Parquet’s native GEOMETRY type, for readers that support it.',
+                    },
                 ],
             },
         ], 'upstream');

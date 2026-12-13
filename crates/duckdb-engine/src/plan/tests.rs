@@ -2915,6 +2915,64 @@
         }
     }
 
+    #[test]
+    fn the_geospatial_sink_writes_geoparquet_with_the_parquet_sinks_file_options() {
+        // #418. GeoParquet took no file options at all, so its codec, row groups and
+        // GeoParquet version were whatever DuckDB defaulted to. The version is the
+        // GeoParquet one, GEOPARQUET_VERSION: PARQUET_VERSION would set the Parquet
+        // format version instead and leave the `geo` footer at 1.0.0.
+        use crate::plan::builders::build_spatial_sink;
+        let geo = |extra: serde_json::Value| {
+            let mut props = serde_json::json!({ "path": "/out/f.parquet", "driver": "GeoParquet" });
+            props.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            build_spatial_sink(&props, "up")
+        };
+        assert_eq!(
+            geo(serde_json::json!({
+                "compression": "zstd", "compressionLevel": 9, "rowGroupSize": 50000,
+                "geoparquetVersion": "v2"
+            })),
+            "COPY (SELECT * FROM \"up\") TO '/out/f.parquet' (FORMAT PARQUET, COMPRESSION 'zstd', \
+             COMPRESSION_LEVEL 9, ROW_GROUP_SIZE 50000, GEOPARQUET_VERSION 'V2')"
+        );
+        // V1 asked for is written, not left to whatever DuckDB defaults to next.
+        let v1 = geo(serde_json::json!({ "geoparquetVersion": "v1" }));
+        assert!(v1.ends_with("(FORMAT PARQUET, GEOPARQUET_VERSION 'V1')"), "{v1}");
+
+        // The Parquet sink's rules, from the same code: "None" is UNCOMPRESSED to
+        // DuckDB (#174), and a level is a ZSTD setting only (#175).
+        let none = geo(serde_json::json!({ "compression": "none", "compressionLevel": 9 }));
+        assert!(none.ends_with("(FORMAT PARQUET, COMPRESSION 'UNCOMPRESSED')"), "{none}");
+        let snappy = geo(serde_json::json!({ "compression": "snappy", "compressionLevel": 9 }));
+        assert!(!snappy.contains("COMPRESSION_LEVEL"), "{snappy}");
+        // A row group size typed into the form arrives as text; 0 means unset.
+        assert!(geo(serde_json::json!({ "rowGroupSize": "4096" })).contains("ROW_GROUP_SIZE 4096"));
+        assert!(!geo(serde_json::json!({ "rowGroupSize": 0 })).contains("ROW_GROUP_SIZE"));
+
+        // With the Hilbert sort too.
+        let sorted = geo(serde_json::json!({ "hilbertColumn": "geom", "compression": "zstd" }));
+        assert!(sorted.contains("ORDER BY ST_Hilbert("), "{sorted}");
+        assert!(sorted.ends_with("(FORMAT PARQUET, COMPRESSION 'zstd')"), "{sorted}");
+
+        // A value cannot close the quote it is written into.
+        let hostile = geo(serde_json::json!({ "geoparquetVersion": "v2') TO 'x" }));
+        assert!(hostile.ends_with("GEOPARQUET_VERSION 'V2'') TO ''X')"), "{hostile}");
+
+        // The GDAL drivers have no row groups or Parquet codec to set.
+        for d in ["GeoJSON", "GPKG", "ESRI Shapefile"] {
+            let sql = build_spatial_sink(
+                &serde_json::json!({
+                    "path": "/out/f", "driver": d, "compression": "zstd", "rowGroupSize": 100,
+                    "geoparquetVersion": "v2"
+                }),
+                "up",
+            );
+            for option in ["COMPRESSION", "ROW_GROUP", "GEOPARQUET"] {
+                assert!(!sql.contains(option), "{d}: {sql}");
+            }
+        }
+    }
+
     /// #238 follow-up. The JSON SOURCE can already flatten recursively and keep
     /// parent names; the transforms could not, so a pipeline that exploded an
     /// array and then flattened it met `Id`, `Id_1`, `Id_2` again downstream -
