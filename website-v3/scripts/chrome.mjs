@@ -105,12 +105,12 @@ ${band}<footer class="footer" data-nav="red">
     </div>
     <div class="ft-cards">
       <div class="fc fc-dark" data-rv>
-        <p class="fc-n">236<i class="pl"><span class="sr-only">+</span></i></p>
+        <p class="fc-n">239<i class="pl"><span class="sr-only">+</span></i></p>
         <p>Connectors, from databases to SaaS APIs.</p>
         <div class="fc-logos">${logos.map(l => `<span><img src="${p}assets/img/logos/${l}.svg" alt="" width="20" height="20" /></span>`).join('')}</div>
       </div>
       <div class="fc fc-light" data-rv style="--i:1">
-        <p class="fc-n">446</p>
+        <p class="fc-n">449</p>
         <p>Components, every one on the same canvas.</p>
         <div class="fc-tags"><span>Sources</span><span>Transforms</span><span>Sinks</span><span>Quality checks</span></div>
       </div>
