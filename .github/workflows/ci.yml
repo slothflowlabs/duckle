@@ -411,9 +411,13 @@ jobs:
           set -e
           id=${{ job.services.postgres.id }}
           docker exec "$id" psql -U postgres -c "ALTER SYSTEM SET wal_level = logical"
+          # Each replication test keeps its own slot until it next runs, more
+          # than the default 10 between them.
+          docker exec "$id" psql -U postgres -c "ALTER SYSTEM SET max_replication_slots = 32"
           docker restart "$id"
           for i in $(seq 1 30); do docker exec "$id" pg_isready -U postgres && break; sleep 2; done
           docker exec "$id" psql -U postgres -tAc "SHOW wal_level" | grep -qx logical
+          docker exec "$id" psql -U postgres -tAc "SHOW max_replication_slots" | grep -qx 32
       - name: Run CDC and replication tests, from PostgreSQL, MySQL and SQL Server
         env:
           DUCKLE_PG_HOST: localhost
