@@ -626,6 +626,16 @@ impl Replicator {
             }
         }
 
+        // A target with every table waiting for a copy needs no batch stored
+        // before now: those changes were committed before the copies below
+        // are taken, so the copies hold them. It starts where the store ends,
+        // which is what lets a target added after the oldest batches were
+        // pruned start at all.
+        let all_waiting = st.tables.iter().filter(|(t, _)| wanted.contains(t)).all(|(_, p)| p.phase == TablePhase::Pending);
+        if all_waiting && target.initial_load != InitialLoad::None {
+            st.applied_seq = st.applied_seq.max(store::list(ws, &self.name).last().copied().unwrap_or(0));
+        }
+
         // First copies and reloads, once the source is holding every change
         // made from here on: a copy taken before that would miss the changes
         // between it and where reading starts, for good.

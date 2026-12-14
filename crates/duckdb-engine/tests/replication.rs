@@ -258,6 +258,71 @@ fn a_restarted_task_resumes_and_a_repeated_batch_changes_nothing() {
     assert_eq!(ids_and_notes(&target(&l.bin, &db, all)), want, "and changed nothing");
 }
 
+/// A target added once the oldest batches are pruned starts from a copy of
+/// every table. What was pruned was committed before that copy, so the copy
+/// holds it.
+#[test]
+fn a_target_added_after_batches_are_pruned_starts_from_a_copy() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-late", &["public.rp_late"]);
+    l.exec(&["CREATE TABLE public.rp_late(id int PRIMARY KEY, note text)", "INSERT INTO public.rp_late VALUES (1, 'a')"]);
+    let ws = tempfile::tempdir().unwrap();
+    let (first, second) = (ws.path().join("first.duckdb"), ws.path().join("second.duckdb"));
+    let duck = |name: &str, db: &Path| json!({ "name": name, "componentId": "snk.duckdb", "properties": { "database": db.to_string_lossy() } });
+    let def = |targets: Vec<Value>| {
+        json!({ "name": "rp-late", "source": { "tables": ["public.rp_late"] }, "targets": targets, "options": { "retainHours": 0 } })
+    };
+    l.task(ws.path(), def(vec![duck("first", &first)]));
+    settle(&mut l.replicator(ws.path(), "rp-late"));
+    l.exec(&["INSERT INTO public.rp_late VALUES (2, 'b')", "UPDATE public.rp_late SET note = 'a2' WHERE id = 1"]);
+    settle(&mut l.replicator(ws.path(), "rp-late"));
+    assert!(replication::store::list(ws.path(), "rp-late").is_empty(), "every batch was applied, then pruned");
+
+    l.task(ws.path(), def(vec![duck("first", &first), duck("second", &second)]));
+    l.exec(&["INSERT INTO public.rp_late VALUES (3, 'c')"]);
+    settle(&mut l.replicator(ws.path(), "rp-late"));
+    let all = "SELECT id, note FROM rp_late ORDER BY id";
+    let want = vec![(1, "a2".to_string()), (2, "b".to_string()), (3, "c".to_string())];
+    assert_eq!(ids_and_notes(&target(&l.bin, &first, all)), want);
+    assert_eq!(ids_and_notes(&target(&l.bin, &second, all)), want);
+}
+
+/// A target whose table holds the rows already (initial load none) is copied
+/// nothing, so it needs every change kept since the task started, even when
+/// it joins later.
+#[test]
+fn a_target_holding_the_rows_already_gets_every_change_kept() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-held", &["public.rp_held"]);
+    l.exec(&["CREATE TABLE public.rp_held(id int PRIMARY KEY, note text)", "INSERT INTO public.rp_held VALUES (1, 'a')"]);
+    let ws = tempfile::tempdir().unwrap();
+    let (first, held) = (ws.path().join("first.duckdb"), ws.path().join("held.duckdb"));
+    // The rows as a restore would leave them, before the task started.
+    duckdb(
+        &l.bin,
+        &format!(
+            "ATTACH '{}' AS h; CREATE TABLE h.rp_held(id INTEGER PRIMARY KEY, note VARCHAR); INSERT INTO h.rp_held VALUES (1, 'a');",
+            q(&held.to_string_lossy().replace('\\', "/"))
+        ),
+    );
+    let first_target = json!({ "name": "first", "componentId": "snk.duckdb", "properties": { "database": first.to_string_lossy() } });
+    let def = |targets: Vec<Value>| json!({ "name": "rp-held", "source": { "tables": ["public.rp_held"] }, "targets": targets });
+    l.task(ws.path(), def(vec![first_target.clone()]));
+    settle(&mut l.replicator(ws.path(), "rp-held"));
+    l.exec(&["UPDATE public.rp_held SET note = 'a2' WHERE id = 1", "INSERT INTO public.rp_held VALUES (2, 'b')"]);
+    settle(&mut l.replicator(ws.path(), "rp-held"));
+    assert!(!replication::store::list(ws.path(), "rp-held").is_empty(), "the batches are kept");
+
+    let held_target = json!({ "name": "held", "componentId": "snk.duckdb", "initialLoad": "none",
+                              "properties": { "database": held.to_string_lossy() } });
+    l.task(ws.path(), def(vec![first_target, held_target]));
+    settle(&mut l.replicator(ws.path(), "rp-held"));
+    let all = "SELECT id, note FROM rp_held ORDER BY id";
+    assert_eq!(ids_and_notes(&target(&l.bin, &held, all)), vec![(1, "a2".to_string()), (2, "b".to_string())]);
+}
+
 /// A TRUNCATE empties the target table, and rows inserted after it arrive.
 #[test]
 fn a_truncate_empties_the_target_and_later_rows_arrive() {

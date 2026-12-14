@@ -2462,6 +2462,9 @@ A transaction is never split, however large. A target that fails tries again,
 waiting twice as long each time up to five minutes, without holding up the
 others, and a source that cannot be reached does not stop the targets catching
 up on what is already stored. Applied batches are kept for `retainHours` (24).
+A target added later starts from a copy of every table, so it needs none of
+the batches already pruned; one with `initialLoad` `none` copies nothing and is
+given every batch still kept.
 
 **What it refuses.** A table PostgreSQL could not identify rows of, with no
 primary key or with `REPLICA IDENTITY NOTHING`, is refused before it is added
