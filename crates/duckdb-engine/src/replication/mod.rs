@@ -23,6 +23,7 @@
 mod apply;
 pub mod cycle;
 mod mysql;
+mod oracle;
 mod pg;
 mod sqlserver;
 pub mod state;
@@ -32,6 +33,7 @@ pub mod task;
 
 pub use cycle::{compare, remove, request_reload, request_stop, reset, Comparison, CycleReport, Replicator, Resolver};
 pub use mysql::ServerInfo as MysqlServerInfo;
+pub use oracle::ServerInfo as OracleServerInfo;
 pub use pg::{Counts, ServerInfo};
 pub use sqlserver::ServerInfo as SqlserverServerInfo;
 pub use status::{list, status, TableStatus, TargetStatus, TaskStatus};
@@ -87,6 +89,9 @@ fn validate_live_unscrubbed(engine: &crate::DuckdbEngine, task: &Task) -> Result
     }
     if task.sqlserver_source() {
         return validate_live_sqlserver(task);
+    }
+    if task.oracle_source() {
+        return validate_live_oracle(task);
     }
     let owns = task.source.publication.as_deref().map(str::trim).unwrap_or("").is_empty();
     let source = pg::Source::new(engine, &task.source.properties, task.slot(), task.publication(), owns)?;
@@ -213,6 +218,39 @@ fn validate_live_sqlserver(task: &Task) -> Result<LiveCheck, String> {
             }
         ),
         server: SourceServer::Sqlserver(server),
+        tables: infos.iter().map(|i| (i.name.to_string(), i.key())).collect(),
+        slot_exists: false,
+        lag_bytes: 0,
+        problems,
+        warnings,
+    })
+}
+
+fn validate_live_oracle(task: &Task) -> Result<LiveCheck, String> {
+    let source = oracle::Source::new(&task.source.properties, &task.name)?;
+    let server = source.server()?;
+    let mut problems = server.problems();
+    let mut warnings = server.warnings();
+    let names = task.tables();
+    let infos = source.tables(&names)?;
+    for n in &names {
+        if !infos.iter().any(|i| &i.name == n) {
+            problems.push(oracle::not_found(n));
+        }
+    }
+    let needs_key = task.targets.iter().any(|t| t.mode == Mode::Mirror);
+    for i in &infos {
+        problems.extend(oracle::table_problems(i, needs_key));
+        warnings.extend(oracle::table_warnings(i, server.force_logging));
+    }
+    Ok(LiveCheck {
+        summary: format!(
+            "Oracle {}, {}{}",
+            server.version,
+            server.container,
+            if server.log_mode.is_empty() { String::new() } else { format!(" in {} mode", server.log_mode) }
+        ),
+        server: SourceServer::Oracle(server),
         tables: infos.iter().map(|i| (i.name.to_string(), i.key())).collect(),
         slot_exists: false,
         lag_bytes: 0,
@@ -354,6 +392,7 @@ pub enum SourceServer {
     Postgres(ServerInfo),
     Mysql(MysqlServerInfo),
     Sqlserver(SqlserverServerInfo),
+    Oracle(OracleServerInfo),
 }
 
 /// What `validate_live` found.

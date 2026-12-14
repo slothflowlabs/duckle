@@ -326,7 +326,7 @@ pub fn list_tools() -> Value {
                 "workspace": { "type": "string" }
             }, "required": ["workspace"] })),
         tool("replication_list",
-            "List the workspace's Duckle Replication tasks. Each keeps tables in other databases (PostgreSQL, MySQL, SQL Server, Oracle, Snowflake, Databricks, DuckDB, SQLite) in step with a PostgreSQL, MySQL or SQL Server source by reading its change log. For each: running or stopped, how far capture has read, the log not yet read, and every target's backlog, latency and error.",
+            "List the workspace's Duckle Replication tasks. Each keeps tables in other databases (PostgreSQL, MySQL, SQL Server, Oracle, Snowflake, Databricks, DuckDB, SQLite) in step with a PostgreSQL, MySQL, SQL Server or Oracle source by reading its change log. For each: running or stopped, how far capture has read, the log not yet read, and every target's backlog, latency and error.",
             json!({ "type": "object", "properties": {
                 "workspace": { "type": "string", "description": "Workspace folder" }
             }, "required": ["workspace"] })),
@@ -344,7 +344,7 @@ pub fn list_tools() -> Value {
                 "limit": { "type": "integer", "description": "Most recent events to return. Default 50." }
             }, "required": ["workspace", "task"] })),
         tool("replication_save",
-            "Create or replace a replication task definition, written to replications/<name>.json. Shape: { name, description?, source: { componentId: 'src.postgres' | 'src.mysql' | 'src.sqlserver', properties: { connectionRef or host/port/database/user/password }, tables: ['schema.table', ...] (a MySQL table is 'database.table'; a SQL Server table names its schema, such as 'dbo.orders') }, targets: [ { name, componentId: 'snk.postgres' | 'snk.mysql' | 'snk.sqlserver' | 'snk.oracle' | 'snk.snowflake' | 'snk.databricks' | 'snk.duckdb' | 'snk.sqlite', properties, schema?, mode?: 'mirror' | 'history', initialLoad?: 'overwrite' | 'truncate' | 'none' } ], options?: { maxBatchChanges, idleMs, retainHours, maxLagMb } }. Refused when it has errors; warnings are returned. Put credentials in a saved connection (connectionRef) or ${ENV:KEY}, never a literal password. A running task takes the new definition between batches.",
+            "Create or replace a replication task definition, written to replications/<name>.json. Shape: { name, description?, source: { componentId: 'src.postgres' | 'src.mysql' | 'src.sqlserver' | 'src.oracle', properties: { connectionRef or host/port/database/user/password, or for Oracle connect/user/password }, tables: ['schema.table', ...] (a MySQL table is 'database.table'; a SQL Server table names its schema, such as 'dbo.orders'; an Oracle table names the user that owns it, such as 'HR.ORDERS') }, targets: [ { name, componentId: 'snk.postgres' | 'snk.mysql' | 'snk.sqlserver' | 'snk.oracle' | 'snk.snowflake' | 'snk.databricks' | 'snk.duckdb' | 'snk.sqlite', properties, schema?, mode?: 'mirror' | 'history', initialLoad?: 'overwrite' | 'truncate' | 'none' } ], options?: { maxBatchChanges, idleMs, retainHours, maxLagMb } }. Refused when it has errors; warnings are returned. Put credentials in a saved connection (connectionRef) or ${ENV:KEY}, never a literal password. A running task takes the new definition between batches.",
             json!({ "type": "object", "properties": {
                 "workspace": { "type": "string" },
                 "definition": { "type": "object", "description": "The task definition" }

@@ -332,7 +332,7 @@
       <div id="repl-editor" class="card hidden" style="padding:14px;margin-top:16px">
         <b id="repl-editor-title">New task</b>
         <div class="sub" style="margin:6px 0 10px">
-          The source is <code>src.postgres</code> or <code>src.sqlserver</code> (tables as <code>schema.table</code>),
+          The source is <code>src.postgres</code>, <code>src.sqlserver</code> or <code>src.oracle</code> (tables as <code>schema.table</code>),
           or <code>src.mysql</code> (tables as <code>database.table</code>). Put credentials in a saved connection (<code>connectionRef</code>)
           or <code>${ENV:NAME}</code>. A secret shown as <code>***</code> keeps its saved value.
         </div>
@@ -547,7 +547,7 @@ const TITLES={overview:['Overview','Pipelines grouped by job, with their latest 
   catalog:['Catalog','What this workspace reads and writes, and who owns it.'],
   batches:['Batches','Queued work, and how far the workers have got.'],
   backfills:['Backfills','Re-run a partitioned pipeline over a range of dates, slice by slice.'],
-  replication:['Replication','Tables in other databases kept in step with a PostgreSQL, MySQL or SQL Server source, change by change.'],
+  replication:['Replication','Tables in other databases kept in step with a PostgreSQL, MySQL, SQL Server or Oracle source, change by change.'],
   plans:['Plans','Several pipelines, in an order you chose.'],
   people:['People','Who may use this console, and which machines may.'],
   audit:['Audit','Who did what through this console, and who was turned away.']};

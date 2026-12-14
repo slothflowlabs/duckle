@@ -1434,7 +1434,7 @@ fn system_prompt(a: &AgentSpec, ctx: &Ctx) -> String {
 fn replication_prompt(a: &AgentSpec, ctx: &Ctx) -> String {
     let format = match a.stage {
         Stage::Design | Stage::Build | Stage::Repair => {
-            "\n\nDefinition format: {\"name\": \"...\", \"source\": {\"componentId\": \"src.postgres\" (or \"src.mysql\", \"src.sqlserver\"), \
+            "\n\nDefinition format: {\"name\": \"...\", \"source\": {\"componentId\": \"src.postgres\" (or \"src.mysql\", \"src.sqlserver\", \"src.oracle\"), \
              \"properties\": {\"connectionRef\": \"<saved connection>\"}, \"tables\": [\"schema.table\"]}, \
              \"targets\": [{\"name\": \"eu\", \"componentId\": \"snk.postgres\", \"properties\": {...}, \
              \"mode\": \"mirror\", \"initialLoad\": \"overwrite\"}]}. The swarm sets the name to the task's."

@@ -13,6 +13,7 @@
 
 use super::apply;
 use super::mysql;
+use super::oracle;
 use super::pg::{self, Source};
 use super::sqlserver;
 use super::state::{self, now_rfc3339, Desired, TablePhase, TableProgress, TableShape};
@@ -178,6 +179,9 @@ impl Replicator {
         }
         if self.task.sqlserver_source() {
             return self.prepare_sqlserver();
+        }
+        if self.task.oracle_source() {
+            return self.prepare_oracle();
         }
         let source = self.source()?;
         let server = source.server()?;
@@ -349,6 +353,46 @@ impl Replicator {
         Ok(())
     }
 
+    fn prepare_oracle(&mut self) -> Result<(), String> {
+        let source = oracle::Source::new(&self.task.source.properties, &self.name)?;
+        let server = source.server()?;
+        let problems = server.problems();
+        if !problems.is_empty() {
+            return Err(problems.join("; "));
+        }
+        let names = self.task.tables();
+        let infos = source.tables(&names)?;
+        let needs_key = self.task.targets.iter().any(|t| t.mode == Mode::Mirror);
+        let problems: Vec<String> = names
+            .iter()
+            .filter(|n| !infos.iter().any(|i| &i.name == *n))
+            .map(oracle::not_found)
+            .chain(infos.iter().flat_map(|i| oracle::table_problems(i, needs_key)))
+            .collect();
+        if !problems.is_empty() {
+            return Err(problems.join("; "));
+        }
+        for w in server.warnings().into_iter().chain(infos.iter().flat_map(|i| oracle::table_warnings(i, server.force_logging))) {
+            self.event("warning", &w);
+        }
+        let mut cap = self.reconciled_capture()?;
+        if cap.end_lsn.is_none() {
+            // Read from here on. Every first copy is taken after this point,
+            // and what changed since is applied after the copy.
+            let at = source.start()?;
+            let committed = oracle::Position::parse(&at)?.committed;
+            self.event("source", &format!("reading the redo from SCN {committed}"));
+            cap.end_lsn = Some(at.clone());
+            cap.slot_created_lsn = Some(at);
+        }
+        self.shapes = infos.iter().map(|i| (i.name.clone(), i.shape())).collect();
+        cap.tables = infos.iter().map(|i| (i.name.to_string(), i.shape())).collect();
+        cap.updated_at = Some(now_rfc3339());
+        state::write_capture(&self.workspace, &self.name, &cap)?;
+        self.prepared = true;
+        Ok(())
+    }
+
     /// The capture state, caught up with the store: a batch stored by a pass
     /// that died before saving its state is still a batch that exists.
     fn reconciled_capture(&self) -> Result<state::CaptureState, String> {
@@ -374,6 +418,9 @@ impl Replicator {
         }
         if self.task.sqlserver_source() {
             return self.capture_sqlserver();
+        }
+        if self.task.oracle_source() {
+            return self.capture_oracle();
         }
         let source = self.source()?;
         let mut cap = self.reconciled_capture()?;
@@ -477,6 +524,35 @@ impl Replicator {
             cap.end_lsn = Some(end);
         }
         cap.instances = read.reading;
+        cap.lag_bytes = read.left;
+        cap.updated_at = Some(now_rfc3339());
+        state::write_capture(&self.workspace, &self.name, &cap)?;
+        Ok(stored)
+    }
+
+    /// Read and store what changed at an Oracle source, from where the last
+    /// stored batch ended. Oracle keeps no place for the task either.
+    fn capture_oracle(&mut self) -> Result<Option<Manifest>, String> {
+        let source = oracle::Source::new(&self.task.source.properties, &self.name)?;
+        let mut cap = self.reconciled_capture()?;
+        let from = cap.end_lsn.clone().ok_or("the task has no place in the source's redo yet")?;
+        let seq = cap.last_seq + 1;
+        let read = source.read(seq, &from, self.task.options.max_batch_changes, &self.shapes)?;
+        if has_new_columns(&read.decoded, &self.shapes) {
+            self.shapes = source.tables(&self.task.tables())?.iter().map(|i| (i.name.clone(), i.shape())).collect();
+            cap.tables = self.shapes.iter().map(|(n, s)| (n.to_string(), s.clone())).collect();
+        }
+        let mut stored = None;
+        if read.decoded.tables.values().any(|t| !t.rows.is_empty()) {
+            let cast = oracle::typed;
+            let m = store::write(&self.engine, &self.workspace, &self.name, seq, &read.decoded, &self.shapes, &cast)?;
+            cap.last_seq = seq;
+            cap.end_lsn = Some(m.end_lsn.clone());
+            cap.last_commit_ts = m.last_commit_ts.clone();
+            stored = Some(m);
+        } else if let Some(end) = read.decoded.end_lsn {
+            cap.end_lsn = Some(end);
+        }
         cap.lag_bytes = read.left;
         cap.updated_at = Some(now_rfc3339());
         state::write_capture(&self.workspace, &self.name, &cap)?;
@@ -709,6 +785,8 @@ impl Replicator {
                 mysql::pg_type(&declared(c))
             } else if self.task.sqlserver_source() {
                 sqlserver::pg_type(&declared(c))
+            } else if self.task.oracle_source() {
+                oracle::pg_type(&declared(c))
             } else {
                 declared(c)
             };
@@ -957,6 +1035,14 @@ fn remove_unscrubbed(engine: &DuckdbEngine, workspace: &Path, task: &Task, keep_
         let source = Source::new(engine, &task.source.properties, task.slot(), task.publication(), owns)?;
         done = source.drop_all()?;
     }
+    // Its row in the table each read commits to; the source being out of
+    // reach is no reason to keep the task.
+    if task.oracle_source() {
+        match oracle::Source::new(&task.source.properties, &task.name).and_then(|s| s.forget()) {
+            Ok(d) => done.extend(d),
+            Err(e) => done.push(format!("left its row in {} at the source, which could not be reached: {e}", oracle::FLUSH_TABLE)),
+        }
+    }
     let dir = state::runtime_dir(workspace, &task.name);
     if dir.exists() {
         std::fs::remove_dir_all(&dir).map_err(|e| format!("remove {}: {e}", dir.display()))?;
@@ -1001,6 +1087,9 @@ fn compare_unscrubbed(engine: &DuckdbEngine, workspace: &Path, task: &Task, only
         Box::new(move |t| source.count(t))
     } else if task.sqlserver_source() {
         let source = sqlserver::Source::new(&task.source.properties)?;
+        Box::new(move |t| source.count(t))
+    } else if task.oracle_source() {
+        let source = oracle::Source::new(&task.source.properties, &task.name)?;
         Box::new(move |t| source.count(t))
     } else {
         let owns = task.source.publication.as_deref().map(str::trim).unwrap_or("").is_empty();

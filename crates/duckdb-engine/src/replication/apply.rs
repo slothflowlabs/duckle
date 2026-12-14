@@ -72,6 +72,13 @@ pub(crate) fn load_doc(task: &Task, target: &TargetSpec, table: &TableName, colu
         src.insert("query".into(), json!(format!("SELECT {} FROM {}.{}", list.join(", "), b(&table.schema), b(&table.table))));
         src.insert("declaredTypes".into(), json!(true));
     }
+    if task.oracle_source() {
+        // Each column as the text a captured change carries for it, typed
+        // below the same way, so a row reads the same either way.
+        let q = super::oracle::quoted;
+        let list: Vec<String> = columns.iter().map(|(c, ty)| super::oracle::copied(c, ty)).collect();
+        src.insert("query".into(), json!(format!("SELECT {} FROM {}.{}", list.join(", "), q(&table.schema), q(&table.table))));
+    }
     let mut sink = sink_props(target, table);
     sink.insert(
         "mode".into(),
@@ -82,21 +89,32 @@ pub(crate) fn load_doc(task: &Task, target: &TargetSpec, table: &TableName, colu
     );
     let mut nodes = vec![node("src", "source", &table.to_string(), &task.source.component_id, src, 0.0, 0.0)];
     let mut edges = Vec::new();
+    let mut upstream = "src";
+    if task.oracle_source() {
+        let q = |c: &str| format!("\"{}\"", c.replace('"', "\"\""));
+        let list: Vec<String> = columns.iter().map(|(c, ty)| format!("{} AS {}", super::oracle::typed(&q(c), ty), q(c))).collect();
+        let mut p = Map::new();
+        p.insert("sql".into(), json!(format!("SELECT {} FROM \"src\"", list.join(", "))));
+        p.insert("rawSql".into(), json!(true));
+        nodes.push(node("cast", "transform", "type as captured", "code.sql", p, 125.0, 0.0));
+        edges.push(edge("ec", "src", "cast"));
+        upstream = "cast";
+    }
     let into_sink = if target.mode == Mode::History {
         let sql = format!(
             "SELECT *, 'snapshot' AS _duckle_op, CAST(NULL AS VARCHAR) AS _duckle_lsn, \
              CAST(NULL AS BIGINT) AS _duckle_xid, CAST(NULL AS TIMESTAMPTZ) AS _duckle_commit_ts, \
              CAST(0 AS BIGINT) AS _duckle_batch, CAST(row_number() OVER () AS BIGINT) AS _duckle_seq, \
-             'snapshot-' || CAST(row_number() OVER () AS VARCHAR) AS {CHANGE_ID} FROM \"src\""
+             'snapshot-' || CAST(row_number() OVER () AS VARCHAR) AS {CHANGE_ID} FROM \"{upstream}\""
         );
         let mut p = Map::new();
         p.insert("sql".into(), json!(sql));
         p.insert("rawSql".into(), json!(true));
         nodes.push(node("mark", "transform", "mark as snapshot", "code.sql", p, 250.0, 0.0));
-        edges.push(edge("e0", "src", "mark"));
+        edges.push(edge("e0", upstream, "mark"));
         "mark"
     } else {
-        "src"
+        upstream
     };
     nodes.push(node("dst", "sink", &table.to_string(), &target.component_id, sink, 500.0, 0.0));
     edges.push(edge("e1", into_sink, "dst"));

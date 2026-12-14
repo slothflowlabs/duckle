@@ -47,7 +47,10 @@ fn usage() -> ExitCode {
          A MySQL source is \"componentId\": \"src.mysql\", its tables written database.table; the\n\
          server must log rows (binlog_format ROW, binlog_row_image FULL, as MySQL 8 does by default).\n\
          A SQL Server source is \"componentId\": \"src.sqlserver\", its tables written schema.table\n\
-         (dbo.orders), with change data capture on for the database and each table."
+         (dbo.orders), with change data capture on for the database and each table.\n\
+         An Oracle source is \"componentId\": \"src.oracle\", its tables written schema.table\n\
+         (HR.ORDERS), read from the redo with LogMiner: the database in ARCHIVELOG mode and each\n\
+         table logging all its columns."
     );
     ExitCode::from(2)
 }

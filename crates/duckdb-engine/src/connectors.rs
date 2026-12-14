@@ -23633,7 +23633,7 @@ fn with_deadline<T: Send + 'static>(
 /// that would otherwise hang forever, and not worth taking to cover the five
 /// lines below on a machine that has no Oracle client to begin with.
 #[cfg(feature = "oracle")]
-fn oracle_connect_bounded(
+pub(crate) fn oracle_connect_bounded(
     user: &str,
     password: &str,
     connect: &str,

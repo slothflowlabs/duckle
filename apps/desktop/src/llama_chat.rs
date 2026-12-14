@@ -98,7 +98,7 @@ Worked example - "keep orders and customers from our Postgres in step with the E
 
 Rules:
 - "name" and each target's "name": lowercase letters, digits and dashes.
-- The source is src.postgres, src.mysql for a MySQL database, or src.sqlserver for SQL Server. "tables" lists every table the user names: schema.table for PostgreSQL (public when no schema is given) and SQL Server (dbo when no schema is given), database.table for MySQL.
+- The source is src.postgres, src.mysql for a MySQL database, src.sqlserver for SQL Server, or src.oracle for Oracle. "tables" lists every table the user names: schema.table for PostgreSQL (public when no schema is given) and SQL Server (dbo when no schema is given), database.table for MySQL, and for Oracle OWNER.TABLE in capitals, the owner being the user the table belongs to (HR.ORDERS).
 - One target per destination. Its componentId is one of: snk.postgres, snk.mysql, snk.sqlserver, snk.duckdb, snk.sqlite.
 - A database server is named by "connectionRef", its saved connection. A snk.duckdb or snk.sqlite target names its file instead: { "database": "replica.duckdb" }.
 - Never write a password: the saved connection holds it.

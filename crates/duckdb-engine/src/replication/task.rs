@@ -151,7 +151,7 @@ pub(crate) const TARGETS: &[TargetKind] = &[
 ];
 
 /// The sources with a change reader.
-pub const SOURCES: &[&str] = &["src.postgres", "src.mysql", "src.sqlserver"];
+pub const SOURCES: &[&str] = &["src.postgres", "src.mysql", "src.sqlserver", "src.oracle"];
 
 pub(crate) fn target_kind(component: &str) -> Option<&'static TargetKind> {
     TARGETS.iter().find(|k| k.component == component)
@@ -205,10 +205,15 @@ impl Task {
         self.source.component_id == "src.sqlserver"
     }
 
+    /// Whether the source is Oracle, read from its redo with LogMiner.
+    pub(crate) fn oracle_source(&self) -> bool {
+        self.source.component_id == "src.oracle"
+    }
+
     /// Whether the source is PostgreSQL: the one read through a slot and a
     /// publication made at the source, which reset and remove drop.
     pub(crate) fn postgres_source(&self) -> bool {
-        !self.mysql_source() && !self.sqlserver_source()
+        !self.mysql_source() && !self.sqlserver_source() && !self.oracle_source()
     }
 
     pub fn tables(&self) -> Vec<TableName> {
@@ -318,6 +323,10 @@ pub fn validate(task: &Task) -> Vec<Issue> {
                 &format!("source.tables[{i}]"),
                 format!("'{0}' needs its schema: write it as schema.table, such as dbo.{0}", t.trim()),
             ),
+            Some(_) if task.oracle_source() && !t.contains('.') => err(
+                &format!("source.tables[{i}]"),
+                format!("'{}' needs its schema (the user that owns it): write it as schema.table, such as HR.{}", t.trim(), t.trim().to_uppercase()),
+            ),
             Some(name) => {
                 if !seen.insert(name.clone()) {
                     err(&format!("source.tables[{i}]"), format!("{name} is listed twice"));
@@ -327,9 +336,12 @@ pub fn validate(task: &Task) -> Vec<Issue> {
     }
     let slot = task.slot();
     if !task.postgres_source() {
-        let read = match task.mysql_source() {
-            true => "a MySQL source is read from its binary log",
-            false => "a SQL Server source is read from its change data capture tables",
+        let read = if task.mysql_source() {
+            "a MySQL source is read from its binary log"
+        } else if task.oracle_source() {
+            "an Oracle source is read from its redo, with LogMiner"
+        } else {
+            "a SQL Server source is read from its change data capture tables"
         };
         for (field, set) in [("slotName", &task.source.slot_name), ("publication", &task.source.publication)] {
             if set.as_deref().is_some_and(|s| !s.trim().is_empty()) {
@@ -638,6 +650,7 @@ mod tests {
         for (source, said) in [
             ("src.mysql", "'customers' needs its database"),
             ("src.sqlserver", "'customers' needs its schema: write it as schema.table, such as dbo.customers"),
+            ("src.oracle", "'customers' needs its schema (the user that owns it): write it as schema.table, such as HR.CUSTOMERS"),
         ] {
             let mut t = task();
             t.source.component_id = source.into();

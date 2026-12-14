@@ -2402,10 +2402,11 @@ MySQL's `--ssl-mode`, preferred by default.
 ### Duckle Replication: tables kept in step across databases and regions (`replicate`)
 
 A replication task keeps tables in other databases, in another region or on
-another engine, in step with a PostgreSQL, MySQL or SQL Server source, change
-by change. It reads the source's change log once, through one replication slot
-on PostgreSQL, as a replica reads the binary log on MySQL, or from the change
-tables SQL Server's change data capture fills, stores each batch
+another engine, in step with a PostgreSQL, MySQL, SQL Server or Oracle source,
+change by change. It reads the source's change log once, through one
+replication slot on PostgreSQL, as a replica reads the binary log on MySQL,
+from the change tables SQL Server's change data capture fills, or from
+Oracle's redo with LogMiner, stores each batch
 of changes in the workspace, and applies every insert, update, delete and
 truncate to each target in commit order. Open it from **Home > Operate >
 Replication** in the desktop app or in `duckle serve`'s web editor, from the
@@ -2513,6 +2514,37 @@ refuses to carry on until `reset`. SQL Server refuses `TRUNCATE` on a captured
 table, and `geometry`, `geography`, `hierarchyid` and `sql_variant` columns are
 not replicated.
 
+**An Oracle source.** Name `src.oracle` as the source, with the settings the
+`src.oracle` component takes (`connect`, `user`, `password`, or a saved
+connection), and its tables as `OWNER.TABLE` in capitals (`HR.ORDERS`).
+Connect to the pluggable database that holds the tables, not the root
+container. The task reads the redo with LogMiner, so the database must be in
+`ARCHIVELOG` mode with minimal supplemental logging on (`ALTER DATABASE ADD
+SUPPLEMENTAL LOG DATA`), and each table must log all its columns (`ALTER TABLE
+... ADD SUPPLEMENTAL LOG DATA (ALL) COLUMNS`); `validate` names the statement
+for whatever is missing. The user needs `LOGMINING`, `EXECUTE` on
+`DBMS_LOGMNR`, `SELECT` on `V$DATABASE`, `V$TRANSACTION`, `V$LOG`,
+`V$ARCHIVED_LOG` and `V$LOGMNR_CONTENTS`, and `CREATE TABLE` with a quota:
+before each read the task commits to a table of its own,
+`DUCKLE_REPLICATION_FLUSH`, one row per task, and waits for the write, so no
+commit is passed over for its redo not being on disk yet. `remove` deletes the
+task's row, and the table once it is empty. A transaction still open when a
+read ends is read whole the next time. Oracle keeps archived redo until it is
+deleted (by RMAN or a retention policy): a task stopped for longer than that is
+refused, not carried on with changes missing, and `reset` copies afresh. A
+mirror needs a primary key, or a unique key of `NOT NULL` columns. A row reads
+the same whether it came with the first copy or from the redo afterwards:
+`NUMBER` with a precision as `BIGINT` or `DECIMAL`, `NUMBER` without one and
+`FLOAT` as exact text, `DATE` and `TIMESTAMP` as `TIMESTAMP`, a time zone as
+`TIMESTAMPTZ` in UTC, `INTERVAL` as text and `RAW` as `BLOB`. `CLOB`, `NCLOB`
+and `BLOB` columns are left out with a warning, as the redo does not carry
+their values with the row, and a table with a column of another type
+(`BOOLEAN`, `JSON`, `XMLTYPE`, `LONG`, an object type) is refused. `TRUNCATE`
+empties the target. A column added at the source comes with the rows written
+after it, as from PostgreSQL. A table that stops logging all its columns stops
+the task until it logs them again, and a column dropped or changed to another
+type stops it until `reset`.
+
 **Running it.** `start` runs a task in a process of its own, so it keeps going
 after the window that started it closes. Under `duckle serve`, a task that was
 started and whose process is gone, after a restart of the machine or a crash,
@@ -2520,13 +2552,13 @@ is started again within 30 seconds, and one that cannot be started is tried
 less and less often, up to every 15 minutes; a stopped task stays stopped. A definition
 edited while the task runs is picked up between batches. Status reports each
 target's backlog and how far behind it is, and how much log the source holds
-for the task (on MySQL and SQL Server, how much it has not read yet), with a
+for the task (on MySQL, SQL Server and Oracle, how much it has not read yet), with a
 warning past `maxLagMb` (4096).
 
-**Sources and targets.** PostgreSQL, MySQL and SQL Server sources, and
+**Sources and targets.** PostgreSQL, MySQL, SQL Server and Oracle sources, and
 PostgreSQL, MySQL, SQL Server, DuckDB and SQLite targets, each run against a
 real database by the test suite, and each counted by `compare`. Oracle,
-Snowflake and Databricks go through the same sinks but have not yet been run
+Snowflake and Databricks targets go through the same sinks but have not yet been run
 against a live server, and `compare` cannot count them yet.
 
 **Who may do what.** Under `duckle serve`, a viewer sees tasks; an operator
