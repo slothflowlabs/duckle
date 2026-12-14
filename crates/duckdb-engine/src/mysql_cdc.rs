@@ -133,6 +133,10 @@ pub(crate) fn cell_text(col: &Column, value: Option<&BinlogValue<'_>>) -> Result
                 // A TIMESTAMP from before MySQL 5.6, in seconds.
                 return Ok(epoch_text(*i, 0).map(JsonValue::String).unwrap_or(JsonValue::Null));
             }
+            // A MEDIUMINT is three bytes in the log, which arrive without their sign.
+            if t == "mediumint" && !col.unsigned() && (1_i64 << 23..1_i64 << 24).contains(i) {
+                return text((i - (1_i64 << 24)).to_string());
+            }
             // Read as signed when the log does not say a column is unsigned.
             let bits = match t {
                 "tinyint" => 8,
@@ -146,6 +150,9 @@ pub(crate) fn cell_text(col: &Column, value: Option<&BinlogValue<'_>>) -> Result
                 return text(u.to_string());
             }
             text(i.to_string())
+        }
+        Value::UInt(u) if t == "mediumint" && !col.unsigned() && (1_u64 << 23..1_u64 << 24).contains(u) => {
+            text((*u as i64 - (1_i64 << 24)).to_string())
         }
         Value::UInt(u) => text(u.to_string()),
         Value::Float(f) => text(f.to_string()),
@@ -233,7 +240,7 @@ fn change_row(op: &str, file: &str, pos: u64, ts: u32, cols: &[Column], row: &Bi
 /// negative TIME(1) or TIME(2): with overflow checks on (Cargo.toml turns them
 /// on for it in release builds too) that panics here rather than wrapping into
 /// a wrong time.
-fn decode_panic(payload: Box<dyn std::any::Any + Send>) -> String {
+pub(crate) fn decode_panic(payload: Box<dyn std::any::Any + Send>) -> String {
     let what = payload
         .downcast_ref::<&str>()
         .map(|s| s.to_string())
@@ -245,33 +252,33 @@ fn decode_panic(payload: Box<dyn std::any::Any + Send>) -> String {
     )
 }
 
-/// Connect as the node says: MySQL's ssl modes, `preferred` falling back to a
-/// plain connection only when the server offers no TLS at all.
-async fn connect(spec: &plan::MysqlCdcSpec) -> Result<Conn, String> {
+/// Connect with MySQL's ssl modes, `preferred` falling back to a plain
+/// connection only when the server offers no TLS at all.
+pub(crate) async fn connect(host: &str, port: u16, user: &str, password: &str, ssl_mode: &str) -> Result<Conn, String> {
     let base = OptsBuilder::default()
-        .ip_or_hostname(spec.host.clone())
-        .tcp_port(spec.port)
-        .user(Some(spec.user.clone()))
-        .pass(Some(spec.password.clone()));
-    if spec.ssl_mode == "disabled" {
+        .ip_or_hostname(host.to_string())
+        .tcp_port(port)
+        .user(Some(user.to_string()))
+        .pass(Some(password.to_string()));
+    if ssl_mode == "disabled" {
         return Conn::new(base).await.map_err(|e| e.to_string());
     }
     // mysql_async builds its TLS config on rustls's process default, and this
     // build carries two providers, so without one chosen it would panic.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let mut ssl = SslOpts::default();
-    match spec.ssl_mode.as_str() {
+    match ssl_mode {
         "verify_ca" | "verify_identity" => {
             if let Some(ca) = std::env::var_os("DUCKLE_CA_CERT").filter(|c| !c.is_empty()) {
                 ssl = ssl.with_root_certs(vec![std::path::PathBuf::from(ca).into()]);
             }
-            ssl = ssl.with_danger_skip_domain_validation(spec.ssl_mode == "verify_ca");
+            ssl = ssl.with_danger_skip_domain_validation(ssl_mode == "verify_ca");
         }
         // preferred and required encrypt and check nothing, as MySQL's do.
         _ => ssl = ssl.with_danger_accept_invalid_certs(true),
     }
     match Conn::new(base.clone().ssl_opts(Some(ssl))).await {
-        Err(mysql_async::Error::Driver(mysql_async::DriverError::NoClientSslFlagFromServer)) if spec.ssl_mode == "preferred" => {
+        Err(mysql_async::Error::Driver(mysql_async::DriverError::NoClientSslFlagFromServer)) if ssl_mode == "preferred" => {
             Conn::new(base).await.map_err(|e| e.to_string())
         }
         other => other.map_err(|e| e.to_string()),
@@ -279,7 +286,7 @@ async fn connect(spec: &plan::MysqlCdcSpec) -> Result<Conn, String> {
 }
 
 /// The end of the binary log: (file, position).
-async fn log_end(conn: &mut Conn) -> Result<(String, u64), String> {
+pub(crate) async fn log_end(conn: &mut Conn) -> Result<(String, u64), String> {
     // SHOW MASTER STATUS is gone from MySQL 8.4; older servers and MariaDB lack the new name.
     let row: Option<mysql_async::Row> = match conn.query_first("SHOW BINARY LOG STATUS").await {
         Ok(r) => r,
@@ -321,7 +328,7 @@ impl DuckdbEngine {
             .block_on(async {
                 use futures_util::StreamExt;
                 let mut writer = writer;
-                let mut conn = connect(spec).await?;
+                let mut conn = connect(&spec.host, spec.port, &spec.user, &spec.password, &spec.ssl_mode).await?;
                 let settings: Option<(String, String, String)> = conn
                     .query_first("SELECT CAST(@@GLOBAL.log_bin AS CHAR), @@GLOBAL.binlog_format, @@GLOBAL.binlog_row_image")
                     .await
@@ -533,6 +540,21 @@ mod tests {
         ] {
             assert_eq!(cast_for(&col("c", data_type, column_type)), cast, "{column_type}");
         }
+    }
+
+    #[test]
+    fn a_negative_mediumint_keeps_its_sign() {
+        let v = |x: Value| Some(BinlogValue::Value(x));
+        let cell = |c: &Column, x: Option<BinlogValue<'static>>| cell_text(c, x.as_ref()).unwrap();
+        let s = |x: &str| JsonValue::String(x.into());
+        let signed = col("m", "mediumint", "mediumint");
+        // The log holds three bytes, which arrive without their sign.
+        assert_eq!(cell(&signed, v(Value::Int(16_707_216))), s("-70000"));
+        assert_eq!(cell(&signed, v(Value::UInt(16_707_216))), s("-70000"));
+        assert_eq!(cell(&signed, v(Value::Int(8_388_608))), s("-8388608"), "the lowest");
+        assert_eq!(cell(&signed, v(Value::Int(8_388_607))), s("8388607"), "the highest");
+        assert_eq!(cell(&signed, v(Value::Int(-70_000))), s("-70000"), "already signed");
+        assert_eq!(cell(&col("m", "mediumint", "mediumint unsigned"), v(Value::Int(16_707_216))), s("16707216"));
     }
 
     #[test]

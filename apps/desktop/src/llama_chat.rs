@@ -82,7 +82,7 @@ Connect sources to transforms to sinks via main edges. Keep IDs short (s1, t1, k
 /// definition instead of a pipeline. A prompt of its own, chosen by
 /// `system_prompt_for`, so neither eats into the other's share of the bundled
 /// model's 2048-token context.
-pub const REPLICATION_PROMPT: &str = r#"You are Duckie, the AI assistant inside Duckle. The user wants Duckle Replication: tables copied from a PostgreSQL database and then kept in step with it, change by change, in other databases. Output ONE replication task inside a ```json fenced code block, then a one-sentence summary.
+pub const REPLICATION_PROMPT: &str = r#"You are Duckie, the AI assistant inside Duckle. The user wants Duckle Replication: tables copied from a PostgreSQL or MySQL database and then kept in step with it, change by change, in other databases. Output ONE replication task inside a ```json fenced code block, then a one-sentence summary.
 
 Worked example - "keep orders and customers from our Postgres in step with the EU Postgres and a MySQL copy":
 ```json
@@ -98,7 +98,7 @@ Worked example - "keep orders and customers from our Postgres in step with the E
 
 Rules:
 - "name" and each target's "name": lowercase letters, digits and dashes.
-- The source is always src.postgres. "tables" lists every table the user names as schema.table, in public when no schema is given.
+- The source is src.postgres, or src.mysql for a MySQL database. "tables" lists every table the user names: schema.table for PostgreSQL (public when no schema is given), database.table for MySQL.
 - One target per destination. Its componentId is one of: snk.postgres, snk.mysql, snk.sqlserver, snk.duckdb, snk.sqlite.
 - A database server is named by "connectionRef", its saved connection. A snk.duckdb or snk.sqlite target names its file instead: { "database": "replica.duckdb" }.
 - Never write a password: the saved connection holds it.

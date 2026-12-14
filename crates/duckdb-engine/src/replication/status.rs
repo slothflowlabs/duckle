@@ -184,7 +184,8 @@ pub fn status(workspace: &Path, name: &str) -> Result<TaskStatus, String> {
         error: beat.as_ref().and_then(|b| b.error.clone()),
         started_at: if running { beat.as_ref().map(|b| b.started_at.clone()) } else { None },
         beat_at: beat.as_ref().map(|b| b.beat_at.clone()),
-        slot: task.as_ref().map(|t| t.slot()).unwrap_or_default(),
+        // A MySQL source is read from its binary log: there is no slot.
+        slot: task.as_ref().filter(|t| !t.mysql_source()).map(|t| t.slot()).unwrap_or_default(),
         captured_seq,
         captured_lsn: cap.end_lsn.clone(),
         last_commit_ts: cap.last_commit_ts.clone(),

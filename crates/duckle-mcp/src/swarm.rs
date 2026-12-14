@@ -260,9 +260,10 @@ impl Stage {
                 "Find what the goal needs and describe it exactly. If the task is already there, \
                  read it with replication_status and what happened to it with replication_events. \
                  List the saved connections with list_connections and name the one for the source \
-                 database and for each target. Give the source tables as schema.table, as the goal \
-                 or the task names them. Say plainly what is missing: no saved connection for a \
-                 database, a source that is not PostgreSQL, a target the goal leaves unclear. \
+                 database and for each target. Give the source tables as schema.table (a MySQL \
+                 table as database.table), as the goal or the task names them. Say plainly what is \
+                 missing: no saved connection for a database, a source that is neither PostgreSQL \
+                 nor MySQL, a target the goal leaves unclear. \
                  Change nothing."
             }
             Stage::Design => {
@@ -1433,7 +1434,7 @@ fn system_prompt(a: &AgentSpec, ctx: &Ctx) -> String {
 fn replication_prompt(a: &AgentSpec, ctx: &Ctx) -> String {
     let format = match a.stage {
         Stage::Design | Stage::Build | Stage::Repair => {
-            "\n\nDefinition format: {\"name\": \"...\", \"source\": {\"componentId\": \"src.postgres\", \
+            "\n\nDefinition format: {\"name\": \"...\", \"source\": {\"componentId\": \"src.postgres\" (or \"src.mysql\"), \
              \"properties\": {\"connectionRef\": \"<saved connection>\"}, \"tables\": [\"schema.table\"]}, \
              \"targets\": [{\"name\": \"eu\", \"componentId\": \"snk.postgres\", \"properties\": {...}, \
              \"mode\": \"mirror\", \"initialLoad\": \"overwrite\"}]}. The swarm sets the name to the task's."
@@ -1456,7 +1457,7 @@ fn replication_prompt(a: &AgentSpec, ctx: &Ctx) -> String {
          on: Discover finds the source, its tables and where they should go, Design plans the \
          task, Build saves and checks it, Test starts it and checks every table arrives, Repair \
          fixes what the tests found, and Review reports to the person. A replication task reads \
-         a PostgreSQL database's change log and keeps the same tables in other databases in step \
+         a PostgreSQL or MySQL database's change log and keeps the same tables in other databases in step \
          with it, change by change.\n\n\
          The crew: {crew}.\n\n\
          This run:\n\

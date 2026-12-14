@@ -397,10 +397,10 @@ fn a_postgres_target_gets_the_key_and_new_columns() {
     assert_eq!(pk[0]["n"], json!(1), "the copy has a primary key");
 
     l.exec(&[
-        "ALTER TABLE public.rp_pg ADD COLUMN extra text",
-        "UPDATE public.rp_pg SET extra = 'x', note = 'a2' WHERE id = 1",
+        "ALTER TABLE public.rp_pg ADD COLUMN extra text, ADD COLUMN qty int",
+        "UPDATE public.rp_pg SET extra = 'x', note = 'a2', qty = 5 WHERE id = 1",
         "UPDATE public.rp_pg SET id = 20 WHERE id = 2",
-        "INSERT INTO public.rp_pg VALUES (3, 'c', 'y')",
+        "INSERT INTO public.rp_pg VALUES (3, 'c', 'y', 6)",
     ]);
     settle(&mut r);
     let rows = l.rows("SELECT id, note, extra FROM rp_replica.rp_pg ORDER BY id");
@@ -419,6 +419,12 @@ fn a_postgres_target_gets_the_key_and_new_columns() {
         vec![(1, "a2".into(), "x".into()), (3, "c".into(), "y".into()), (20, "b".into(), "NULL".into())],
         "{rows:?}"
     );
+    let qty = l.rows(
+        "SELECT data_type, (SELECT string_agg(qty::text, ',' ORDER BY id) FROM rp_replica.rp_pg) AS v \
+         FROM information_schema.columns WHERE table_schema = 'rp_replica' AND table_name = 'rp_pg' AND column_name = 'qty'",
+    );
+    assert_eq!(qty[0]["data_type"], json!("integer"), "a new column is added as the source declares it");
+    assert_eq!(qty[0]["v"], json!("5,6"));
 }
 
 /// A slot that disappeared took the changes it was holding with it. The task

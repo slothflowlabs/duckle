@@ -332,8 +332,9 @@
       <div id="repl-editor" class="card hidden" style="padding:14px;margin-top:16px">
         <b id="repl-editor-title">New task</b>
         <div class="sub" style="margin:6px 0 10px">
-          Put credentials in a saved connection (<code>connectionRef</code>) or <code>${ENV:NAME}</code>.
-          A secret shown as <code>***</code> keeps its saved value.
+          The source is <code>src.postgres</code> (tables as <code>schema.table</code>) or <code>src.mysql</code>
+          (tables as <code>database.table</code>). Put credentials in a saved connection (<code>connectionRef</code>)
+          or <code>${ENV:NAME}</code>. A secret shown as <code>***</code> keeps its saved value.
         </div>
         <textarea id="repl-json" class="inp" spellcheck="false" style="width:100%;min-height:280px;font-family:ui-monospace,monospace;font-size:12.5px"></textarea>
         <div style="display:flex;gap:10px;margin-top:10px;align-items:center">
@@ -546,7 +547,7 @@ const TITLES={overview:['Overview','Pipelines grouped by job, with their latest 
   catalog:['Catalog','What this workspace reads and writes, and who owns it.'],
   batches:['Batches','Queued work, and how far the workers have got.'],
   backfills:['Backfills','Re-run a partitioned pipeline over a range of dates, slice by slice.'],
-  replication:['Replication','Tables in other databases kept in step with a PostgreSQL source, change by change.'],
+  replication:['Replication','Tables in other databases kept in step with a PostgreSQL or MySQL source, change by change.'],
   plans:['Plans','Several pipelines, in an order you chose.'],
   people:['People','Who may use this console, and which machines may.'],
   audit:['Audit','Who did what through this console, and who was turned away.']};
@@ -1152,8 +1153,8 @@ async function openReplication(name, quiet){
   $('repl-detail').innerHTML = `<div class="card" style="padding:14px">
     <b>${esc(name)}</b> ${replState(s)}
     <div class="sub" style="margin:6px 0 4px">
-      slot <code>${esc(s.slot || '')}</code> &middot; captured batch ${s.capturedSeq || 0}${s.capturedLsn ? ' to ' + esc(s.capturedLsn) : ''}
-      ${s.lastCommitTs ? '&middot; last change committed ' + esc(s.lastCommitTs) : ''} &middot; source keeps ${replMb(s.lagBytes)} of log for it
+      ${s.slot ? `slot <code>${esc(s.slot)}</code> &middot; ` : ''}captured batch ${s.capturedSeq || 0}${s.capturedLsn ? ' to ' + esc(s.capturedLsn) : ''}
+      ${s.lastCommitTs ? '&middot; last change committed ' + esc(s.lastCommitTs) : ''} &middot; ${s.slot ? `source keeps ${replMb(s.lagBytes)} of log for it` : `${replMb(s.lagBytes)} of log not read yet`}
     </div>
     ${s.message ? `<div class="sub">${esc(s.message)}</div>` : ''}
     ${s.definitionError ? `<div style="color:var(--red)">${esc(s.definitionError)}</div>` : ''}
@@ -1199,7 +1200,7 @@ async function replCheck(name, action, btn){
     if(src.error) lines.push(`<span style="color:var(--red)">${esc(src.error)}</span>`);
     for(const p of (src.problems || [])) lines.push(`<span style="color:var(--red)">${esc(p)}</span>`);
     for(const w of (src.warnings || [])) lines.push(`<span style="color:var(--amber)">${esc(w)}</span>`);
-    if(src.server && !(src.problems || []).length && !src.error) lines.unshift(`<span class="pill p-ok">ready</span> PostgreSQL ${esc(src.server.versionNum)}, wal_level ${esc(src.server.walLevel)}`);
+    if(src.server && !(src.problems || []).length && !src.error) lines.unshift(`<span class="pill p-ok">ready</span> ${esc(src.summary || '')}`);
     $('repl-check').innerHTML = lines.join('<br>');
   } else {
     $('repl-check').innerHTML = `<table><thead><tr><th>Target</th><th>Table</th><th>Source</th><th>Target</th><th></th></tr></thead><tbody>${

@@ -326,7 +326,7 @@ pub fn list_tools() -> Value {
                 "workspace": { "type": "string" }
             }, "required": ["workspace"] })),
         tool("replication_list",
-            "List the workspace's Duckle Replication tasks. Each keeps tables in other databases (PostgreSQL, MySQL, SQL Server, Oracle, Snowflake, Databricks, DuckDB, SQLite) in step with a PostgreSQL source by reading its change log. For each: running or stopped, how far capture has read, the log the source keeps for it, and every target's backlog, latency and error.",
+            "List the workspace's Duckle Replication tasks. Each keeps tables in other databases (PostgreSQL, MySQL, SQL Server, Oracle, Snowflake, Databricks, DuckDB, SQLite) in step with a PostgreSQL or MySQL source by reading its change log. For each: running or stopped, how far capture has read, the log not yet read, and every target's backlog, latency and error.",
             json!({ "type": "object", "properties": {
                 "workspace": { "type": "string", "description": "Workspace folder" }
             }, "required": ["workspace"] })),
@@ -344,13 +344,13 @@ pub fn list_tools() -> Value {
                 "limit": { "type": "integer", "description": "Most recent events to return. Default 50." }
             }, "required": ["workspace", "task"] })),
         tool("replication_save",
-            "Create or replace a replication task definition, written to replications/<name>.json. Shape: { name, description?, source: { componentId: 'src.postgres', properties: { connectionRef or host/port/database/user/password }, tables: ['schema.table', ...] }, targets: [ { name, componentId: 'snk.postgres' | 'snk.mysql' | 'snk.sqlserver' | 'snk.oracle' | 'snk.snowflake' | 'snk.databricks' | 'snk.duckdb' | 'snk.sqlite', properties, schema?, mode?: 'mirror' | 'history', initialLoad?: 'overwrite' | 'truncate' | 'none' } ], options?: { maxBatchChanges, idleMs, retainHours, maxLagMb } }. Refused when it has errors; warnings are returned. Put credentials in a saved connection (connectionRef) or ${ENV:KEY}, never a literal password. A running task takes the new definition between batches.",
+            "Create or replace a replication task definition, written to replications/<name>.json. Shape: { name, description?, source: { componentId: 'src.postgres' | 'src.mysql', properties: { connectionRef or host/port/database/user/password }, tables: ['schema.table', ...] (a MySQL table is 'database.table') }, targets: [ { name, componentId: 'snk.postgres' | 'snk.mysql' | 'snk.sqlserver' | 'snk.oracle' | 'snk.snowflake' | 'snk.databricks' | 'snk.duckdb' | 'snk.sqlite', properties, schema?, mode?: 'mirror' | 'history', initialLoad?: 'overwrite' | 'truncate' | 'none' } ], options?: { maxBatchChanges, idleMs, retainHours, maxLagMb } }. Refused when it has errors; warnings are returned. Put credentials in a saved connection (connectionRef) or ${ENV:KEY}, never a literal password. A running task takes the new definition between batches.",
             json!({ "type": "object", "properties": {
                 "workspace": { "type": "string" },
                 "definition": { "type": "object", "description": "The task definition" }
             }, "required": ["workspace", "definition"] })),
         tool("replication_validate",
-            "Check a replication task without changing anything: the definition, and at the source that logical decoding is on (wal_level=logical), every table exists and can be published without breaking UPDATE or DELETE in the source application, and a replication slot is free. Needs the duckle-runner binary.",
+            "Check a replication task without changing anything: the definition, and at the source that its change log can be read (PostgreSQL: wal_level=logical, every table can be published without breaking UPDATE or DELETE in the source application, and a replication slot is free; MySQL: binlog_format ROW and binlog_row_image FULL), and every table exists with a key a mirror can match rows on. Needs the duckle-runner binary.",
             json!({ "type": "object", "properties": {
                 "workspace": { "type": "string" },
                 "task": { "type": "string" }
@@ -383,14 +383,14 @@ pub fn list_tools() -> Value {
                 "table": { "type": "string", "description": "schema.table. Default: every table." }
             }, "required": ["workspace", "task"] })),
         tool("replication_reset",
-            "DESTRUCTIVE. Forget everything a replication task captured, drop its replication slot, and copy every table afresh on its next start. Refused while it runs. Pass confirm: true only when the user asked for it.",
+            "DESTRUCTIVE. Forget everything a replication task captured, drop its replication slot (PostgreSQL), and copy every table afresh on its next start. Refused while it runs. Pass confirm: true only when the user asked for it.",
             json!({ "type": "object", "properties": {
                 "workspace": { "type": "string" },
                 "task": { "type": "string" },
                 "confirm": { "type": "boolean" }
             }, "required": ["workspace", "task", "confirm"] })),
         tool("replication_remove",
-            "DESTRUCTIVE. Drop a replication task's slot and publication at the source and everything it kept here; with keepDefinition the definition file stays. Target tables are left as they are. Refused while it runs. Pass confirm: true only when the user asked for it.",
+            "DESTRUCTIVE. Drop what a replication task made at the source (a PostgreSQL slot and publication) and everything it kept here; with keepDefinition the definition file stays. Target tables are left as they are. Refused while it runs. Pass confirm: true only when the user asked for it.",
             json!({ "type": "object", "properties": {
                 "workspace": { "type": "string" },
                 "task": { "type": "string" },

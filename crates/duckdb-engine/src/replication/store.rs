@@ -125,6 +125,10 @@ pub fn clean_partial(workspace: &Path, task: &str) {
     }
 }
 
+/// The DuckDB expression that types a quoted column's text as the source
+/// declares it: (quoted column, declared type).
+pub(crate) type Cast<'a> = &'a dyn Fn(&str, &str) -> String;
+
 /// Type the batch's text values as the source declares them and store it.
 pub(crate) fn write(
     engine: &DuckdbEngine,
@@ -133,6 +137,7 @@ pub(crate) fn write(
     seq: u64,
     decoded: &Decoded,
     shapes: &BTreeMap<TableName, TableShape>,
+    cast: Cast<'_>,
 ) -> Result<Manifest, String> {
     let end_lsn = decoded.end_lsn.clone().ok_or("a batch needs the commit it ends on")?;
     let final_dir = batch_dir(workspace, task, seq);
@@ -142,7 +147,7 @@ pub(crate) fn write(
     let partial = changes_dir(workspace, task).join(format!("{seq:012}.partial-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&partial);
     std::fs::create_dir_all(&partial).map_err(|e| format!("create {}: {e}", partial.display()))?;
-    let result = write_into(engine, &partial, task, seq, &end_lsn, decoded, shapes);
+    let result = write_into(engine, &partial, task, seq, &end_lsn, decoded, shapes, cast);
     let manifest = match result {
         Ok(m) => m,
         Err(e) => {
@@ -161,6 +166,7 @@ fn sql_path(p: &Path) -> String {
     p.display().to_string().replace('\\', "/").replace('\'', "''")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_into(
     engine: &DuckdbEngine,
     dir: &Path,
@@ -169,6 +175,7 @@ fn write_into(
     end_lsn: &str,
     decoded: &Decoded,
     shapes: &BTreeMap<TableName, TableShape>,
+    cast: Cast<'_>,
 ) -> Result<Manifest, String> {
     let mut script = String::new();
     let mut tables = Vec::new();
@@ -195,7 +202,7 @@ fn write_into(
         for c in &changes.columns {
             let q = crate::plan::quote_ident(c);
             let ty = declared(c).unwrap_or_else(|| "text".to_string());
-            select.push(format!("{} AS {q}", crate::connectors::pg_text_cast(&q, &ty)));
+            select.push(format!("{} AS {q}", cast(&q, &ty)));
             columns.push((c.clone(), ty));
         }
         let file = format!("t{i}.parquet");

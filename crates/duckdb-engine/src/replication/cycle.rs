@@ -12,6 +12,7 @@
 //!    made since, and those changes are applied after it.
 
 use super::apply;
+use super::mysql;
 use super::pg::{self, Source};
 use super::state::{self, now_rfc3339, Desired, TablePhase, TableProgress, TableShape};
 use super::store::{self, Manifest};
@@ -73,6 +74,8 @@ pub struct Replicator {
     /// definition as it now is.
     prepared: bool,
     shapes: BTreeMap<TableName, TableShape>,
+    /// The zone a MySQL source's TIMESTAMP values are read in.
+    zone: String,
     started_at: String,
 }
 
@@ -105,6 +108,7 @@ impl Replicator {
             definition_mtime: mtime(&path),
             prepared: false,
             shapes: BTreeMap::new(),
+            zone: String::new(),
             started_at: now_rfc3339(),
         })
     }
@@ -168,6 +172,9 @@ impl Replicator {
 
     /// Check the source and make its publication and slot, once per definition.
     fn prepare(&mut self) -> Result<(), String> {
+        if self.task.mysql_source() {
+            return self.prepare_mysql();
+        }
         let source = self.source()?;
         let server = source.server()?;
         if server.wal_level != "logical" {
@@ -236,6 +243,52 @@ impl Replicator {
         Ok(())
     }
 
+    /// Check a MySQL source and fix where its log is read from, once per
+    /// definition. Nothing is made at the source: the log is there already.
+    fn prepare_mysql(&mut self) -> Result<(), String> {
+        let source = mysql::Source::new(&self.task.source.properties, &self.name)?;
+        let server = source.server()?;
+        let problems = server.problems();
+        if !problems.is_empty() {
+            return Err(problems.join("; "));
+        }
+        let names = self.task.tables();
+        let infos = source.tables(&names)?;
+        let missing: Vec<String> =
+            names.iter().filter(|n| !infos.iter().any(|i| &i.name == *n)).map(|n| n.to_string()).collect();
+        if !missing.is_empty() {
+            return Err(format!("not found at the source (or not visible to this user): {}", missing.join(", ")));
+        }
+        let needs_key = self.task.targets.iter().any(|t| t.mode == Mode::Mirror);
+        let problems: Vec<String> = infos.iter().flat_map(|i| mysql::table_problems(i, needs_key)).collect();
+        if !problems.is_empty() {
+            return Err(problems.join("; "));
+        }
+        if infos.iter().any(|i| i.columns.iter().any(|c| c.data_type == "timestamp")) {
+            mysql::check_zone(&self.engine, &server.time_zone)?;
+        }
+        let mut cap = self.reconciled_capture()?;
+        match &cap.end_lsn {
+            // Refused when the log no longer holds it: changes are missing.
+            Some(at) => cap.lag_bytes = source.lag(at)?,
+            None => {
+                // Read from here on. Every first copy is taken after this
+                // point, and what changed since is applied after the copy.
+                let at = source.log_end()?;
+                self.event("source", &format!("reading the binary log from {at}"));
+                cap.end_lsn = Some(at.clone());
+                cap.slot_created_lsn = Some(at);
+            }
+        }
+        self.zone = server.time_zone;
+        self.shapes = infos.iter().map(|i| (i.name.clone(), i.shape())).collect();
+        cap.tables = infos.iter().map(|i| (i.name.to_string(), i.shape())).collect();
+        cap.updated_at = Some(now_rfc3339());
+        state::write_capture(&self.workspace, &self.name, &cap)?;
+        self.prepared = true;
+        Ok(())
+    }
+
     /// The capture state, caught up with the store: a batch stored by a pass
     /// that died before saving its state is still a batch that exists.
     fn reconciled_capture(&self) -> Result<state::CaptureState, String> {
@@ -256,6 +309,9 @@ impl Replicator {
         if !self.prepared {
             self.prepare()?;
         }
+        if self.task.mysql_source() {
+            return self.capture_mysql();
+        }
         let source = self.source()?;
         let mut cap = self.reconciled_capture()?;
         if let Some(lsn) = &cap.end_lsn {
@@ -264,9 +320,15 @@ impl Replicator {
         let messages = source.peek(self.task.options.max_batch_changes)?;
         let seq = cap.last_seq + 1;
         let decoded = pg::decode(seq, &messages, &self.shapes)?;
+        let fresh = match has_new_columns(&decoded, &self.shapes) {
+            true => Some(source.tables(&self.task.tables())?.iter().map(|i| (i.name.clone(), i.shape())).collect()),
+            false => None,
+        };
+        let shapes = fresh.as_ref().unwrap_or(&self.shapes);
         let mut stored = None;
         if decoded.tables.values().any(|t| !t.rows.is_empty()) {
-            let m = store::write(&self.engine, &self.workspace, &self.name, seq, &decoded, &self.shapes)?;
+            let cast = crate::connectors::pg_text_cast;
+            let m = store::write(&self.engine, &self.workspace, &self.name, seq, &decoded, shapes, &cast)?;
             cap.last_seq = seq;
             cap.end_lsn = Some(m.end_lsn.clone());
             cap.last_commit_ts = m.last_commit_ts.clone();
@@ -279,12 +341,49 @@ impl Replicator {
         if let Some(slot) = source.slot_state()? {
             cap.lag_bytes = slot.lag_bytes;
         }
+        if let Some(f) = &fresh {
+            cap.tables = f.iter().map(|(n, s)| (n.to_string(), s.clone())).collect();
+        }
         cap.updated_at = Some(now_rfc3339());
         state::write_capture(&self.workspace, &self.name, &cap)?;
         if let Some(end) = &cap.end_lsn {
             // Stored, so the source may let go now rather than next pass.
             source.advance(end)?;
         }
+        if let Some(f) = fresh {
+            self.shapes = f;
+        }
+        Ok(stored)
+    }
+
+    /// Read and store what changed at a MySQL source, from where the last
+    /// stored batch ended. The server keeps no place for the task, so there is
+    /// nothing to tell it afterwards.
+    fn capture_mysql(&mut self) -> Result<Option<Manifest>, String> {
+        let source = mysql::Source::new(&self.task.source.properties, &self.name)?;
+        let mut cap = self.reconciled_capture()?;
+        let from = cap.end_lsn.clone().ok_or("the task has no place in the source's binary log yet")?;
+        let seq = cap.last_seq + 1;
+        let (decoded, left) = source.read(seq, &from, self.task.options.max_batch_changes, &self.shapes)?;
+        if has_new_columns(&decoded, &self.shapes) {
+            self.shapes = source.tables(&self.task.tables())?.iter().map(|i| (i.name.clone(), i.shape())).collect();
+            cap.tables = self.shapes.iter().map(|(n, s)| (n.to_string(), s.clone())).collect();
+        }
+        let mut stored = None;
+        if decoded.tables.values().any(|t| !t.rows.is_empty()) {
+            let zone = self.zone.clone();
+            let cast = move |q: &str, ty: &str| mysql::typed(q, ty, &zone);
+            let m = store::write(&self.engine, &self.workspace, &self.name, seq, &decoded, &self.shapes, &cast)?;
+            cap.last_seq = seq;
+            cap.end_lsn = Some(m.end_lsn.clone());
+            cap.last_commit_ts = m.last_commit_ts.clone();
+            stored = Some(m);
+        } else if let Some(end) = decoded.end_lsn {
+            cap.end_lsn = Some(end);
+        }
+        cap.lag_bytes = left;
+        cap.updated_at = Some(now_rfc3339());
+        state::write_capture(&self.workspace, &self.name, &cap)?;
         Ok(stored)
     }
 
@@ -355,9 +454,15 @@ impl Replicator {
             }
         }
 
-        // First copies and reloads.
-        let pending: Vec<String> =
-            st.tables.iter().filter(|(_, p)| p.phase == TablePhase::Pending).map(|(t, _)| t.clone()).collect();
+        // First copies and reloads, once the source is holding every change
+        // made from here on: a copy taken before that would miss the changes
+        // between it and where reading starts, for good.
+        let pending: Vec<String> = st
+            .tables
+            .iter()
+            .filter(|(_, p)| self.prepared && p.phase == TablePhase::Pending)
+            .map(|(t, _)| t.clone())
+            .collect();
         for t in pending {
             let name = TableName::parse(&t).ok_or_else(|| format!("'{t}' is not a table name"))?;
             let shape = self.shapes.get(&name).cloned().unwrap_or_default();
@@ -492,7 +597,8 @@ impl Replicator {
         };
         let attach = crate::plan::db_attach(&serde_json::Value::Object(target.properties.clone()), "postgres", 5432, false);
         for c in &new {
-            let statement = format!("ALTER TABLE {qualified} ADD COLUMN IF NOT EXISTS {} {}", qi(c), declared(c));
+            let ty = if self.task.mysql_source() { mysql::pg_type(&declared(c)) } else { declared(c) };
+            let statement = format!("ALTER TABLE {qualified} ADD COLUMN IF NOT EXISTS {} {ty}", qi(c));
             self.engine
                 .run(None, &format!("{attach}CALL postgres_execute('duckle_dst', '{}');", statement.replace('\'', "''")), false)
                 .map_err(|e| format!("{table}: adding column {c} on the target: {e}"))?;
@@ -696,11 +802,15 @@ fn reset_unscrubbed(engine: &DuckdbEngine, workspace: &Path, task: &Task, by: &s
     if state::is_running(workspace, &task.name) {
         return Err(format!("{} is running; stop it first", task.name));
     }
-    let owns = task.source.publication.as_deref().map(str::trim).unwrap_or("").is_empty();
-    let source = Source::new(engine, &task.source.properties, task.slot(), task.publication(), owns)?;
     let mut done = Vec::new();
-    if source.slot_state()?.is_some() {
-        source.drop_all().map(|d| done.extend(d.into_iter().filter(|s| s.contains("slot"))))?;
+    // A MySQL source keeps nothing for the task: the next run reads its log
+    // from the end, after copying every table again.
+    if !task.mysql_source() {
+        let owns = task.source.publication.as_deref().map(str::trim).unwrap_or("").is_empty();
+        let source = Source::new(engine, &task.source.properties, task.slot(), task.publication(), owns)?;
+        if source.slot_state()?.is_some() {
+            source.drop_all().map(|d| done.extend(d.into_iter().filter(|s| s.contains("slot"))))?;
+        }
     }
     let dir = state::runtime_dir(workspace, &task.name);
     let control = state::read_control(workspace, &task.name);
@@ -727,9 +837,12 @@ fn remove_unscrubbed(engine: &DuckdbEngine, workspace: &Path, task: &Task, keep_
     if state::is_running(workspace, &task.name) {
         return Err(format!("{} is running; stop it first", task.name));
     }
-    let owns = task.source.publication.as_deref().map(str::trim).unwrap_or("").is_empty();
-    let source = Source::new(engine, &task.source.properties, task.slot(), task.publication(), owns)?;
-    let mut done = source.drop_all()?;
+    let mut done = Vec::new();
+    if !task.mysql_source() {
+        let owns = task.source.publication.as_deref().map(str::trim).unwrap_or("").is_empty();
+        let source = Source::new(engine, &task.source.properties, task.slot(), task.publication(), owns)?;
+        done = source.drop_all()?;
+    }
     let dir = state::runtime_dir(workspace, &task.name);
     if dir.exists() {
         std::fs::remove_dir_all(&dir).map_err(|e| format!("remove {}: {e}", dir.display()))?;
@@ -769,15 +882,21 @@ pub fn compare(engine: &DuckdbEngine, workspace: &Path, task: &Task, only_table:
 }
 
 fn compare_unscrubbed(engine: &DuckdbEngine, workspace: &Path, task: &Task, only_table: Option<&str>) -> Result<Vec<Comparison>, String> {
-    let owns = task.source.publication.as_deref().map(str::trim).unwrap_or("").is_empty();
-    let source = Source::new(engine, &task.source.properties, task.slot(), task.publication(), owns)?;
+    let count: Box<dyn Fn(&TableName) -> Result<u64, String> + '_> = if task.mysql_source() {
+        let source = mysql::Source::new(&task.source.properties, &task.name)?;
+        Box::new(move |t| source.count(t))
+    } else {
+        let owns = task.source.publication.as_deref().map(str::trim).unwrap_or("").is_empty();
+        let source = Source::new(engine, &task.source.properties, task.slot(), task.publication(), owns)?;
+        Box::new(move |t| source.count(t))
+    };
     let captured = state::read_capture(workspace, &task.name).last_seq;
     let mut out = Vec::new();
     for table in task.tables() {
         if only_table.is_some_and(|t| TableName::parse(t).as_ref() != Some(&table)) {
             continue;
         }
-        let source_rows = source.count(&table).ok();
+        let source_rows = count(&table).ok();
         for target in &task.targets {
             let st = state::read_target(workspace, &task.name, &target.name);
             let (target_rows, note) = match count_target(engine, target, &table) {
@@ -798,6 +917,16 @@ fn compare_unscrubbed(engine: &DuckdbEngine, workspace: &Path, task: &Task, only
         }
     }
     Ok(out)
+}
+
+/// Whether a batch carries a column the task does not know the type of: one
+/// added at the source since its tables were last read. Without reading them
+/// again it would be stored, and added to a target, as text.
+fn has_new_columns(decoded: &pg::Decoded, shapes: &BTreeMap<TableName, TableShape>) -> bool {
+    decoded.tables.iter().any(|(t, c)| {
+        let known = shapes.get(t);
+        c.columns.iter().any(|col| !known.is_some_and(|s| s.columns.iter().any(|(n, _)| n == col)))
+    })
 }
 
 /// ` (N rows)` after a copy, or nothing when it could not be counted.

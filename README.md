@@ -2402,8 +2402,9 @@ MySQL's `--ssl-mode`, preferred by default.
 ### Duckle Replication: tables kept in step across databases and regions (`replicate`)
 
 A replication task keeps tables in other databases, in another region or on
-another engine, in step with a PostgreSQL source, change by change. It reads
-the source's change log once, through one replication slot, stores each batch
+another engine, in step with a PostgreSQL or MySQL source, change by change. It
+reads the source's change log once, through one replication slot on PostgreSQL
+or as a replica reads the binary log on MySQL, stores each batch
 of changes in the workspace, and applies every insert, update, delete and
 truncate to each target in commit order. Open it from **Home > Operate >
 Replication** in the desktop app or in `duckle serve`'s web editor, from the
@@ -2440,8 +2441,9 @@ and copies everything afresh, `remove --yes` drops the slot and the publication
 so the source stops keeping log for the task, and `events` lists what happened
 and who asked for it. `--json` prints any of them for a script.
 
-**First a copy, then the changes.** The slot is made before a table is first
-copied, so a change made during the copy is applied after it, by key. A
+**First a copy, then the changes.** The slot is made (on MySQL, the place in
+the binary log is fixed) before a table is first copied, and no table is copied
+until it is, so a change made during the copy is applied after it, by key. A
 *mirror* target (the default) holds the same rows as the source: an insert or
 update lands by primary key, a delete removes the row, a key change moves it,
 and a truncate empties the table. A *history* target keeps every change as a
@@ -2467,8 +2469,25 @@ FULL` with no key can go to a history target, not a mirror, which matches rows
 on a key. A slot that disappeared, dropped or
 invalidated by `max_slot_wal_keep_size`, is not silently made again, which
 would skip every change in between: the task stops and says so, and `reset`
-copies afresh. A column added at the source is added to a PostgreSQL target;
-any other target stops and names the column to add, then carries on by itself.
+copies afresh. A column added at the source is added to a PostgreSQL target,
+typed as the source declares it; any other target stops and names the column to
+add, then carries on by itself.
+
+**A MySQL source.** Name `src.mysql` as the source and its tables as
+`database.table`. The server must log rows whole (`binlog_format` `ROW` and
+`binlog_row_image` `FULL`, as MySQL 8 does by default, and
+`binlog_row_value_options` not `PARTIAL_JSON`), and the user needs `REPLICATION
+SLAVE` and `REPLICATION CLIENT`. Nothing is made at the source: the task keeps
+its own place in the binary log, as `file:position`, and the server keeps its
+logs for `binlog_expire_logs_seconds` whether the task has read them or not, so
+a task stopped for longer than that is refused, not carried on with changes
+missing, and `reset` copies afresh. A mirror needs a primary key, or a unique
+key of `NOT NULL` columns. A row reads the same whether it came with the first
+copy or from the log afterwards: a `TIMESTAMP` in the server's time zone,
+`TIME` and `JSON` as MySQL writes them. A column added while the task is behind
+needs the log to name its columns (`binlog_row_metadata` `FULL`); under
+`MINIMAL`, MySQL's default, the task stops rather than risk a value landing in
+the wrong column, and says to set it to `FULL` and `reset`.
 
 **Running it.** `start` runs a task in a process of its own, so it keeps going
 after the window that started it closes. Under `duckle serve`, a task that was
@@ -2477,10 +2496,12 @@ is started again within 30 seconds, and one that cannot be started is tried
 less and less often, up to every 15 minutes; a stopped task stays stopped. A definition
 edited while the task runs is picked up between batches. Status reports each
 target's backlog and how far behind it is, and how much log the source holds
-for the task, with a warning past `maxLagMb` (4096).
+for the task (on MySQL, how much it has not read yet), with a warning past
+`maxLagMb` (4096).
 
-**Targets.** PostgreSQL, MySQL, SQL Server, DuckDB and SQLite, each run against
-a real database by the test suite, and each counted by `compare`. Oracle,
+**Sources and targets.** PostgreSQL and MySQL sources, and PostgreSQL, MySQL,
+SQL Server, DuckDB and SQLite targets, each run against a real database by the
+test suite, and each counted by `compare`. Oracle,
 Snowflake and Databricks go through the same sinks but have not yet been run
 against a live server, and `compare` cannot count them yet.
 

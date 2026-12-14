@@ -26,16 +26,17 @@ pub struct Task {
 #[serde(rename_all = "camelCase")]
 pub struct SourceSpec {
     /// The Duckle source component whose connection properties `properties`
-    /// holds. `src.postgres` is the one with a change reader today.
+    /// holds: one of [`SOURCES`].
     pub component_id: String,
     /// The same keys the component takes in a pipeline: `connectionRef` for a
     /// saved connection, or host, port and the rest, with `${ENV:...}` for
     /// anything secret.
     #[serde(default)]
     pub properties: Map<String, JsonValue>,
-    /// `schema.table`, one per table. A bare name is in `public`.
+    /// `schema.table`, one per table: a bare name is in `public`. A MySQL
+    /// table is `database.table`.
     pub tables: Vec<String>,
-    /// The replication slot. Defaults to `duckle_<task name>`.
+    /// The replication slot (PostgreSQL). Defaults to `duckle_<task name>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot_name: Option<String>,
     /// The publication. Defaults to the slot's name.
@@ -150,7 +151,7 @@ pub(crate) const TARGETS: &[TargetKind] = &[
 ];
 
 /// The sources with a change reader.
-pub const SOURCES: &[&str] = &["src.postgres"];
+pub const SOURCES: &[&str] = &["src.postgres", "src.mysql"];
 
 pub(crate) fn target_kind(component: &str) -> Option<&'static TargetKind> {
     TARGETS.iter().find(|k| k.component == component)
@@ -192,6 +193,12 @@ impl std::fmt::Display for TableName {
 }
 
 impl Task {
+    /// Whether the source is MySQL, read from its binary log; otherwise it
+    /// is PostgreSQL, read through a slot.
+    pub(crate) fn mysql_source(&self) -> bool {
+        self.source.component_id == "src.mysql"
+    }
+
     pub fn tables(&self) -> Vec<TableName> {
         self.source.tables.iter().filter_map(|t| TableName::parse(t)).collect()
     }
@@ -291,6 +298,10 @@ pub fn validate(task: &Task) -> Vec<Issue> {
     for (i, t) in task.source.tables.iter().enumerate() {
         match TableName::parse(t) {
             None => err(&format!("source.tables[{i}]"), format!("'{t}' is not schema.table")),
+            // A bare name would be taken as public.t, which MySQL has no idea of.
+            Some(_) if task.mysql_source() && !t.contains('.') => {
+                err(&format!("source.tables[{i}]"), format!("'{}' needs its database: write it as database.table", t.trim()))
+            }
             Some(name) => {
                 if !seen.insert(name.clone()) {
                     err(&format!("source.tables[{i}]"), format!("{name} is listed twice"));
@@ -299,14 +310,24 @@ pub fn validate(task: &Task) -> Vec<Issue> {
         }
     }
     let slot = task.slot();
-    if !valid_pg_name(&slot) {
+    if task.mysql_source() {
+        for (field, set) in [("slotName", &task.source.slot_name), ("publication", &task.source.publication)] {
+            if set.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                warnings.push(Issue {
+                    severity: Severity::Warning,
+                    field: format!("source.{field}"),
+                    message: "a MySQL source is read from its binary log, with no slot or publication; this is not used".into(),
+                });
+            }
+        }
+    } else if !valid_pg_name(&slot) {
         err(
             "source.slotName",
             format!("slot '{slot}' must be 1-63 lowercase letters, digits or underscores, which is what PostgreSQL accepts"),
         );
     }
     let publication = task.publication();
-    if !valid_pg_name(&publication) {
+    if !task.mysql_source() && !valid_pg_name(&publication) {
         err(
             "source.publication",
             format!("publication '{publication}' must be 1-63 lowercase letters, digits or underscores"),

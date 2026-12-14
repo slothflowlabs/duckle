@@ -284,9 +284,11 @@ export default function ReplicationModal({ workspacePath, draft, focus, onClose 
                         <>
                             <div className="repl-edit-title">{editing.title}</div>
                             <p className="plans-intro">
-                                Put credentials in a saved connection (<code>connectionRef</code>) or{' '}
-                                <code>{'${ENV:NAME}'}</code>. A secret shown as <code>***</code> keeps its saved
-                                value. A running task picks the change up between batches.
+                                The source is <code>src.postgres</code> (tables as <code>schema.table</code>) or{' '}
+                                <code>src.mysql</code> (tables as <code>database.table</code>). Put credentials in a
+                                saved connection (<code>connectionRef</code>) or <code>{'${ENV:NAME}'}</code>. A secret
+                                shown as <code>***</code> keeps its saved value. A running task picks the change up
+                                between batches.
                             </p>
                             <textarea
                                 className="repl-json"
@@ -339,8 +341,8 @@ export default function ReplicationModal({ workspacePath, draft, focus, onClose 
                                 <div className="schedule-empty">
                                     <b>No replication tasks yet.</b>
                                     <div>
-                                        A task names a PostgreSQL source, its tables, and the databases to keep in
-                                        step with them.
+                                        A task names a PostgreSQL or MySQL source, its tables, and the databases to
+                                        keep in step with them.
                                     </div>
                                 </div>
                             ) : (
@@ -423,7 +425,11 @@ function TaskCard(p: {
                         {s.description ? `${s.description} · ` : ''}
                         {s.tables.length} table{s.tables.length === 1 ? '' : 's'} from {s.source || 'a source'}
                         {s.lastCommitTs ? ` · last change committed ${ago(s.lastCommitTs)}` : ''}
-                        {s.lagBytes ? ` · source keeps ${megabytes(s.lagBytes)} of log for it` : ''}
+                        {s.lagBytes
+                            ? s.slot
+                                ? ` · source keeps ${megabytes(s.lagBytes)} of log for it`
+                                : ` · ${megabytes(s.lagBytes)} of log not read yet`
+                            : ''}
                     </div>
                 </div>
                 <div className="plans-card-actions">
@@ -555,7 +561,7 @@ function TaskCard(p: {
                                     className="btn btn-small btn-icon-danger"
                                     onClick={() => p.onDestroy('remove')}
                                     disabled={anyBusy || s.running}
-                                    title={s.running ? 'Stop it first' : "Drop its slot and publication at the source, and what it kept here"}
+                                    title={s.running ? 'Stop it first' : 'Drop what it made at the source (a PostgreSQL slot and publication) and what it kept here'}
                                 >
                                     {p.armed === `${s.name}:remove` ? 'Click again to remove' : 'Remove'}
                                 </button>
@@ -632,12 +638,7 @@ function OutcomeView({ outcome }: { outcome: Outcome }) {
                     {m}
                 </div>
             ))}
-            {source?.server ? (
-                <div className="repl-dim">
-                    PostgreSQL {source.server.versionNum}, wal_level {source.server.walLevel}, slots{' '}
-                    {source.server.usedSlots}/{source.server.maxSlots}
-                </div>
-            ) : null}
+            {source?.summary ? <div className="repl-dim">{source.summary}</div> : null}
             {(source?.tables ?? []).map(([table, key]) => (
                 <div key={table} className="repl-dim">
                     {table}: rows matched on {key.join(', ')}

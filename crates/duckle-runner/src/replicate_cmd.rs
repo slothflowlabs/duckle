@@ -1,6 +1,6 @@
 //! `duckle-runner replicate ...` - Duckle Replication from the command line:
-//! keep tables in other databases in step with a PostgreSQL database by
-//! reading its change log. Every other surface (the web console, MCP tools,
+//! keep tables in other databases in step with a PostgreSQL or MySQL database
+//! by reading its change log. Every other surface (the web console, MCP tools,
 //! the desktop app) reads and writes the same files, and starts a task by
 //! running `replicate run` in a process of its own.
 
@@ -31,7 +31,8 @@ fn usage() -> ExitCode {
          \x20                          what happened: starts, stops, loads, errors\n\
          \x20 reset <task> --yes       forget everything captured and copy every table afresh\n\
          \x20 remove <task> --yes [--keep-definition]\n\
-         \x20                          drop the slot and publication and what the task kept here\n\
+         \x20                          drop what the task made at the source (a PostgreSQL slot\n\
+         \x20                          and publication) and what it kept here\n\
          \n\
          A task is replications/<task>.json in the workspace:\n\
          \n\
@@ -41,7 +42,10 @@ fn usage() -> ExitCode {
          \x20               \"tables\": [\"public.orders\", \"public.customers\"] }},\n\
          \x20   \"targets\": [{{ \"name\": \"eu\", \"componentId\": \"snk.postgres\",\n\
          \x20                \"properties\": {{ \"connectionRef\": \"pg-eu\" }} }}]\n\
-         \x20 }}"
+         \x20 }}\n\
+         \n\
+         A MySQL source is \"componentId\": \"src.mysql\", its tables written database.table; the\n\
+         server must log rows (binlog_format ROW, binlog_row_image FULL, as MySQL 8 does by default)."
     );
     ExitCode::from(2)
 }
@@ -185,17 +189,22 @@ fn mb(bytes: u64) -> String {
 
 fn print_status(s: &replication::TaskStatus) {
     let state = if s.running { format!("running ({})", s.phase) } else { "stopped".to_string() };
-    println!("{}  {state}  source {} slot {}", s.name, s.source, s.slot);
+    let slot = if s.slot.is_empty() { String::new() } else { format!(" slot {}", s.slot) };
+    println!("{}  {state}  source {}{slot}", s.name, s.source);
     if let Some(e) = &s.definition_error {
         println!("  definition: {e}");
         return;
     }
     println!(
-        "  captured batch {}{}{}; the source keeps {} of log for it{}",
+        "  captured batch {}{}{}; {}{}",
         s.captured_seq,
         s.captured_lsn.as_deref().map(|l| format!(" to {l}")).unwrap_or_default(),
         s.last_commit_ts.as_deref().map(|t| format!(", last commit {t}")).unwrap_or_default(),
-        mb(s.lag_bytes),
+        if s.slot.is_empty() {
+            format!("{} of log not read yet", mb(s.lag_bytes))
+        } else {
+            format!("the source keeps {} of log for it", mb(s.lag_bytes))
+        },
         if s.lagging { " (over maxLagMb)" } else { "" }
     );
     if let Some(m) = &s.message {
@@ -284,11 +293,8 @@ fn validate(a: &Args) -> Result<u8, String> {
         match &live {
             Some(Ok(l)) => {
                 println!(
-                    "source: PostgreSQL {} wal_level={} slots {}/{}{}",
-                    l.server.version_num,
-                    l.server.wal_level,
-                    l.server.used_slots,
-                    l.server.max_slots,
+                    "source: {}{}",
+                    l.summary,
                     if l.slot_exists { format!(", slot exists holding {}", mb(l.lag_bytes)) } else { String::new() }
                 );
                 for (t, key) in &l.tables {
@@ -426,7 +432,7 @@ fn reset(a: &Args) -> Result<u8, String> {
 fn remove(a: &Args) -> Result<u8, String> {
     if !a.yes {
         return Err(format!(
-            "remove drops {}'s slot and publication at the source and what it kept here; add --yes to do it",
+            "remove drops what {} made at the source (a PostgreSQL slot and publication) and what it kept here; add --yes to do it",
             name(a)
         ));
     }
