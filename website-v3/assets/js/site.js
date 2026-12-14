@@ -1,4 +1,4 @@
-/* Duckle website behavior: the menu, GitHub star count, contact, connector and Duckle Cloud forms. */
+/* Duckle website behavior: the menu, GitHub star count, contact and connector forms. */
 (function () {
     "use strict";
 
@@ -93,8 +93,8 @@
         var d = modalEl.querySelector(".js-modal-done");
         if (d) d.addEventListener("click", function (ev) { ev.preventDefault(); close(); });
     }
-    function sentScreen(msg, title) {
-        return '<div class="modal-ok">' + MODAL_CHK + '<h3>' + (title || 'Thanks - message sent') + '</h3>'
+    function sentScreen(msg) {
+        return '<div class="modal-ok">' + MODAL_CHK + '<h3>Thanks - message sent</h3>'
           + '<p class="muted">' + msg + '</p>'
           + '<button type="button" class="btn btn-primary btn-pill js-modal-done">Done</button></div>';
     }
@@ -107,7 +107,7 @@
     // POST the submission to FORM_ENDPOINT (emails it server-side, no mail
     // client) when configured; otherwise show the optional-mailto fallback. A
     // network/endpoint failure also falls back so the message is never lost.
-    function deliverForm(modalEl, submitBtn, fields, mailto, heading, sentMsg, close, sentTitle) {
+    function deliverForm(modalEl, submitBtn, fields, mailto, heading, sentMsg, close) {
         if (!FORM_ENDPOINT) { modalDone(modalEl, mailtoScreen(mailto, heading), close); return; }
         var body = new FormData();
         Object.keys(FORM_EXTRA).forEach(function (k) { body.append(k, FORM_EXTRA[k]); });
@@ -115,7 +115,7 @@
         if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "Sending..."; }
         fetch(FORM_ENDPOINT, { method: "POST", body: body, headers: { Accept: "application/json" } })
             .then(function (r) { return r.ok; })
-            .then(function (ok) { modalDone(modalEl, ok ? sentScreen(sentMsg, sentTitle) : mailtoScreen(mailto, heading), close); })
+            .then(function (ok) { modalDone(modalEl, ok ? sentScreen(sentMsg) : mailtoScreen(mailto, heading), close); })
             .catch(function () { modalDone(modalEl, mailtoScreen(mailto, heading), close); });
     }
 
@@ -245,76 +245,6 @@
                 botcheck: cForm.botcheck && cForm.botcheck.value
             }, cMailto, "Request ready to send",
                "We have your request and will get back to you by email.", connClose);
-        });
-    }
-
-    /* ---- Duckle Cloud early-access list ----
-       Duckle Cloud is not open yet. Every .js-cloud control opens this short form; the
-       visitor leaves an email and is told when the free 90-day trial opens. */
-    var cloudTriggers = document.querySelectorAll(".js-cloud");
-    if (cloudTriggers.length) {
-        var wOverlay = document.createElement("div");
-        wOverlay.className = "modal-overlay";
-        wOverlay.hidden = true;
-        wOverlay.innerHTML =
-            '<div class="modal" role="dialog" aria-modal="true" aria-labelledby="cloudModalTitle">'
-          + '<button class="modal-x" type="button" aria-label="Close">'
-          + '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>'
-          + '<h3 id="cloudModalTitle">Get ready for Duckle Cloud</h3>'
-          + '<p class="muted">Duckle Cloud is coming soon, with a free 90-day trial. Leave your email and we will tell you when it opens.</p>'
-          + '<form id="cloudForm" novalidate>'
-          + '<label>Your email<input type="email" name="email" placeholder="you@company.com" required></label>'
-          + '<div class="frow"><label>Your name<input type="text" name="name" placeholder="Jane Doe"></label>'
-          + '<label>Company<input type="text" name="company" placeholder="Optional"></label></div>'
-          + '<label>What would you run on it?<textarea name="notes" rows="3" placeholder="Optional: sources, volumes, schedules"></textarea></label>'
-          + '<input type="text" name="botcheck" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px">'
-          + '<button type="submit" class="btn btn-primary btn-pill">Join the early-access list</button>'
-          + '</form></div>';
-        document.body.appendChild(wOverlay);
-
-        var wModal = wOverlay.querySelector(".modal");
-        var wForm = wOverlay.querySelector("#cloudForm");
-
-        function cloudOpen(e) {
-            if (e) e.preventDefault();
-            wOverlay.hidden = false;
-            document.body.style.overflow = "hidden";
-            var first = wForm.querySelector("input[name=email]");
-            if (first) first.focus();
-        }
-        function cloudClose() { wOverlay.hidden = true; document.body.style.overflow = ""; }
-
-        cloudTriggers.forEach(function (b) { b.addEventListener("click", cloudOpen); });
-        wOverlay.querySelector(".modal-x").addEventListener("click", cloudClose);
-        wOverlay.addEventListener("click", function (e) { if (e.target === wOverlay) cloudClose(); });
-        document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !wOverlay.hidden) cloudClose(); });
-
-        wForm.addEventListener("submit", function (e) {
-            e.preventDefault();
-            if (!wForm.email.value || !wForm.email.checkValidity()) {
-                if (wForm.reportValidity) wForm.reportValidity();
-                return;
-            }
-            // On the list now, so the flying Duckle Cloud banner (motion.js) stops coming round.
-            try { localStorage.setItem("duckle-cloud-joined", "1"); } catch (err) {}
-            var subject = "Duckle Cloud: early access";
-            var mbody = "Hi Sourav,%0D%0A%0D%0APlease add me to the Duckle Cloud early-access list."
-                + "%0D%0A%0D%0AEmail: " + encodeURIComponent(wForm.email.value)
-                + (wForm.name.value.trim() ? "%0D%0AName: " + encodeURIComponent(wForm.name.value.trim()) : "")
-                + (wForm.company.value.trim() ? "%0D%0ACompany: " + encodeURIComponent(wForm.company.value.trim()) : "")
-                + (wForm.notes.value.trim() ? "%0D%0A%0D%0A" + encodeURIComponent(wForm.notes.value.trim()) : "");
-            var wMailto = "mailto:" + HOST + "?subject=" + encodeURIComponent(subject) + "&body=" + mbody;
-            deliverForm(wModal, wForm.querySelector("button[type=submit]"), {
-                subject: subject,
-                from_name: wForm.name.value.trim() || wForm.email.value,
-                name: wForm.name.value.trim(),
-                email: wForm.email.value,
-                company: wForm.company.value.trim(),
-                message: wForm.notes.value.trim(),
-                botcheck: wForm.botcheck && wForm.botcheck.value
-            }, wMailto, "Almost on the list",
-               "We will email you when Duckle Cloud opens and your free 90-day trial can start.", cloudClose,
-               "You are on the list");
         });
     }
 

@@ -112,8 +112,8 @@ html { -webkit-text-size-adjust: 100%; scroll-padding-top: calc(var(--nav-h) + 1
 html.cursor-on, html.cursor-on * { cursor: none !important; }
 html.cursor-on :is(input, textarea, select) { cursor: auto !important; }
 
-/* Now and then Duckle Cloud flies across under the nav, towing a banner that opens the
-   early-access form. motion.js decides when; this draws the flight. */
+/* Now and then a cloud with the Duckle mark flies across under the nav, towing a banner
+   that links to the latest release. motion.js decides when; this draws the flight. */
 .fly { position: fixed; left: 0; top: calc(var(--nav-h) - 10px); z-index: 50; width: max-content; pointer-events: none; will-change: transform; }
 .fly[hidden] { display: none; }
 .fly.go { animation: fly-across 16s linear forwards; }
@@ -217,8 +217,8 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2.4em 0; }
 .brand span { font-family: var(--display); font-weight: 900; font-stretch: var(--ds); font-size: 30px; line-height: 1; letter-spacing: -.01em; }
 .tab {
     position: absolute; top: 0; right: calc(var(--side) + 93px); z-index: 2; width: 120px; height: 139px;
-    display: flex; flex-direction: column; align-items: center; padding-top: 30px;
-    font-family: var(--display); font-weight: 900; font-stretch: var(--ds); font-size: 18px; line-height: 20px; text-transform: uppercase; letter-spacing: .01em;
+    display: flex; flex-direction: column; align-items: center; padding-top: 44px;
+    font-family: var(--display); font-weight: 900; font-stretch: var(--ds); font-size: 14px; line-height: 16px; text-transform: uppercase; letter-spacing: .01em;
     color: #fff; background: var(--red);
     clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80.6%, 0 100%);
     transform-origin: 50% 0; transition: background-color .3s, color .3s, opacity .25s;
@@ -765,7 +765,7 @@ button.pill-sm-w.copied::before { background: #fff; }
 .rl-dots button { width: 10px; height: 10px; padding: 0; border: 0; border-radius: 50%; background: #fff; opacity: .55; cursor: pointer; transition: opacity .2s; }
 .rl-dots button.on { width: 20px; height: 20px; border-radius: 0; opacity: 1; clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); }
 
-/* Duckle Cloud */
+/* Download Duckle */
 .cloud .wrap { display: flex; align-items: center; justify-content: space-between; gap: 40px; }
 .cloud-copy { flex: 0 1 860px; }
 .soon { display: inline-flex; align-items: center; gap: 12px; margin: 0 0 30px; font-size: 22px; line-height: 24px; text-transform: uppercase; color: #fff; }
@@ -858,7 +858,7 @@ button.pill-sm-w.copied::before { background: #fff; }
     .brand img { width: 26px; height: 26px; }
     .brand { gap: 7px; }
     .brand span { font-size: 20px; }
-    .tab { right: 72px; width: 71px; height: 84px; padding-top: 16px; font-size: 11px; line-height: 13px; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 81%, 0 100%); }
+    .tab { right: 72px; width: 71px; height: 84px; padding-top: 24px; font-size: 8.5px; line-height: 10px; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 81%, 0 100%); }
     .burger { right: 18px; top: 22px; width: 34px; height: 24px; }
     .burger i { width: 34px; height: 2.5px; }
     .burger i:nth-child(2) { top: 10.5px; }

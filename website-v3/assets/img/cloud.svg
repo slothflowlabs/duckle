@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 124 80" width="124" height="80">
-  <!-- Duckle Cloud: a sticker cloud carrying the 3D Duckle mark. It tows the sign-up banner across the site. -->
+  <!-- A sticker cloud carrying the 3D Duckle mark. It tows the Download banner across the site. -->
   <defs>
     <linearGradient id="a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffdcb2"/><stop offset="1" stop-color="#f6ba78"/></linearGradient>
     <linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffa064"/><stop offset="1" stop-color="#ea7e42"/></linearGradient>

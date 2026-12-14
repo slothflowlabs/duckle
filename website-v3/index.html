@@ -152,10 +152,10 @@
     },
     {
       "@type": "Question",
-      "name": "What is Duckle Cloud?",
+      "name": "How do I install Duckle?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Duckle Cloud is coming soon. Get ready for a free 90-day trial: join the early-access list on this page and we will tell you when it opens. Duckle itself is open source under MIT OR Apache-2.0 and runs on infrastructure you own without it."
+        "text": "Download it from the latest release on GitHub: one file for Windows, macOS or Linux, x64 or arm64, with no account and no sign-up. For the Python API, the headless runner and the MCP server, run pip install duckle."
       }
     },
     {
@@ -171,7 +171,7 @@
       "name": "Does Duckle need the cloud or a server?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "No. Duckle needs no account and no hosted service. Duckle is for every environment: run the same file on a server or VM you own, in Docker or Kubernetes, in your own AWS, Azure or Google Cloud account, in a CI job, on an air-gapped network or on a workstation. duckle-runner serve runs it headless on a schedule with a web console, roles and an audit trail, and there is no telemetry at either end. It reads from and writes to cloud systems whenever you want; it just never hands your data to somebody else's platform. Duckle Cloud is coming soon with a free 90-day trial; everything above works without it."
+        "text": "No. Duckle needs no account and no hosted service. Duckle is for every environment: run the same file on a server or VM you own, in Docker or Kubernetes, in your own AWS, Azure or Google Cloud account, in a CI job, on an air-gapped network or on a workstation. duckle-runner serve runs it headless on a schedule with a web console, roles and an audit trail, and there is no telemetry at either end. It reads from and writes to cloud systems whenever you want; it just never hands your data to somebody else's platform."
       }
     },
     {
@@ -289,7 +289,7 @@
 <header class="nav" id="nav">
   <div class="nav-inner">
     <a class="brand" href="index.html" aria-label="Duckle home"><img src="assets/img/duckle-mark.v4.svg" alt="" width="46" height="46" /><span>Duckle</span></a>
-    <a class="tab js-cloud" href="index.html#cloud" aria-label="Try Duckle Cloud free for 90 days"><span>Try</span><span>Cloud</span><span>Free</span></a>
+    <a class="tab" href="https://github.com/slothflowlabs/duckle/releases/latest" target="_blank" rel="noopener" aria-label="Download Duckle"><span>Download</span><span>Duckle</span></a>
     <button class="burger" id="menuBtn" type="button" aria-label="Open the menu" aria-controls="menu" aria-expanded="false"><i></i><i></i><i></i></button>
   </div>
 </header>
@@ -307,7 +307,7 @@
 <div class="fly" id="fly" aria-hidden="true" hidden>
   <div class="fly-in">
     <button class="fly-x" type="button" tabindex="-1" title="Stop the banner">&times;</button>
-    <a class="fly-go js-cloud" href="index.html#cloud" tabindex="-1"><span class="fly-banner">Duckle Cloud is coming <i>&#10033;</i> Sign up for a free 90-day trial <b>&rarr;</b></span><span class="fly-rope"></span><img class="fly-cloud" src="assets/img/cloud.svg" alt="" width="124" height="80" /></a>
+    <a class="fly-go" href="https://github.com/slothflowlabs/duckle/releases/latest" target="_blank" rel="noopener" tabindex="-1"><span class="fly-banner">Download Duckle <i>&#10033;</i> Open source pipelines for every machine <b>&rarr;</b></span><span class="fly-rope"></span><img class="fly-cloud" src="assets/img/cloud.svg" alt="" width="124" height="80" /></a>
   </div>
 </div>
 <!-- /v3:header -->
@@ -661,21 +661,20 @@
   </div>
 </section>
 
-<!-- 8. Duckle Cloud -->
-<section class="sec cloud" id="cloud" aria-labelledby="cloudTitle">
+<!-- 8. Download Duckle -->
+<section class="sec cloud" id="get-duckle" aria-labelledby="getDuckleTitle">
   <div class="wrap">
     <div class="cloud-copy">
-      <p class="soon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#spark" fill="currentColor"/></svg>Duckle Cloud is coming soon</p>
-      <h2 class="h-xl" id="cloudTitle" data-split><span class="k">90-day trial</span><br />to test<br />the cloud</h2>
-      <p class="cloud-p">Get ready for a free 90-day trial of Duckle Cloud. Join the early-access list and we will tell you when it opens.</p>
+      <p class="soon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#spark" fill="currentColor"/></svg>Open source pipelines for every machine</p>
+      <h2 class="h-xl" id="getDuckleTitle" data-split><span class="k">Download</span><br />Duckle</h2>
+      <p class="cloud-p">One file for Windows, macOS or Linux, x64 or arm64, with no account and no sign-up.</p>
       <div class="cta2 left">
-        <a class="pill-btn pill-lg js-cloud" href="#cloud">Get early access<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
-        <a class="pill-btn pill-lg pill-line" href="https://github.com/slothflowlabs/duckle/releases/latest" target="_blank" rel="noopener">Download Duckle</a>
+        <a class="pill-btn pill-lg" href="https://github.com/slothflowlabs/duckle/releases/latest" target="_blank" rel="noopener">Download Duckle<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
       </div>
     </div>
     <div class="cloud-obj" aria-hidden="true">
       <span class="obj o-big"><svg viewBox="0 0 64 64"><use href="#mark3d"/></svg></span>
-      <span class="sticker">Free for 90 days</span>
+      <span class="sticker">Free to use</span>
     </div>
   </div>
 </section>
@@ -690,8 +689,8 @@
         <div class="fq-a"><p>Yes. Duckle is open source under MIT or Apache-2.0. There is no per-row, per-connector, or per-seat billing.</p></div>
       </details>
       <details class="fq" data-rv>
-        <summary><span class="fq-q" aria-hidden="true">?</span><h3>What is Duckle Cloud?</h3><span class="fq-p" aria-hidden="true"></span></summary>
-        <div class="fq-a"><p>Duckle Cloud is coming soon. Get ready for a free 90-day trial: join the early-access list on this page and we will tell you when it opens. Duckle itself is open source under MIT OR Apache-2.0 and runs on infrastructure you own without it.</p></div>
+        <summary><span class="fq-q" aria-hidden="true">?</span><h3>How do I install Duckle?</h3><span class="fq-p" aria-hidden="true"></span></summary>
+        <div class="fq-a"><p>Download it from the latest release on GitHub: one file for Windows, macOS or Linux, x64 or arm64, with no account and no sign-up. For the Python API, the headless runner and the MCP server, run pip install duckle.</p></div>
       </details>
       <details class="fq" data-rv>
         <summary><span class="fq-q" aria-hidden="true">?</span><h3>What engine does Duckle run on?</h3><span class="fq-p" aria-hidden="true"></span></summary>
@@ -699,7 +698,7 @@
       </details>
       <details class="fq" data-rv>
         <summary><span class="fq-q" aria-hidden="true">?</span><h3>Does Duckle need the cloud or a server?</h3><span class="fq-p" aria-hidden="true"></span></summary>
-        <div class="fq-a"><p>No. Duckle needs no account and no hosted service. Duckle is for every environment: run the same file on a server or VM you own, in Docker or Kubernetes, in your own AWS, Azure or Google Cloud account, in a CI job, on an air-gapped network or on a workstation. duckle-runner serve runs it headless on a schedule with a web console, roles and an audit trail, and there is no telemetry at either end. It reads from and writes to cloud systems whenever you want; it just never hands your data to somebody else's platform. Duckle Cloud is coming soon with a free 90-day trial; everything above works without it.</p></div>
+        <div class="fq-a"><p>No. Duckle needs no account and no hosted service. Duckle is for every environment: run the same file on a server or VM you own, in Docker or Kubernetes, in your own AWS, Azure or Google Cloud account, in a CI job, on an air-gapped network or on a workstation. duckle-runner serve runs it headless on a schedule with a web console, roles and an audit trail, and there is no telemetry at either end. It reads from and writes to cloud systems whenever you want; it just never hands your data to somebody else's platform.</p></div>
       </details>
       <details class="fq" data-rv>
         <summary><span class="fq-q" aria-hidden="true">?</span><h3>How many components does Duckle have?</h3><span class="fq-p" aria-hidden="true"></span></summary>

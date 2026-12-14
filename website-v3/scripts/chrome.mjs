@@ -1,5 +1,5 @@
-// The chrome every page shares: head block, header (nav, hanging tab, menu), the Duckle
-// Cloud band, footer and scripts. build-pages.mjs writes it into the hand-written pages
+// The chrome every page shares: head block, header (nav, hanging tab, menu), the Download
+// band, footer and scripts. build-pages.mjs writes it into the hand-written pages
 // between <!-- v3:NAME --> markers, and build-connectors.mjs builds the generated pages
 // with it. Change the nav here, run both, and every page follows.
 //
@@ -36,7 +36,7 @@ export function head(p) {
 <!-- /v3:head -->`;
 }
 
-// The nav is a bar with the logo, a tab hanging from it that asks people onto Duckle Cloud,
+// The nav is a bar with the logo, a tab hanging from it that offers the download,
 // and a menu button. It takes the colour of the section under it (motion.js).
 export function header(p) {
     const big = [['Home', `${p}index.html`], ['Use cases', `${p}use-cases.html`], ['Connectors', `${p}connectors/index.html`],
@@ -51,7 +51,7 @@ export function header(p) {
 <header class="nav" id="nav">
   <div class="nav-inner">
     <a class="brand" href="${p}index.html" aria-label="Duckle home"><img src="${p}assets/img/duckle-mark.v4.svg" alt="" width="46" height="46" /><span>Duckle</span></a>
-    <a class="tab js-cloud" href="${p}index.html#cloud" aria-label="Try Duckle Cloud free for 90 days"><span>Try</span><span>Cloud</span><span>Free</span></a>
+    <a class="tab" href="${GH}/releases/latest" ${ext} aria-label="Download Duckle"><span>Download</span><span>Duckle</span></a>
     <button class="burger" id="menuBtn" type="button" aria-label="Open the menu" aria-controls="menu" aria-expanded="false"><i></i><i></i><i></i></button>
   </div>
 </header>
@@ -64,13 +64,13 @@ export function header(p) {
 <div class="fly" id="fly" aria-hidden="true" hidden>
   <div class="fly-in">
     <button class="fly-x" type="button" tabindex="-1" title="Stop the banner">&times;</button>
-    <a class="fly-go js-cloud" href="${p}index.html#cloud" tabindex="-1"><span class="fly-banner">Duckle Cloud is coming <i>&#10033;</i> Sign up for a free 90-day trial <b>&rarr;</b></span><span class="fly-rope"></span><img class="fly-cloud" src="${p}assets/img/cloud.svg" alt="" width="124" height="80" /></a>
+    <a class="fly-go" href="${GH}/releases/latest" ${ext} tabindex="-1"><span class="fly-banner">Download Duckle <i>&#10033;</i> Open source pipelines for every machine <b>&rarr;</b></span><span class="fly-rope"></span><img class="fly-cloud" src="${p}assets/img/cloud.svg" alt="" width="124" height="80" /></a>
   </div>
 </div>
 <!-- /v3:header -->`;
 }
 
-// Every page but the home page (which has its own Duckle Cloud section) closes on the red
+// Every page but the home page (which has its own Download section) closes on the red
 // call-out, then the footer: links, four cards and the wordmark cropped by the page's edge.
 export function footer(p, { closing = true } = {}) {
     const list = links => `<ul class="ft-list">${links.map(([t, u, a]) => `<li><a href="${u}"${a ? ' ' + a : ''}>${ICON.arrow}${t}</a></li>`).join('')}</ul>`;
@@ -79,10 +79,10 @@ export function footer(p, { closing = true } = {}) {
     const band = !closing ? '' : `<section class="sec cta-sec" aria-labelledby="closingLine">
   <div class="wrap">
     <div class="cta-box" data-rv>
-      <p class="cta-h" id="closingLine"><span>Duckle Cloud</span> <span>is coming.</span> <span class="k">Get ready.</span></p>
+      <p class="cta-h" id="closingLine"><span>Download</span> <span>Duckle.</span> <span class="k">Open source.</span></p>
       <div class="cta-r">
-        <p>Get ready for a free 90-day trial. Join the early-access list and we will tell you when it opens.</p>
-        <a class="pill-btn pill-sm js-cloud" href="${p}index.html#cloud">Get early access ${ICON.arrow}</a>
+        <p>Pipelines for every machine: one file for Windows, macOS or Linux, x64 or arm64, with no account and no sign-up.</p>
+        <a class="pill-btn pill-sm" href="${GH}/releases/latest" ${ext}>Download ${svg('<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>', ' class="i"')}</a>
       </div>
       <img class="cta-obj" src="${p}assets/img/duckle-mark.v4.svg" alt="" width="190" height="190" />
     </div>

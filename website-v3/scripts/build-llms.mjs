@@ -76,8 +76,7 @@ const keyFacts = () => `## Key facts
 - Authoring: the visual canvas, the Python API (\`pip install duckle\`), SQL, or plain English via the built-in assistant. The canvas, the Python API and the assistant all produce the same pipeline JSON and the same SQL.
 - Migration: imports Talend Open Studio jobs (\`.item\` files), one at a time from the editor or a whole repository with \`duckle-runner import <dir>\`. Mapper (tMap) expressions translate to SQL where they have one faithful reading, child jobs, joblets and loops keep their structure, and a report lists what still needs a person.
 - dbt: runs dbt on DuckDB with a GUI, using a fast build engine by default and dbt-core as a fallback.
-- AI: an on-device assistant (Qwen via llama.cpp) generates pipelines from plain English with no API key. An MCP server lets AI agents list components and build, validate and run pipelines: \`uvx duckle mcp\` for Claude Code, GitHub Copilot and other local clients, or HTTPS at \`/api/mcp\` on a Duckle server for Microsoft Copilot Studio and Microsoft 365 Copilot.
-- Duckle Cloud, a hosted option, is coming soon with a free 90-day trial; the early-access list is at https://duckle.org/#cloud.`
+- AI: an on-device assistant (Qwen via llama.cpp) generates pipelines from plain English with no API key. An MCP server lets AI agents list components and build, validate and run pipelines: \`uvx duckle mcp\` for Claude Code, GitHub Copilot and other local clients, or HTTPS at \`/api/mcp\` on a Duckle server for Microsoft Copilot Studio and Microsoft 365 Copilot.`
 
 const INSTALL = `## Install
 
