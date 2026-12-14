@@ -15573,6 +15573,10 @@ impl DuckdbEngine {
                     config.encryption(tiberius::EncryptionLevel::NotSupported);
                 }
                 let mut client = tds_connect(config, CONNECT_TIMEOUT).await?;
+                let declared = match spec.declared_types {
+                    true => Some(crate::sqlserver_cdc::declared_columns(&mut client, &spec.query).await?),
+                    false => None,
+                };
                 let mut stream = client
                     .query(&spec.query, &[])
                     .await
@@ -15609,9 +15613,24 @@ impl DuckdbEngine {
                         .map_err(|e| format!("write row: {}", e))?;
                     count += 1;
                 }
-                writer
-                    .finalize_into_table(bin, db, &spec.node_id)
-                    .map_err(|e| format!("finalize: {}", e))?;
+                match &declared {
+                    // Every column read as text, then cast as change data
+                    // capture's rows are: the same value reads the same.
+                    Some(columns) => {
+                        let names: Vec<String> =
+                            columns.iter().map(|(n, _)| format!("'{}': 'VARCHAR'", n.replace('\'', "''"))).collect();
+                        let select: Vec<String> = columns
+                            .iter()
+                            .map(|(n, ty)| {
+                                let q = plan::quote_ident(n);
+                                format!("{} AS {q}", crate::sqlserver_cdc::cdc_column(ty).replace("{c}", &q))
+                            })
+                            .collect();
+                        writer.finalize_typed(bin, db, &spec.node_id, &names.join(", "), &select.join(", ")).map(|_| ())
+                    }
+                    None => writer.finalize_into_table(bin, db, &spec.node_id),
+                }
+                .map_err(|e| format!("finalize: {}", e))?;
                 Ok::<(usize, Vec<(String, &'static str)>), String>((count, typed))
             })
             .map_err(|e| EngineError::Query(format!("sqlserver source: {}", e)))?;
@@ -15620,7 +15639,7 @@ impl DuckdbEngine {
         // one guessed from their text, which a guess got wrong (#362). CAST,
         // not TRY_CAST: the text is written above in the one shape each type
         // parses, so a value that fails is a bug to see, not a NULL to hide.
-        if count > 0 && !typed.is_empty() {
+        if count > 0 && !typed.is_empty() && !spec.declared_types {
             let replace = typed
                 .iter()
                 .map(|(name, ty)| {

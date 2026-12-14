@@ -151,7 +151,7 @@ pub(crate) const TARGETS: &[TargetKind] = &[
 ];
 
 /// The sources with a change reader.
-pub const SOURCES: &[&str] = &["src.postgres", "src.mysql"];
+pub const SOURCES: &[&str] = &["src.postgres", "src.mysql", "src.sqlserver"];
 
 pub(crate) fn target_kind(component: &str) -> Option<&'static TargetKind> {
     TARGETS.iter().find(|k| k.component == component)
@@ -197,6 +197,18 @@ impl Task {
     /// is PostgreSQL, read through a slot.
     pub(crate) fn mysql_source(&self) -> bool {
         self.source.component_id == "src.mysql"
+    }
+
+    /// Whether the source is SQL Server, read from the change tables its
+    /// change data capture fills.
+    pub(crate) fn sqlserver_source(&self) -> bool {
+        self.source.component_id == "src.sqlserver"
+    }
+
+    /// Whether the source is PostgreSQL: the one read through a slot and a
+    /// publication made at the source, which reset and remove drop.
+    pub(crate) fn postgres_source(&self) -> bool {
+        !self.mysql_source() && !self.sqlserver_source()
     }
 
     pub fn tables(&self) -> Vec<TableName> {
@@ -302,6 +314,10 @@ pub fn validate(task: &Task) -> Vec<Issue> {
             Some(_) if task.mysql_source() && !t.contains('.') => {
                 err(&format!("source.tables[{i}]"), format!("'{}' needs its database: write it as database.table", t.trim()))
             }
+            Some(_) if task.sqlserver_source() && !t.contains('.') => err(
+                &format!("source.tables[{i}]"),
+                format!("'{0}' needs its schema: write it as schema.table, such as dbo.{0}", t.trim()),
+            ),
             Some(name) => {
                 if !seen.insert(name.clone()) {
                     err(&format!("source.tables[{i}]"), format!("{name} is listed twice"));
@@ -310,13 +326,17 @@ pub fn validate(task: &Task) -> Vec<Issue> {
         }
     }
     let slot = task.slot();
-    if task.mysql_source() {
+    if !task.postgres_source() {
+        let read = match task.mysql_source() {
+            true => "a MySQL source is read from its binary log",
+            false => "a SQL Server source is read from its change data capture tables",
+        };
         for (field, set) in [("slotName", &task.source.slot_name), ("publication", &task.source.publication)] {
             if set.as_deref().is_some_and(|s| !s.trim().is_empty()) {
                 warnings.push(Issue {
                     severity: Severity::Warning,
                     field: format!("source.{field}"),
-                    message: "a MySQL source is read from its binary log, with no slot or publication; this is not used".into(),
+                    message: format!("{read}, with no slot or publication; this is not used"),
                 });
             }
         }
@@ -327,7 +347,7 @@ pub fn validate(task: &Task) -> Vec<Issue> {
         );
     }
     let publication = task.publication();
-    if !task.mysql_source() && !valid_pg_name(&publication) {
+    if task.postgres_source() && !valid_pg_name(&publication) {
         err(
             "source.publication",
             format!("publication '{publication}' must be 1-63 lowercase letters, digits or underscores"),
@@ -608,6 +628,26 @@ mod tests {
         let fields: Vec<String> = errors(&validate(&t)).iter().map(|i| i.field.clone()).collect();
         assert!(fields.contains(&"source.tables[2]".to_string()), "{fields:?}");
         assert!(fields.contains(&"name".to_string()), "{fields:?}");
+    }
+
+    /// A bare name means public.t to PostgreSQL alone: a MySQL table needs its
+    /// database and a SQL Server table its schema, or the task would look for
+    /// a table that is not there. Neither source has a slot to name.
+    #[test]
+    fn a_table_outside_postgresql_names_where_it_lives() {
+        for (source, said) in [
+            ("src.mysql", "'customers' needs its database"),
+            ("src.sqlserver", "'customers' needs its schema: write it as schema.table, such as dbo.customers"),
+        ] {
+            let mut t = task();
+            t.source.component_id = source.into();
+            t.source.slot_name = Some("mine".into());
+            let issues = validate(&t);
+            let bare = errors(&issues).iter().find(|i| i.field == "source.tables[1]").map(|i| i.message.clone());
+            assert!(bare.is_some_and(|m| m.contains(said)), "{source}: {issues:?}");
+            assert!(!errors(&issues).iter().any(|i| i.field == "source.tables[0]"), "{source}: {issues:?}");
+            assert!(issues.iter().any(|i| i.field == "source.slotName" && i.severity == Severity::Warning), "{source}: {issues:?}");
+        }
     }
 
     /// A sink without schemas would put sales.orders and archive.orders into

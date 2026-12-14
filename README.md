@@ -2402,9 +2402,10 @@ MySQL's `--ssl-mode`, preferred by default.
 ### Duckle Replication: tables kept in step across databases and regions (`replicate`)
 
 A replication task keeps tables in other databases, in another region or on
-another engine, in step with a PostgreSQL or MySQL source, change by change. It
-reads the source's change log once, through one replication slot on PostgreSQL
-or as a replica reads the binary log on MySQL, stores each batch
+another engine, in step with a PostgreSQL, MySQL or SQL Server source, change
+by change. It reads the source's change log once, through one replication slot
+on PostgreSQL, as a replica reads the binary log on MySQL, or from the change
+tables SQL Server's change data capture fills, stores each batch
 of changes in the workspace, and applies every insert, update, delete and
 truncate to each target in commit order. Open it from **Home > Operate >
 Replication** in the desktop app or in `duckle serve`'s web editor, from the
@@ -2441,13 +2442,13 @@ and copies everything afresh, `remove --yes` drops the slot and the publication
 so the source stops keeping log for the task, and `events` lists what happened
 and who asked for it. `--json` prints any of them for a script.
 
-**First a copy, then the changes.** The slot is made (on MySQL, the place in
-the binary log is fixed) before a table is first copied, and no table is copied
-until it is, so a change made during the copy is applied after it, by key. A
-*mirror* target (the default) holds the same rows as the source: an insert or
-update lands by primary key, a delete removes the row, a key change moves it,
-and a truncate empties the table. A *history* target keeps every change as a
-row of its own, with `_duckle_op`, `_duckle_lsn`, `_duckle_xid` and
+**First a copy, then the changes.** The slot is made (on MySQL and SQL Server,
+the place in the log is fixed) before a table is first copied, and no table is
+copied until it is, so a change made during the copy is applied after it, by
+key. A *mirror* target (the default) holds the same rows as the source: an
+insert or update lands by primary key, a delete removes the row, a key change
+moves it, and a truncate empties the table. A *history* target keeps every
+change as a row of its own, with `_duckle_op`, `_duckle_lsn`, `_duckle_xid` and
 `_duckle_commit_ts`, and deletes nothing; `ORDER BY _duckle_batch, _duckle_seq`
 reads it in commit order, the first copy being batch 0. `initialLoad` is
 `overwrite` (the default), `truncate` to keep the target's own table
@@ -2489,6 +2490,28 @@ needs the log to name its columns (`binlog_row_metadata` `FULL`); under
 `MINIMAL`, MySQL's default, the task stops rather than risk a value landing in
 the wrong column, and says to set it to `FULL` and `reset`.
 
+**A SQL Server source.** Name `src.sqlserver` as the source and its tables as
+`schema.table` (`dbo.orders`). Change data capture must be on for the database
+(`sys.sp_cdc_enable_db`) and for each table (`sys.sp_cdc_enable_table`), and
+SQL Server Agent must run its capture job (Azure SQL Database runs it by
+itself); `validate` names the statement for whatever is missing. The user needs
+to read the tables and the `cdc` schema, as `db_owner` can. Nothing is made at
+the source: the task keeps its own place, an LSN, and SQL Server's cleanup job
+removes captured changes after its retention (three days by default) whether
+the task has read them or not, so a task stopped for longer is refused, not
+carried on with changes missing, and `reset` copies afresh. A mirror needs a
+primary key, or a unique key of `NOT NULL` columns. A row reads the same
+whether it came with the first copy or from the change tables afterwards. Only
+the columns a capture instance records are replicated: a column added at the
+source is replicated once a second capture instance is made for the table
+(`@capture_instance`). The task moves to it where it starts, adds the column to
+a PostgreSQL target, and says to `reload` the table for the values written
+before. Drop the old instance once the task has read past the new one's start:
+dropped sooner, it takes changes the task has not read with it, and the task
+refuses to carry on until `reset`. SQL Server refuses `TRUNCATE` on a captured
+table, and `geometry`, `geography`, `hierarchyid` and `sql_variant` columns are
+not replicated.
+
 **Running it.** `start` runs a task in a process of its own, so it keeps going
 after the window that started it closes. Under `duckle serve`, a task that was
 started and whose process is gone, after a restart of the machine or a crash,
@@ -2496,12 +2519,12 @@ is started again within 30 seconds, and one that cannot be started is tried
 less and less often, up to every 15 minutes; a stopped task stays stopped. A definition
 edited while the task runs is picked up between batches. Status reports each
 target's backlog and how far behind it is, and how much log the source holds
-for the task (on MySQL, how much it has not read yet), with a warning past
-`maxLagMb` (4096).
+for the task (on MySQL and SQL Server, how much it has not read yet), with a
+warning past `maxLagMb` (4096).
 
-**Sources and targets.** PostgreSQL and MySQL sources, and PostgreSQL, MySQL,
-SQL Server, DuckDB and SQLite targets, each run against a real database by the
-test suite, and each counted by `compare`. Oracle,
+**Sources and targets.** PostgreSQL, MySQL and SQL Server sources, and
+PostgreSQL, MySQL, SQL Server, DuckDB and SQLite targets, each run against a
+real database by the test suite, and each counted by `compare`. Oracle,
 Snowflake and Databricks go through the same sinks but have not yet been run
 against a live server, and `compare` cannot count them yet.
 

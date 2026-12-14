@@ -284,8 +284,9 @@ export default function ReplicationModal({ workspacePath, draft, focus, onClose 
                         <>
                             <div className="repl-edit-title">{editing.title}</div>
                             <p className="plans-intro">
-                                The source is <code>src.postgres</code> (tables as <code>schema.table</code>) or{' '}
-                                <code>src.mysql</code> (tables as <code>database.table</code>). Put credentials in a
+                                The source is <code>src.postgres</code> or <code>src.sqlserver</code> (tables as{' '}
+                                <code>schema.table</code>), or <code>src.mysql</code> (tables as{' '}
+                                <code>database.table</code>). Put credentials in a
                                 saved connection (<code>connectionRef</code>) or <code>{'${ENV:NAME}'}</code>. A secret
                                 shown as <code>***</code> keeps its saved value. A running task picks the change up
                                 between batches.
@@ -341,8 +342,8 @@ export default function ReplicationModal({ workspacePath, draft, focus, onClose 
                                 <div className="schedule-empty">
                                     <b>No replication tasks yet.</b>
                                     <div>
-                                        A task names a PostgreSQL or MySQL source, its tables, and the databases to
-                                        keep in step with them.
+                                        A task names a PostgreSQL, MySQL or SQL Server source, its tables, and the
+                                        databases to keep in step with them.
                                     </div>
                                 </div>
                             ) : (

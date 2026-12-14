@@ -1,6 +1,6 @@
 //! `duckle-runner replicate ...` - Duckle Replication from the command line:
-//! keep tables in other databases in step with a PostgreSQL or MySQL database
-//! by reading its change log. Every other surface (the web console, MCP tools,
+//! keep tables in other databases in step with a PostgreSQL, MySQL or SQL
+//! Server database by reading its change log. Every other surface (the web console, MCP tools,
 //! the desktop app) reads and writes the same files, and starts a task by
 //! running `replicate run` in a process of its own.
 
@@ -45,7 +45,9 @@ fn usage() -> ExitCode {
          \x20 }}\n\
          \n\
          A MySQL source is \"componentId\": \"src.mysql\", its tables written database.table; the\n\
-         server must log rows (binlog_format ROW, binlog_row_image FULL, as MySQL 8 does by default)."
+         server must log rows (binlog_format ROW, binlog_row_image FULL, as MySQL 8 does by default).\n\
+         A SQL Server source is \"componentId\": \"src.sqlserver\", its tables written schema.table\n\
+         (dbo.orders), with change data capture on for the database and each table."
     );
     ExitCode::from(2)
 }

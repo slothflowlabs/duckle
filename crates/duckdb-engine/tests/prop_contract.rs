@@ -404,6 +404,12 @@ mod plan_arms {
                  description",
             ),
 
+            // Set by Duckle itself, never by a person.
+            ("src.sqlserver", "declaredTypes") => Some(
+                "set only by a replication task's first copy, so a copied row is typed as its \
+                 captured changes are (replication/apply.rs:73, mod.rs:6988)",
+            ),
+
             // Rendered by PropertiesPanel itself rather than by a manifest
             // section, so it is reachable in the editor and invisible to a
             // check that reads manifests.

@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Seconds from the Unix epoch to PostgreSQL's, which stored commit times count from.
-const PG_EPOCH_SECS: i64 = 946_684_800;
+pub(super) const PG_EPOCH_SECS: i64 = 946_684_800;
 
 /// How to reach the server: the fields a `src.mysql` node takes, or its raw
 /// `connString`, which wins where it says something, as it does for the copy.
@@ -436,7 +436,7 @@ fn logged_columns(tme: &TableMapEvent<'_>, name: &TableName, now: Option<&Vec<Co
 }
 
 /// A change read from the log, held until its transaction ends.
-enum Change {
+pub(super) enum Change {
     Row { table: TableName, op: Op, columns: Arc<Vec<String>>, before: Option<Vec<JsonValue>>, after: Option<Vec<JsonValue>> },
     Truncate(TableName),
 }
@@ -450,17 +450,17 @@ impl Change {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Op {
+pub(super) enum Op {
     Insert,
     Update,
     Delete,
 }
 
 /// Where and when a transaction committed.
-struct Commit<'a> {
-    lsn: &'a str,
-    xid: u64,
-    micros: i64,
+pub(super) struct Commit<'a> {
+    pub lsn: &'a str,
+    pub xid: u64,
+    pub micros: i64,
 }
 
 /// Store one transaction's changes in `out`, in order, the way the
@@ -468,7 +468,7 @@ struct Commit<'a> {
 /// becomes a delete of the old key followed by the new row, as an upsert of
 /// the new row alone would leave the old one behind. Returns how many it
 /// stored.
-fn commit(
+pub(super) fn commit(
     out: &mut Decoded,
     seq: &mut u64,
     batch: u64,
@@ -598,7 +598,7 @@ fn json_text(v: &JsonValue) -> String {
 
 /// Run `work` on a thread and runtime of its own, so it can be called from
 /// anywhere: a plain thread, a blocking task, or inside another runtime.
-fn on_own_runtime<T: Send>(work: impl std::future::Future<Output = Result<T, String>> + Send) -> Result<T, String> {
+pub(super) fn on_own_runtime<T: Send>(work: impl std::future::Future<Output = Result<T, String>> + Send) -> Result<T, String> {
     std::thread::scope(|s| {
         s.spawn(|| {
             tokio::runtime::Builder::new_current_thread()
@@ -608,7 +608,7 @@ fn on_own_runtime<T: Send>(work: impl std::future::Future<Output = Result<T, Str
                 .block_on(work)
         })
         .join()
-        .map_err(|_| "the MySQL reader stopped unexpectedly".to_string())?
+        .map_err(|_| "the change reader stopped unexpectedly".to_string())?
     })
 }
 

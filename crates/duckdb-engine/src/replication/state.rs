@@ -86,6 +86,9 @@ pub struct CaptureState {
     pub lag_bytes: u64,
     #[serde(default)]
     pub tables: BTreeMap<String, TableShape>,
+    /// The capture instance each SQL Server table is read from.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub instances: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
 }

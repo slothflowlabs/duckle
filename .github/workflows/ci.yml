@@ -414,7 +414,7 @@ jobs:
           docker restart "$id"
           for i in $(seq 1 30); do docker exec "$id" pg_isready -U postgres && break; sleep 2; done
           docker exec "$id" psql -U postgres -tAc "SHOW wal_level" | grep -qx logical
-      - name: Run CDC and replication tests, from PostgreSQL and from MySQL
+      - name: Run CDC and replication tests, from PostgreSQL, MySQL and SQL Server
         env:
           DUCKLE_PG_HOST: localhost
           DUCKLE_PG_PORT: '5432'
@@ -429,7 +429,7 @@ jobs:
           DUCKLE_MSSQL_HOST: 127.0.0.1
           DUCKLE_MSSQL_PORT: '1433'
           DUCKLE_MSSQL_PASS: 'Duckle!Passw0rd'
-        run: cargo test -p duckle-duckdb-engine --test postgres_cdc --test replication --test replication_mysql
+        run: cargo test -p duckle-duckdb-engine --test postgres_cdc --test replication --test replication_mysql --test replication_sqlserver
 
   # Live Iceberg REST catalog tests: the catalog the Iceberg project itself
   # tests against, with its warehouse on MinIO. Started with docker run rather

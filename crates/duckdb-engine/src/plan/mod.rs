@@ -6985,6 +6985,7 @@ fn build_stage(
             query,
             trust_cert: props.get("trustCert").and_then(|v| v.as_bool()).unwrap_or(false),
             encrypt: props.get("encrypt").and_then(|v| v.as_bool()).unwrap_or(true),
+            declared_types: props.get("declaredTypes").and_then(|v| v.as_bool()).unwrap_or(false),
         });
         (String::new(), StageKind::View, None)
     } else if component_id == "src.ducklake.maintain" {

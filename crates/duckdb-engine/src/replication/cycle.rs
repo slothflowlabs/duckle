@@ -14,6 +14,7 @@
 use super::apply;
 use super::mysql;
 use super::pg::{self, Source};
+use super::sqlserver;
 use super::state::{self, now_rfc3339, Desired, TablePhase, TableProgress, TableShape};
 use super::store::{self, Manifest};
 use super::task::{self, InitialLoad, Mode, TableName, Task, TargetSpec};
@@ -175,6 +176,9 @@ impl Replicator {
         if self.task.mysql_source() {
             return self.prepare_mysql();
         }
+        if self.task.sqlserver_source() {
+            return self.prepare_sqlserver();
+        }
         let source = self.source()?;
         let server = source.server()?;
         if server.wal_level != "logical" {
@@ -289,6 +293,62 @@ impl Replicator {
         Ok(())
     }
 
+    /// Check a SQL Server source and fix where its changes are read from, once
+    /// per definition. Nothing is made at the source: change data capture
+    /// fills its change tables whether anyone reads them or not.
+    fn prepare_sqlserver(&mut self) -> Result<(), String> {
+        let source = sqlserver::Source::new(&self.task.source.properties)?;
+        let server = source.server()?;
+        let problems = server.problems();
+        if !problems.is_empty() {
+            return Err(problems.join("; "));
+        }
+        let names = self.task.tables();
+        let infos = source.tables(&names)?;
+        let missing: Vec<String> =
+            names.iter().filter(|n| !infos.iter().any(|i| &i.name == *n)).map(|n| n.to_string()).collect();
+        if !missing.is_empty() {
+            return Err(format!("not found at the source (or not visible to this user): {}", missing.join(", ")));
+        }
+        let needs_key = self.task.targets.iter().any(|t| t.mode == Mode::Mirror);
+        let problems: Vec<String> = infos.iter().flat_map(|i| sqlserver::table_problems(i, needs_key)).collect();
+        if !problems.is_empty() {
+            return Err(problems.join("; "));
+        }
+        for w in server.warnings().into_iter().chain(infos.iter().flat_map(sqlserver::table_warnings)) {
+            self.event("warning", &w);
+        }
+        let mut cap = self.reconciled_capture()?;
+        let from = match cap.end_lsn.clone() {
+            Some(at) => at,
+            None => {
+                // Read from here on. Every first copy is taken after this
+                // point, and what changed since is applied after the copy.
+                let at = source.start(&infos)?;
+                self.event("source", &format!("reading change data capture from {at}"));
+                cap.end_lsn = Some(at.clone());
+                cap.slot_created_lsn = Some(at.clone());
+                at
+            }
+        };
+        for i in &infos {
+            let key = i.name.to_string();
+            let current = cap.instances.get(&key).cloned();
+            // Refused here when changes since are gone, before any copy.
+            sqlserver::plan(&i.name, current.as_deref(), &i.instances, &from, &from)?;
+            match sqlserver::reading_at(current.as_deref(), &i.instances, &from) {
+                Some(now) => cap.instances.insert(key, now),
+                None => cap.instances.remove(&key),
+            };
+        }
+        self.shapes = infos.iter().map(|i| (i.name.clone(), i.shape())).collect();
+        cap.tables = infos.iter().map(|i| (i.name.to_string(), i.shape())).collect();
+        cap.updated_at = Some(now_rfc3339());
+        state::write_capture(&self.workspace, &self.name, &cap)?;
+        self.prepared = true;
+        Ok(())
+    }
+
     /// The capture state, caught up with the store: a batch stored by a pass
     /// that died before saving its state is still a batch that exists.
     fn reconciled_capture(&self) -> Result<state::CaptureState, String> {
@@ -311,6 +371,9 @@ impl Replicator {
         }
         if self.task.mysql_source() {
             return self.capture_mysql();
+        }
+        if self.task.sqlserver_source() {
+            return self.capture_sqlserver();
         }
         let source = self.source()?;
         let mut cap = self.reconciled_capture()?;
@@ -387,6 +450,39 @@ impl Replicator {
         Ok(stored)
     }
 
+    /// Read and store what changed at a SQL Server source, from where the last
+    /// stored batch ended. SQL Server keeps no place for the task either.
+    fn capture_sqlserver(&mut self) -> Result<Option<Manifest>, String> {
+        let source = sqlserver::Source::new(&self.task.source.properties)?;
+        let mut cap = self.reconciled_capture()?;
+        let from = cap.end_lsn.clone().ok_or("the task has no place in the source's change data capture yet")?;
+        let seq = cap.last_seq + 1;
+        let read = source.read(seq, &from, self.task.options.max_batch_changes, &self.shapes, &cap.instances)?;
+        for note in &read.notes {
+            self.event("source", note);
+        }
+        if has_new_columns(&read.decoded, &self.shapes) {
+            self.shapes = source.tables(&self.task.tables())?.iter().map(|i| (i.name.clone(), i.shape())).collect();
+            cap.tables = self.shapes.iter().map(|(n, s)| (n.to_string(), s.clone())).collect();
+        }
+        let mut stored = None;
+        if read.decoded.tables.values().any(|t| !t.rows.is_empty()) {
+            let cast = sqlserver::typed;
+            let m = store::write(&self.engine, &self.workspace, &self.name, seq, &read.decoded, &self.shapes, &cast)?;
+            cap.last_seq = seq;
+            cap.end_lsn = Some(m.end_lsn.clone());
+            cap.last_commit_ts = m.last_commit_ts.clone();
+            stored = Some(m);
+        } else if let Some(end) = read.decoded.end_lsn {
+            cap.end_lsn = Some(end);
+        }
+        cap.instances = read.reading;
+        cap.lag_bytes = read.left;
+        cap.updated_at = Some(now_rfc3339());
+        state::write_capture(&self.workspace, &self.name, &cap)?;
+        Ok(stored)
+    }
+
     /// Turn reload requests into tables waiting for a fresh copy, and clear
     /// them from the control file.
     fn take_reloads(&self) -> Result<(), String> {
@@ -413,8 +509,8 @@ impl Replicator {
     }
 
     /// Copy one table to a target and give it the key its upsert needs.
-    fn load(&self, target: &TargetSpec, table: &TableName, key: &[String]) -> Result<Option<u64>, String> {
-        let doc = apply::load_doc(&self.task, target, table)?;
+    fn load(&self, target: &TargetSpec, table: &TableName, key: &[String], columns: &[(String, String)]) -> Result<Option<u64>, String> {
+        let doc = apply::load_doc(&self.task, target, table, columns)?;
         let run = format!("replication-{}-{}-load", self.name, target.name);
         let result = self.engine.execute_pipeline_named(&doc, &run);
         if result.status != "ok" {
@@ -473,7 +569,7 @@ impl Replicator {
                 continue;
             }
             self.beat("loading", Some(format!("copying {t} to {}", target.name)), None);
-            let rows = self.load(target, &name, &shape.key)?;
+            let rows = self.load(target, &name, &shape.key, &shape.columns)?;
             let p = st.tables.get_mut(&t).expect("listed above");
             *p = TableProgress {
                 phase: TablePhase::Ready,
@@ -597,7 +693,13 @@ impl Replicator {
         };
         let attach = crate::plan::db_attach(&serde_json::Value::Object(target.properties.clone()), "postgres", 5432, false);
         for c in &new {
-            let ty = if self.task.mysql_source() { mysql::pg_type(&declared(c)) } else { declared(c) };
+            let ty = if self.task.mysql_source() {
+                mysql::pg_type(&declared(c))
+            } else if self.task.sqlserver_source() {
+                sqlserver::pg_type(&declared(c))
+            } else {
+                declared(c)
+            };
             let statement = format!("ALTER TABLE {qualified} ADD COLUMN IF NOT EXISTS {} {ty}", qi(c));
             self.engine
                 .run(None, &format!("{attach}CALL postgres_execute('duckle_dst', '{}');", statement.replace('\'', "''")), false)
@@ -803,9 +905,9 @@ fn reset_unscrubbed(engine: &DuckdbEngine, workspace: &Path, task: &Task, by: &s
         return Err(format!("{} is running; stop it first", task.name));
     }
     let mut done = Vec::new();
-    // A MySQL source keeps nothing for the task: the next run reads its log
-    // from the end, after copying every table again.
-    if !task.mysql_source() {
+    // A MySQL or SQL Server source keeps nothing for the task: the next run
+    // reads its changes from where they end, after copying every table again.
+    if task.postgres_source() {
         let owns = task.source.publication.as_deref().map(str::trim).unwrap_or("").is_empty();
         let source = Source::new(engine, &task.source.properties, task.slot(), task.publication(), owns)?;
         if source.slot_state()?.is_some() {
@@ -838,7 +940,7 @@ fn remove_unscrubbed(engine: &DuckdbEngine, workspace: &Path, task: &Task, keep_
         return Err(format!("{} is running; stop it first", task.name));
     }
     let mut done = Vec::new();
-    if !task.mysql_source() {
+    if task.postgres_source() {
         let owns = task.source.publication.as_deref().map(str::trim).unwrap_or("").is_empty();
         let source = Source::new(engine, &task.source.properties, task.slot(), task.publication(), owns)?;
         done = source.drop_all()?;
@@ -884,6 +986,9 @@ pub fn compare(engine: &DuckdbEngine, workspace: &Path, task: &Task, only_table:
 fn compare_unscrubbed(engine: &DuckdbEngine, workspace: &Path, task: &Task, only_table: Option<&str>) -> Result<Vec<Comparison>, String> {
     let count: Box<dyn Fn(&TableName) -> Result<u64, String> + '_> = if task.mysql_source() {
         let source = mysql::Source::new(&task.source.properties, &task.name)?;
+        Box::new(move |t| source.count(t))
+    } else if task.sqlserver_source() {
+        let source = sqlserver::Source::new(&task.source.properties)?;
         Box::new(move |t| source.count(t))
     } else {
         let owns = task.source.publication.as_deref().map(str::trim).unwrap_or("").is_empty();

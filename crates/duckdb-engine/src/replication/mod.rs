@@ -24,6 +24,7 @@ mod apply;
 pub mod cycle;
 mod mysql;
 mod pg;
+mod sqlserver;
 pub mod state;
 pub mod status;
 pub mod store;
@@ -32,6 +33,7 @@ pub mod task;
 pub use cycle::{compare, remove, request_reload, request_stop, reset, Comparison, CycleReport, Replicator, Resolver};
 pub use mysql::ServerInfo as MysqlServerInfo;
 pub use pg::{Counts, ServerInfo};
+pub use sqlserver::ServerInfo as SqlserverServerInfo;
 pub use status::{list, status, TableStatus, TargetStatus, TaskStatus};
 pub use task::{InitialLoad, Issue, Mode, Options, Severity, SourceSpec, TableName, TargetSpec, Task};
 
@@ -67,9 +69,10 @@ pub fn save_edited(workspace: &std::path::Path, definition: &serde_json::Value, 
 }
 
 /// Check a task against its source without changing anything there: the
-/// server logs what replication reads (logical decoding, or a MySQL binary
-/// log in ROW format), every table exists and can be replicated, and a
-/// PostgreSQL slot (if there is one) is healthy. `task` must be resolved.
+/// server logs what replication reads (logical decoding, a MySQL binary log
+/// in ROW format, or SQL Server's change data capture), every table exists and
+/// can be replicated, and a PostgreSQL slot (if there is one) is healthy.
+/// `task` must be resolved.
 pub fn validate_live(engine: &crate::DuckdbEngine, task: &Task) -> Result<LiveCheck, String> {
     let mut check = validate_live_unscrubbed(engine, task).map_err(|e| task.scrub(&e))?;
     for line in check.problems.iter_mut().chain(check.warnings.iter_mut()) {
@@ -81,6 +84,9 @@ pub fn validate_live(engine: &crate::DuckdbEngine, task: &Task) -> Result<LiveCh
 fn validate_live_unscrubbed(engine: &crate::DuckdbEngine, task: &Task) -> Result<LiveCheck, String> {
     if task.mysql_source() {
         return validate_live_mysql(engine, task);
+    }
+    if task.sqlserver_source() {
+        return validate_live_sqlserver(task);
     }
     let owns = task.source.publication.as_deref().map(str::trim).unwrap_or("").is_empty();
     let source = pg::Source::new(engine, &task.source.properties, task.slot(), task.publication(), owns)?;
@@ -166,6 +172,47 @@ fn validate_live_mysql(engine: &crate::DuckdbEngine, task: &Task) -> Result<Live
             server.version, server.binlog_format, server.binlog_row_image, server.binlog_row_metadata
         ),
         server: SourceServer::Mysql(server),
+        tables: infos.iter().map(|i| (i.name.to_string(), i.key())).collect(),
+        slot_exists: false,
+        lag_bytes: 0,
+        problems,
+        warnings,
+    })
+}
+
+fn validate_live_sqlserver(task: &Task) -> Result<LiveCheck, String> {
+    let source = sqlserver::Source::new(&task.source.properties)?;
+    let server = source.server()?;
+    let mut problems = server.problems();
+    let mut warnings = server.warnings();
+    let names = task.tables();
+    let infos = source.tables(&names)?;
+    for n in &names {
+        if !infos.iter().any(|i| &i.name == n) {
+            problems.push(format!("{n} was not found at the source (or is not visible to this user)"));
+        }
+    }
+    // With capture off for the database, that is the one thing to fix first.
+    if server.cdc_enabled {
+        let needs_key = task.targets.iter().any(|t| t.mode == Mode::Mirror);
+        for i in &infos {
+            problems.extend(sqlserver::table_problems(i, needs_key));
+            warnings.extend(sqlserver::table_warnings(i));
+        }
+    }
+    Ok(LiveCheck {
+        summary: format!(
+            "SQL Server {}, change data capture {} for database {}{}",
+            server.version,
+            if server.cdc_enabled { "on" } else { "off" },
+            server.database,
+            match server.agent_running {
+                Some(true) => ", SQL Server Agent running",
+                Some(false) => ", SQL Server Agent stopped",
+                None => "",
+            }
+        ),
+        server: SourceServer::Sqlserver(server),
         tables: infos.iter().map(|i| (i.name.to_string(), i.key())).collect(),
         slot_exists: false,
         lag_bytes: 0,
@@ -306,6 +353,7 @@ fn spawn_detached(cmd: &mut std::process::Command) -> std::io::Result<std::proce
 pub enum SourceServer {
     Postgres(ServerInfo),
     Mysql(MysqlServerInfo),
+    Sqlserver(SqlserverServerInfo),
 }
 
 /// What `validate_live` found.

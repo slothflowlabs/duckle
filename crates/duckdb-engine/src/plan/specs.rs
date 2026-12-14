@@ -2427,6 +2427,10 @@ pub struct SqlServerSourceSpec {
     /// for legacy servers (e.g. SQL Server 2014 and older) that cannot
     /// negotiate the TLS 1.2+ that rustls requires. Defaults to true.
     pub encrypt: bool,
+    /// Type each column as SQL Server declares it, not from its values: how
+    /// a replication copy reads a table, the way its captured changes are
+    /// read. Not a form field.
+    pub declared_types: bool,
 }
 
 /// snk.clickhouse: HTTP INSERT to a ClickHouse table.

@@ -99,6 +99,20 @@ fn text(row: &tiberius::Row, i: usize) -> Option<String> {
     row.try_get::<&str, _>(i).ok().flatten().map(str::to_string)
 }
 
+/// The columns a query returns and the type SQL Server declares each with, in
+/// order: known before any row is read, so even an empty result is typed.
+pub(crate) async fn declared_columns(client: &mut Tds, query: &str) -> Result<Vec<(String, String)>, String> {
+    let described = rows(
+        client,
+        &format!(
+            "SELECT name, system_type_name FROM sys.dm_exec_describe_first_result_set({}, NULL, 0) ORDER BY column_ordinal",
+            nstr(query)
+        ),
+    )
+    .await?;
+    Ok(described.iter().filter_map(|r| Some((text(r, 0)?, text(r, 1).unwrap_or_default()))).collect())
+}
+
 impl DuckdbEngine {
     pub(crate) fn run_sqlserver_cdc(
         &self,

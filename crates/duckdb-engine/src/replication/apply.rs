@@ -58,12 +58,20 @@ fn doc(nodes: Vec<JsonValue>, edges: Vec<JsonValue>) -> Result<PipelineDoc, Stri
 
 /// A pipeline that copies one source table to a target: the first copy, and
 /// every reload. A history target gets the rows marked as a snapshot, each
-/// with an id of its own.
-pub(crate) fn load_doc(task: &Task, target: &TargetSpec, table: &TableName) -> Result<PipelineDoc, String> {
+/// with an id of its own. `columns` are the ones replication keeps.
+pub(crate) fn load_doc(task: &Task, target: &TargetSpec, table: &TableName, columns: &[(String, String)]) -> Result<PipelineDoc, String> {
     let mut src = task.source.properties.clone();
     src.insert("mode".into(), json!("table"));
     src.insert("schemaName".into(), json!(table.schema));
     src.insert("tableName".into(), json!(table.table));
+    if task.sqlserver_source() {
+        // The columns change data capture records and no others, typed as a
+        // captured change is, so a row reads the same either way.
+        let b = super::sqlserver::bracket;
+        let list: Vec<String> = columns.iter().map(|(c, _)| b(c)).collect();
+        src.insert("query".into(), json!(format!("SELECT {} FROM {}.{}", list.join(", "), b(&table.schema), b(&table.table))));
+        src.insert("declaredTypes".into(), json!(true));
+    }
     let mut sink = sink_props(target, table);
     sink.insert(
         "mode".into(),

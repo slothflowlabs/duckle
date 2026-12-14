@@ -1479,7 +1479,7 @@ export type ReplicationCheck = {
     /** Null when the definition has errors, so the source was not reached. */
     source: {
         error?: string;
-        /** The server as found: PostgreSQL's settings, or MySQL's. */
+        /** The server as found: PostgreSQL's settings, MySQL's, or SQL Server's. */
         server?: Record<string, unknown>;
         /** The server in one line, for a person. */
         summary?: string;
