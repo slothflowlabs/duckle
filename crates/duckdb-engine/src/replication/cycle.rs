@@ -679,11 +679,23 @@ impl Replicator {
                 .unwrap_or_else(|| "text".into())
         };
         if target.component_id != "snk.postgres" {
-            let adds: Vec<String> = new.iter().map(|c| format!("{c} ({})", declared(c))).collect();
-            return Err(format!(
-                "{table} gained column(s) {} at the source; add them to the target table, and the task carries on by itself",
-                adds.join(", ")
-            ));
+            // Added to the target by hand since: carry on.
+            let has = target_columns(&self.engine, target, &b.table)?;
+            let missing: Vec<&String> = new
+                .iter()
+                .filter(|c| !has.as_ref().is_some_and(|h| h.iter().any(|h| h.eq_ignore_ascii_case(c))))
+                .collect();
+            if missing.is_empty() {
+                self.event("schema", &format!("{table} on {} has column(s) {}, carrying on", target.name, new.join(", ")));
+                p.columns.extend(new);
+                return Ok(());
+            }
+            let adds: Vec<String> = missing.iter().map(|c| format!("{c} ({})", declared(c))).collect();
+            let then = match has {
+                Some(_) => "and the task carries on by itself".to_string(),
+                None => format!("then reload {table} on {}", target.name),
+            };
+            return Err(format!("{table} gained column(s) {} at the source; add them to the target table, {then}", adds.join(", ")));
         }
         let (schema, name) = task::target_table(target, &b.table);
         let qi = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
@@ -1039,12 +1051,14 @@ fn counted(rows: Option<u64>) -> String {
     rows.map(|n| format!(" ({n} rows)")).unwrap_or_default()
 }
 
-fn count_target(engine: &DuckdbEngine, target: &TargetSpec, table: &TableName) -> Result<u64, String> {
+/// How DuckDB reaches a target's copy of `table`: what attaches the target,
+/// and the table's name there. None for a target it cannot read.
+fn target_relation(target: &TargetSpec, table: &TableName) -> Result<Option<(String, String)>, String> {
     let (schema, name) = task::target_table(target, table);
     let qi = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
     let props = serde_json::Value::Object(target.properties.clone());
     let lit = |s: &str| format!("'{}'", s.replace('\'', "''"));
-    let sql = match target.component_id.as_str() {
+    Ok(Some(match target.component_id.as_str() {
         "snk.postgres" | "snk.mysql" => {
             let ext = if target.component_id == "snk.postgres" { ("postgres", 5432) } else { ("mysql", 3306) };
             let attach = crate::plan::db_attach(&props, ext.0, ext.1, true);
@@ -1052,12 +1066,12 @@ fn count_target(engine: &DuckdbEngine, target: &TargetSpec, table: &TableName) -
                 Some(s) => format!("duckle_src.{}.{}", qi(&s), qi(&name)),
                 None => format!("duckle_src.{}", qi(&name)),
             };
-            format!("{attach}SELECT count(*)::BIGINT AS n FROM {from};")
+            (attach, from)
         }
         "snk.duckdb" | "snk.sqlite" => {
             let db = props.get("database").and_then(|v| v.as_str()).ok_or("the target has no database file")?;
             let kind = if target.component_id == "snk.sqlite" { ", TYPE sqlite" } else { "" };
-            format!("ATTACH {} AS t (READ_ONLY{kind}); SELECT count(*)::BIGINT AS n FROM t.{};", lit(db), qi(&name))
+            (format!("ATTACH {} AS t (READ_ONLY{kind}); ", lit(db)), format!("t.{}", qi(&name)))
         }
         // Through the same extension the sink writes with by default.
         "snk.sqlserver" => {
@@ -1069,10 +1083,25 @@ fn count_target(engine: &DuckdbEngine, target: &TargetSpec, table: &TableName) -
                 Some(s) => format!("duckle_dst.{}.{}", qi(&s), qi(&name)),
                 None => format!("duckle_dst.{}", qi(&name)),
             };
-            format!("{attach}SELECT count(*)::BIGINT AS n FROM {from};")
+            (attach, from)
         }
-        other => return Err(format!("counting rows on {other} is not available yet; check it with a query on the target")),
+        _ => return Ok(None),
+    }))
+}
+
+/// The columns a target's copy of `table` has now; None for a target that
+/// cannot be read from here.
+fn target_columns(engine: &DuckdbEngine, target: &TargetSpec, table: &TableName) -> Result<Option<Vec<String>>, String> {
+    let Some((attach, from)) = target_relation(target, table)? else { return Ok(None) };
+    let rows = engine.run_rows(None, &format!("{attach}DESCRIBE {from};")).map_err(|e| e.to_string())?;
+    Ok(Some(rows.iter().filter_map(|r| r.get("column_name").and_then(|v| v.as_str()).map(str::to_string)).collect()))
+}
+
+fn count_target(engine: &DuckdbEngine, target: &TargetSpec, table: &TableName) -> Result<u64, String> {
+    let Some((attach, from)) = target_relation(target, table)? else {
+        return Err(format!("counting rows on {} is not available yet; check it with a query on the target", target.component_id));
     };
+    let sql = format!("{attach}SELECT count(*)::BIGINT AS n FROM {from};");
     let rows = engine.run_rows(None, &sql).map_err(|e| e.to_string())?;
     rows.first()
         .and_then(|r| r.get("n"))

@@ -427,6 +427,43 @@ fn a_postgres_target_gets_the_key_and_new_columns() {
     assert_eq!(qty[0]["v"], json!("5,6"));
 }
 
+/// Anywhere but PostgreSQL, a column added at the source stops the target
+/// until it is added there too; then the target carries on by itself, the
+/// rows written meanwhile arriving with their values.
+#[test]
+fn a_target_given_a_new_column_by_hand_carries_on() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-newcol", &["public.rp_newcol"]);
+    l.exec(&["CREATE TABLE public.rp_newcol(id int PRIMARY KEY, note text)", "INSERT INTO public.rp_newcol VALUES (1, 'a')"]);
+    let ws = tempfile::tempdir().unwrap();
+    let db = ws.path().join("newcol.duckdb");
+    l.task(
+        ws.path(),
+        json!({
+            "name": "rp-newcol",
+            "source": { "tables": ["public.rp_newcol"] },
+            "targets": [{ "name": "local", "componentId": "snk.duckdb", "properties": { "database": db.to_string_lossy() } }]
+        }),
+    );
+    let mut r = l.replicator(ws.path(), "rp-newcol");
+    settle(&mut r);
+    l.exec(&["ALTER TABLE public.rp_newcol ADD COLUMN region text", "INSERT INTO public.rp_newcol VALUES (2, 'b', 'eu')"]);
+    let rep = r.cycle();
+    assert!(rep.errors().iter().any(|e| e.contains("gained column(s) region")), "the target is told what to add: {rep:?}");
+    let path = db.to_string_lossy().replace('\\', "/");
+    duckdb(&l.bin, &format!("ATTACH '{}' AS d; USE d; ALTER TABLE rp_newcol ADD COLUMN region VARCHAR", q(&path)));
+    // A target that failed is tried again after a wait: two seconds after one failure.
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    settle(&mut r);
+    l.exec(&["UPDATE public.rp_newcol SET region = 'us' WHERE id = 1"]);
+    settle(&mut r);
+    assert_eq!(
+        target(&l.bin, &db, "SELECT id, region FROM rp_newcol ORDER BY id"),
+        vec![json!({ "id": 1, "region": "us" }), json!({ "id": 2, "region": "eu" })]
+    );
+}
+
 /// A slot that disappeared took the changes it was holding with it. The task
 /// says so and stops, rather than making a new slot and silently skipping
 /// them; a reset copies every table again.

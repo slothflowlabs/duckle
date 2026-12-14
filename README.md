@@ -2472,7 +2472,8 @@ invalidated by `max_slot_wal_keep_size`, is not silently made again, which
 would skip every change in between: the task stops and says so, and `reset`
 copies afresh. A column added at the source is added to a PostgreSQL target,
 typed as the source declares it; any other target stops and names the column to
-add, then carries on by itself.
+add, then carries on by itself once it is there (an Oracle, Snowflake or
+Databricks target after a `reload` of the table).
 
 **A MySQL source.** Name `src.mysql` as the source and its tables as
 `database.table`. The server must log rows whole (`binlog_format` `ROW` and
