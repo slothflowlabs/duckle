@@ -80,7 +80,7 @@ encoding_rs = "0.8"
 cron = "0.17"
 
 # Tauri (used by apps/desktop)
-tauri = { version = "2", features = [] }
+tauri = { version = "2.13", features = [] }
 tauri-build = { version = "2", features = [] }
 
 [profile.release]
