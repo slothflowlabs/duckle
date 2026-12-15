@@ -5,7 +5,7 @@
 
 use super::pg::META;
 use super::store::{batch_dir, Manifest};
-use super::task::{target_kind, target_table, Mode, TableName, Task, TargetSpec};
+use super::task::{reads_back, target_kind, target_table, Mode, TableName, Task, TargetSpec};
 use crate::PipelineDoc;
 use serde_json::{json, Map, Value as JsonValue};
 use std::path::Path;
@@ -298,7 +298,9 @@ pub(crate) fn by_table(workspace: &Path, task: &str, manifests: &[Manifest]) -> 
 /// same, which is what makes a retried batch safe.
 ///
 /// A truncate in the run empties the table, so only what came after the last
-/// one is kept, and the target is emptied before it is written.
+/// one is kept, each row an upsert: the target is emptied before it is
+/// written (Replicator::remove_held), or where it cannot be read back, its
+/// sink replaces its rows with them.
 ///
 /// A target that keeps deleted rows (`soft`) is written as soft_mirror_sql.
 pub(crate) fn mirror_sql(t: &TableBatches, soft: bool) -> String {
@@ -320,7 +322,7 @@ pub(crate) fn mirror_sql(t: &TableBatches, soft: bool) -> String {
                      ORDER BY b DESC, s DESC LIMIT 1), \
              f AS (SELECT c.* FROM c, cut WHERE c._duckle_op <> 'truncate' \
                    AND (c._duckle_batch > cut.b OR (c._duckle_batch = cut.b AND c._duckle_seq > cut.s)) {latest}) \
-             SELECT {} FROM f WHERE _duckle_op <> 'delete'",
+             SELECT {}, 'upsert' AS _duckle_op FROM f WHERE f._duckle_op <> 'delete'",
             cols.join(", ")
         )
     } else {
@@ -408,14 +410,22 @@ pub(crate) fn mark_sql(keys: &str, key: &[String], at: &str) -> String {
     )
 }
 
-/// A pipeline that marks deleted the rows `sql` names (mark_sql) on a target
-/// that keeps deleted rows, through the target's own sink.
+/// Every row a target held, by the key read from it into the Parquet file
+/// `keys`, to be deleted.
+pub(crate) fn clear_sql(keys: &str, key: &[String]) -> String {
+    let cols: Vec<String> = key.iter().map(|k| q(k)).collect();
+    format!("SELECT {}, 'delete' AS _duckle_op FROM read_parquet({})", cols.join(", "), sql_text(keys))
+}
+
+/// A pipeline that removes the rows `sql` names (mark_sql, or clear_sql) from
+/// a target through its own sink: marked deleted where it keeps deleted rows,
+/// deleted anywhere else.
 pub(crate) fn mark_doc(target: &TargetSpec, table: &TableName, key: &[String], sql: &str) -> Result<PipelineDoc, String> {
     let mut p = Map::new();
     p.insert("sql".into(), json!(sql));
     p.insert("rawSql".into(), json!(true));
     let mut props = sink_props(target, table);
-    by_key(&mut props, key, true);
+    by_key(&mut props, key, target.soft_delete);
     props.remove("validateBeforeInsert");
     let nodes = vec![
         node("marks", "source", "rows to mark deleted", "code.sql", p, 0.0, 0.0),
@@ -455,12 +465,15 @@ pub(crate) fn apply_doc(
                     return Err(format!("{} has no key to match rows on", t.table));
                 }
                 let mut p = sink_props(target, &t.table);
-                if t.truncated && !target.soft_delete {
+                // A truncated table was emptied row by row before this, where
+                // the target can be read back; elsewhere its sink replaces it.
+                if t.truncated && !reads_back(&target.component_id) {
                     p.insert("mode".into(), json!("truncate"));
+                    (format!("SELECT * EXCLUDE (_duckle_op) FROM ({})", mirror_sql(t, false)), p)
                 } else {
                     by_key(&mut p, &t.key, target.soft_delete);
+                    (mirror_sql(t, target.soft_delete), p)
                 }
-                (mirror_sql(t, target.soft_delete), p)
             }
             Mode::History => {
                 let mut p = sink_props(target, &t.table);
@@ -595,7 +608,7 @@ mod tests {
             "(1,'insert',1,'before'), (2,'truncate',NULL,NULL), (3,'insert',2,'after'), (4,'insert',4,'gone'), (5,'delete',4,NULL)",
         );
         let t = batches(vec![a.display().to_string().replace('\\', "/")], true);
-        assert_eq!(rows(&bin, &mirror_sql(&t, false)), vec!["2|after"]);
+        assert_eq!(rows(&bin, &mirror_sql(&t, false)), vec!["2|after|upsert"]);
     }
 
     #[test]
@@ -794,8 +807,15 @@ mod tests {
         assert_eq!(p["softDeleteColumns"], json!([DELETED, DELETED_AT]));
         let (d, sinks) = apply_doc(&target("snk.postgres", None), &[batches(vec!["x.parquet".into()], true)]).unwrap();
         let p = props(&d, &sinks[0].0);
-        assert_eq!(p["mode"], json!("truncate"));
+        assert_eq!((p["mode"].as_str(), p["deleteColumn"].as_str()), (Some("upsert"), Some("_duckle_op")));
         assert!(p.get("softDeleteColumns").is_none(), "{p:?}");
+        // A target that cannot be read back is not emptied row by row first:
+        // its sink replaces the table's rows, given no column of its own.
+        let (d, sinks) = apply_doc(&target("snk.snowflake", None), &[batches(vec!["x.parquet".into()], true)]).unwrap();
+        assert_eq!(props(&d, &sinks[0].0)["mode"], json!("truncate"));
+        let src = d.nodes.iter().find(|n| n.data.component_id.as_deref() == Some("code.sql")).unwrap();
+        let sql = src.data.properties.as_ref().unwrap()["sql"].as_str().unwrap().to_string();
+        assert!(sql.starts_with("SELECT * EXCLUDE (_duckle_op) FROM ("), "{sql}");
 
         let task: Task = serde_json::from_value(json!({
             "name": "t1",

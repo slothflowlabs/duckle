@@ -561,6 +561,96 @@ fn a_truncate_empties_the_target_and_later_rows_arrive() {
     assert_eq!(st.targets[0].tables[0].truncates, 1, "{st:?}");
 }
 
+/// A TRUNCATE empties every kind of target even when the run that carries it
+/// has no row to write: nothing written after it, or rows written and deleted
+/// again before the target applies them. MySQL and SQL Server join when their
+/// servers are given.
+#[test]
+fn a_truncate_with_no_row_after_it_empties_every_target() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-trunc-all", &["public.rp_trunc_all"]);
+    l.exec(&[
+        "CREATE SCHEMA rp_replica",
+        "CREATE TABLE public.rp_trunc_all(id int PRIMARY KEY, note text)",
+        "INSERT INTO public.rp_trunc_all VALUES (1, 'a'), (2, 'b')",
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    let duck = ws.path().join("copy.duckdb");
+    let file = ws.path().join("copy.sqlite");
+    let lite = file.to_string_lossy().replace('\\', "/");
+    let mut targets = vec![
+        json!({ "name": "pg", "componentId": "snk.postgres", "schema": "rp_replica", "properties": l.props.clone() }),
+        json!({ "name": "duck", "componentId": "snk.duckdb", "properties": { "database": duck.to_string_lossy() } }),
+        json!({ "name": "lite", "componentId": "snk.sqlite", "properties": { "database": file.to_string_lossy() } }),
+    ];
+    let mysql = mysql_props();
+    if let Some(my) = &mysql {
+        mysql_exec(&l.bin, my, "DROP TABLE IF EXISTS rp_trunc_all");
+        let schema = my["database"].as_str().unwrap_or("duckle").to_string();
+        targets.push(json!({ "name": "my", "componentId": "snk.mysql", "schema": schema, "properties": my.clone() }));
+    }
+    let mssql = mssql_props();
+    if let Some(ms) = &mssql {
+        mssql_exec(ms, "DROP TABLE IF EXISTS dbo.rp_trunc_all");
+        targets.push(json!({ "name": "ms", "componentId": "snk.sqlserver", "schema": "dbo", "properties": ms.clone() }));
+    }
+    l.task(ws.path(), json!({ "name": "rp-trunc-all", "source": { "tables": ["public.rp_trunc_all"] }, "targets": targets }));
+    let mut r = l.replicator(ws.path(), "rp-trunc-all");
+    settle(&mut r);
+
+    let held = |name: &str| -> Vec<(i64, String)> {
+        let sql = |t: &str| format!("SELECT id, note FROM {t} ORDER BY id");
+        let rows = match name {
+            "pg" => l.rows(&sql("rp_replica.rp_trunc_all")),
+            "duck" => target(&l.bin, &duck, &sql("rp_trunc_all")),
+            "lite" => duckdb(
+                &l.bin,
+                &format!("LOAD sqlite; ATTACH '{}' AS s (TYPE sqlite, READ_ONLY); {}", q(&lite), sql("s.rp_trunc_all")),
+            ),
+            "my" => mysql_rows(&l.bin, mysql.as_ref().unwrap(), &sql("rp_trunc_all")),
+            // SQL Server's reader types a result from its rows, so an empty
+            // table is read with a row of no id that is then left out.
+            _ => mssql_rows(&l, mssql.as_ref().unwrap(), "SELECT id, note FROM dbo.rp_trunc_all UNION ALL SELECT -1, NULL ORDER BY id")
+                .into_iter()
+                .filter(|r| r["id"] != json!(-1))
+                .collect(),
+        };
+        ids_and_notes(&rows)
+    };
+    let names: Vec<String> = r.task().targets.iter().map(|t| t.name.clone()).collect();
+    let none: Vec<(i64, String)> = Vec::new();
+    for n in &names {
+        assert_eq!(held(n), vec![(1, "a".to_string()), (2, "b".to_string())], "{n}: the copy");
+    }
+
+    l.exec(&["TRUNCATE public.rp_trunc_all"]);
+    settle(&mut r);
+    for n in &names {
+        assert_eq!(held(n), none, "{n}: a truncate and nothing after it");
+    }
+
+    l.exec(&["INSERT INTO public.rp_trunc_all VALUES (3, 'c')"]);
+    settle(&mut r);
+    l.exec(&[
+        "TRUNCATE public.rp_trunc_all",
+        "INSERT INTO public.rp_trunc_all VALUES (4, 'd')",
+        "DELETE FROM public.rp_trunc_all WHERE id = 4",
+    ]);
+    settle(&mut r);
+    for n in &names {
+        assert_eq!(held(n), none, "{n}: a truncate whose rows after it were deleted");
+    }
+
+    l.exec(&["INSERT INTO public.rp_trunc_all VALUES (5, 'e')"]);
+    settle(&mut r);
+    for n in &names {
+        assert_eq!(held(n), vec![(5, "e".to_string())], "{n}: a row after them");
+    }
+    let v = replication::verify(&l.engine(), ws.path(), r.task(), None, None, std::time::Duration::from_secs(30)).unwrap();
+    assert!(v.iter().all(|v| v.matches), "{v:?}");
+}
+
 /// A table PostgreSQL could not identify rows of would make every UPDATE and
 /// DELETE on it fail in the source application once published. It is refused
 /// before anything is published.

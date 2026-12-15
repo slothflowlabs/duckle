@@ -223,6 +223,13 @@ pub(crate) const TARGETS: &[TargetKind] = &[
 /// truncate or a reload leaves behind.
 pub(crate) const SOFT_DELETE_TARGETS: &[&str] = &["snk.postgres", "snk.mysql", "snk.sqlserver", "snk.duckdb", "snk.sqlite"];
 
+/// Whether a target can be read back, so a truncate reaches it row by row:
+/// every row it holds found by its key and removed through its own sink. The
+/// targets that can keep deleted rows, for the same reason.
+pub(crate) fn reads_back(component: &str) -> bool {
+    SOFT_DELETE_TARGETS.contains(&component)
+}
+
 pub const SOURCES: &[&str] = &["src.postgres", "src.mysql", "src.sqlserver", "src.oracle"];
 
 pub(crate) fn target_kind(component: &str) -> Option<&'static TargetKind> {

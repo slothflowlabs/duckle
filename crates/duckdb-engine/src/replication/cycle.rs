@@ -987,7 +987,7 @@ impl Replicator {
             false
         };
         if over {
-            self.mark_held(target, table, key, "now()")?;
+            self.remove_held(target, table, key, "now()")?;
         }
         let doc = apply::load_doc(&self.task, target, table, columns, over.then_some(key))?;
         let run = format!("replication-{}-{}-load", self.name, target.name);
@@ -1105,9 +1105,10 @@ impl Replicator {
             for b in &ready {
                 self.add_new_columns(target, b, &mut st).map_err(&explain)?;
             }
-            for b in ready.iter().filter(|b| b.truncated && target.soft_delete) {
-                self.mark_held(target, &b.table, &b.key, &apply::truncated_at(b))
-                    .map_err(|e| explain(format!("marking the rows of {} the source truncated: {e}", b.table)))?;
+            for b in ready.iter().filter(|b| b.truncated && task::reads_back(&target.component_id)) {
+                let how = if target.soft_delete { "marking" } else { "removing" };
+                self.remove_held(target, &b.table, &b.key, &apply::truncated_at(b))
+                    .map_err(|e| explain(format!("{how} the rows of {} the source truncated: {e}", b.table)))?;
             }
             self.beat("applying", Some(format!("applying batches {}-{} to {}", run[0], run[run.len() - 1], target.name)), None);
             let (doc, sinks) = apply::apply_doc(target, &ready)?;
@@ -1237,9 +1238,10 @@ impl Replicator {
             .unwrap_or(e)
     }
 
-    /// Mark every live row of `table` on a target that keeps deleted rows as
-    /// deleted at `at` (SQL), by its key read from the target.
-    fn mark_held(&self, target: &TargetSpec, table: &TableName, key: &[String], at: &str) -> Result<(), String> {
+    /// Remove every row of `table` a target holds, by its key read from the
+    /// target: on one that keeps deleted rows, mark each live one deleted at
+    /// `at` (SQL); on any other, delete it.
+    fn remove_held(&self, target: &TargetSpec, table: &TableName, key: &[String], at: &str) -> Result<(), String> {
         let (attach, from) = target_relation(target, table)?.ok_or("the target cannot be read")?;
         let file = state::ensure_runtime_dir(&self.workspace, &self.name)?.join(format!("marks-{}.parquet", target.name));
         let path = file.display().to_string().replace('\\', "/");
@@ -1248,7 +1250,8 @@ impl Replicator {
             self.engine
                 .run(None, &format!("{attach}COPY (SELECT {} FROM {from}) TO '{}' (FORMAT parquet);", keys.join(", "), path.replace('\'', "''")), false)
                 .map_err(|e| format!("reading the rows it holds: {e}"))?;
-            let doc = apply::mark_doc(target, table, key, &apply::mark_sql(&path, key, at))?;
+            let sql = if target.soft_delete { apply::mark_sql(&path, key, at) } else { apply::clear_sql(&path, key) };
+            let doc = apply::mark_doc(target, table, key, &sql)?;
             let result = self.engine.execute_pipeline_named(&doc, &format!("replication-{}-{}-mark", self.name, target.name));
             if result.status != "ok" {
                 return Err(result.error.clone().unwrap_or_else(|| format!("marking ended {}", result.status)));
