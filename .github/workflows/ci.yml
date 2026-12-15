@@ -411,13 +411,13 @@ jobs:
           set -e
           id=${{ job.services.postgres.id }}
           docker exec "$id" psql -U postgres -c "ALTER SYSTEM SET wal_level = logical"
-          # Each replication test keeps its own slot until it next runs, more
-          # than the default 10 between them.
-          docker exec "$id" psql -U postgres -c "ALTER SYSTEM SET max_replication_slots = 32"
+          # Each CDC and replication test keeps its own slot until it next
+          # runs: 30 between them, so room for twice that.
+          docker exec "$id" psql -U postgres -c "ALTER SYSTEM SET max_replication_slots = 64"
           docker restart "$id"
           for i in $(seq 1 30); do docker exec "$id" pg_isready -U postgres && break; sleep 2; done
           docker exec "$id" psql -U postgres -tAc "SHOW wal_level" | grep -qx logical
-          docker exec "$id" psql -U postgres -tAc "SHOW max_replication_slots" | grep -qx 32
+          docker exec "$id" psql -U postgres -tAc "SHOW max_replication_slots" | grep -qx 64
       - name: Run CDC and replication tests, from PostgreSQL, MySQL and SQL Server
         env:
           DUCKLE_PG_HOST: localhost
@@ -835,6 +835,81 @@ jobs:
           # Change data capture, on databases the tests make. They run the log
           # scan themselves, so the service needs no SQL Server Agent.
           cargo test -p duckle-duckdb-engine --test sqlserver_cdc
+
+  # Duckle Replication from Oracle: LogMiner reads the redo of a real Oracle
+  # Free database. It starts in NOARCHIVELOG mode with no supplemental
+  # logging, and switching both on restarts the database inside the
+  # container, so it is started with docker run rather than as a service.
+  # The Rust driver loads Oracle Instant Client (Basic Light) at run time.
+  oracle-integration:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # Boots while the tests build.
+      - name: Start Oracle
+        run: docker run -d --name oracle -p 1521:1521 -e ORACLE_PASSWORD=DuckleOra1 gvenzl/oracle-free:23-slim
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install DuckDB CLI
+        run: |
+          set -e
+          curl -fL -o duckdb.tar.gz https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz
+          mkdir -p "$RUNNER_TEMP/duckdb"
+          tar -xzf duckdb.tar.gz -C "$RUNNER_TEMP/duckdb"
+          echo "DUCKLE_DUCKDB_BIN=$RUNNER_TEMP/duckdb/duckdb" >> "$GITHUB_ENV"
+      - name: Build the Oracle replication tests
+        run: cargo test -p duckle-duckdb-engine --test replication_oracle --no-run
+      # Ubuntu 24.04 calls libaio libaio.so.1t64; Instant Client asks for
+      # libaio.so.1.
+      - name: Install Oracle Instant Client
+        run: |
+          set -e
+          sudo apt-get update
+          sudo apt-get install -y libaio1t64
+          sudo ln -sf /usr/lib/x86_64-linux-gnu/libaio.so.1t64 /usr/lib/x86_64-linux-gnu/libaio.so.1
+          curl -fL -o instantclient.zip https://download.oracle.com/otn_software/linux/instantclient/instantclient-basiclite-linuxx64.zip
+          unzip -q instantclient.zip -d "$RUNNER_TEMP/oracle"
+          dir=$(ls -d "$RUNNER_TEMP"/oracle/instantclient_*)
+          test -e "$dir/libclntsh.so"
+          echo "LD_LIBRARY_PATH=$dir" >> "$GITHUB_ENV"
+      # The final check fails the step if a setting did not take, rather than
+      # letting the tests fail for a reason that is not theirs.
+      - name: Switch on ARCHIVELOG and supplemental logging
+        run: |
+          set -e
+          for i in $(seq 1 90); do docker logs oracle 2>&1 | grep -q "DATABASE IS READY TO USE" && break; sleep 2; done
+          docker logs oracle 2>&1 | grep -q "DATABASE IS READY TO USE"
+          docker exec oracle mkdir -p /opt/oracle/oradata/FREE/archive
+          docker exec -i oracle sqlplus -S / as sysdba <<'SQL'
+          ALTER SYSTEM SET log_archive_dest_1 = 'LOCATION=/opt/oracle/oradata/FREE/archive' SCOPE=BOTH;
+          SHUTDOWN IMMEDIATE
+          STARTUP MOUNT
+          ALTER DATABASE ARCHIVELOG;
+          ALTER DATABASE OPEN;
+          ALTER PLUGGABLE DATABASE ALL OPEN;
+          ALTER DATABASE ADD SUPPLEMENTAL LOG DATA;
+          EXIT
+          SQL
+          state=$(docker exec -i oracle sqlplus -S / as sysdba <<'SQL'
+          SET HEADING OFF FEEDBACK OFF PAGESIZE 0
+          SELECT log_mode || ' ' || supplemental_log_data_min FROM v$database;
+          SELECT name || ' ' || open_mode FROM v$pdbs WHERE name = 'FREEPDB1';
+          EXIT
+          SQL
+          )
+          echo "$state"
+          echo "$state" | grep -q "ARCHIVELOG YES"
+          echo "$state" | grep -q "FREEPDB1 READ WRITE"
+      # A test without its database skips and passes, so a run where any
+      # skipped fails here.
+      - name: Run Oracle replication tests
+        env:
+          DUCKLE_ORACLE_CONNECT: //127.0.0.1:1521/FREEPDB1
+          DUCKLE_ORACLE_PASS: DuckleOra1
+        run: |
+          set -o pipefail
+          cargo test -p duckle-duckdb-engine --test replication_oracle -- --nocapture 2>&1 | tee oracle-tests.log
+          if grep -q "skipping: set DUCKLE" oracle-tests.log; then echo "::error::the Oracle tests skipped"; exit 1; fi
 
   # Live MinIO integration tests (covers all S3-compatible: MinIO, R2, B2).
   # MinIO needs `server /data` as the container command; GitHub Actions
