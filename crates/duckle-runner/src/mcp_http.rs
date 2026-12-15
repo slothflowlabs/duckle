@@ -376,6 +376,14 @@ fn spec(tool: &str) -> Option<Spec> {
             &[("workspace", Workspace), ("task", Name), ("table", Value), ("target", Name)],
         ),
         "replication_compare" => (Some(Operator), &[("workspace", Workspace), ("task", Name), ("table", Value)]),
+        "replication_verify" => (
+            Some(Operator),
+            &[("workspace", Workspace), ("task", Name), ("table", Value), ("target", Name), ("wait", Value)],
+        ),
+        "replication_repair" => (
+            Some(Operator),
+            &[("workspace", Workspace), ("task", Name), ("table", Value), ("target", Name)],
+        ),
         // An admin's on both servers, as on the console and in the editor's own
         // save: a definition decides where a database's rows are sent.
         "replication_save" => (Some(Admin), &[("workspace", Workspace), ("definition", Code)]),

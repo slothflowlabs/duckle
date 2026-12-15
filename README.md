@@ -267,7 +267,7 @@ The crew has no fixed size. In the **Crew** tab, add as many agents as you like 
 
 Every step is a call to Duckle's own MCP tools, so a swarm can do nothing an agent connected over MCP could not. It writes one new pipeline of its own (`pipelines/swarm_*.json`) and never one you made, and its tools read only the workspace. Its checks are Duckle quality gates (`qa.unique`, `qa.notnull`, `qa.reconcile` and the like), so they stay in the pipeline and run every time it does. The canvas follows along: steps appear as they are written, and each run lights them up with their row counts.
 
-**A replication task instead of a pipeline.** Switch the mission from **Pipeline** to **Replication task**, and the crew works on a [Duckle Replication](#duckle-replication-tables-kept-in-step-across-databases-and-regions-replicate) task: a new one named from the goal (`replications/swarm_*.json`), or one you pick. Discover finds the saved connections and the source tables, Design plans each target, Build saves the definition and validates it against the source, Test starts the task and compares every table with its source, Repair fixes the definition, copies a table again or restarts the task (and resets it only when nothing else can recover it), and Review reports what it keeps in step, its latency and its backlog. Every tool acts on that one task, whatever name an agent passes: the swarm can list the workspace's other tasks but never change them, and no stage can remove a task. Each change goes into the task's event log under the agent's name (`swarm agent Tester`). In the web editor a replication swarm needs the admin role, as saving a task does, and the log also names who launched it (`swarm agent Tester for alice`). When it finishes, one click opens the task in the Replication window.
+**A replication task instead of a pipeline.** Switch the mission from **Pipeline** to **Replication task**, and the crew works on a [Duckle Replication](#duckle-replication-tables-kept-in-step-across-databases-and-regions-replicate) task: a new one named from the goal (`replications/swarm_*.json`), or one you pick. Discover finds the saved connections and the source tables, Design plans each target, Build saves the definition and validates it against the source, Test starts the task and compares every table with its source row by row, Repair fixes the definition, puts right the rows that differ, copies a table again or restarts the task (and resets it only when nothing else can recover it), and Review reports what it keeps in step, its latency and its backlog. Every tool acts on that one task, whatever name an agent passes: the swarm can list the workspace's other tasks but never change them, and no stage can remove a task. Each change goes into the task's event log under the agent's name (`swarm agent Tester`). In the web editor a replication swarm needs the admin role, as saving a task does, and the log also names who launched it (`swarm agent Tester for alice`). When it finishes, one click opens the task in the Replication window.
 
 Any model that can call tools:
 
@@ -2435,6 +2435,8 @@ duckle-runner replicate validate orders-eu --workspace ws   # the source, each t
 duckle-runner replicate start orders-eu --workspace ws      # runs in the background until stopped
 duckle-runner replicate status orders-eu --workspace ws     # each target and table: copied, applied, how far behind
 duckle-runner replicate compare orders-eu --workspace ws    # row counts at the source and on each target
+duckle-runner replicate verify orders-eu --workspace ws     # every row, by its key: missing, extra, different
+duckle-runner replicate repair orders-eu --table public.orders --workspace ws  # put right what verify found
 duckle-runner replicate stop orders-eu --workspace ws       # after the batch in flight
 ```
 
@@ -2465,6 +2467,23 @@ up on what is already stored. Applied batches are kept for `retainHours` (24).
 A target added later starts from a copy of every table, so it needs none of
 the batches already pruned; one with `initialLoad` `none` copies nothing and is
 given every batch still kept.
+
+**Verify and repair, row by row.** `verify` reads each table at the source as
+its first copy does, and the target's copy through DuckDB, joins the two on
+the key and counts the rows each target is missing, has extra (or more than
+once), or holds different, with a few of their keys. Values are compared as
+the target holds them, so a narrower column there is not taken for rows that
+differ. While the task runs, a row whose change is still on its way would look
+different too: when rows differ, `verify` waits (`--wait`, 60 s) for the task
+to finish a pass with nothing left to do, then looks again and counts only the
+rows that still differ with neither side changed in between. A task that is
+not running cannot be caught up, so what it finds is marked unconfirmed.
+`repair --table` puts right the keys the last verify found: the running task,
+between batches, rewrites those rows from the source as it is then and deletes
+the ones the source no longer has, so no change can land on a row between the
+repair reading it and writing it. No other row is written. A stopped task does
+it when it next runs. `verify` reads PostgreSQL, MySQL, SQL Server, DuckDB and
+SQLite targets.
 
 **What it refuses.** A table PostgreSQL could not identify rows of, with no
 primary key or with `REPLICA IDENTITY NOTHING`, is refused before it is added
@@ -2610,9 +2629,9 @@ Snowflake and Databricks targets go through the same sinks but have not yet been
 against a live server, and `compare` cannot count them yet.
 
 **Who may do what.** Under `duckle serve`, a viewer sees tasks; an operator
-starts, stops, checks, compares and copies a table again; only an administrator
-writes a definition or resets or removes a task, in the web editor as on the
-console. Put credentials in a saved connection (`connectionRef`) or
+starts, stops, checks, compares, verifies, repairs and copies a table again;
+only an administrator writes a definition or resets or removes a task, in the
+web editor as on the console. Put credentials in a saved connection (`connectionRef`) or
 `${ENV:NAME}`: a password written into a definition is saved with a warning and
 shown as `***` wherever the definition is shown, and saving `***` back keeps the
 saved value.
@@ -2620,7 +2639,8 @@ saved value.
 **From an agent.** The MCP server's `replication_list`, `replication_status`,
 `replication_events`, `replication_save`, `replication_validate`,
 `replication_start`, `replication_stop`, `replication_reload`,
-`replication_compare`, `replication_reset` and `replication_remove` tools give
+`replication_compare`, `replication_verify`, `replication_repair`,
+`replication_reset` and `replication_remove` tools give
 Claude Code, Claude Desktop or any MCP client the same control, and
 `duckle serve` offers them at `/api/mcp` under the caller's role.
 
@@ -2632,8 +2652,8 @@ each `connectionRef` at a saved connection, save, check and start it yourself.
 **From the swarm.** Switch the swarm's mission to **Replication task** and a
 crew of agents sets up a new task from the goal, or takes on the one you pick:
 it saves and validates the definition, starts the task, compares every table
-with its source and repairs what the comparison finds, each change logged under
-the agent's name. See [Swarm mode](#swarm-mode-a-goal-in-a-tested-pipeline-out).
+with its source row by row and repairs what the comparison finds, each change
+logged under the agent's name. See [Swarm mode](#swarm-mode-a-goal-in-a-tested-pipeline-out).
 
 ### Backfill without the desktop app (`backfill`)
 

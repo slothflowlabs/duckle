@@ -1317,7 +1317,7 @@ fn replication_save(workspace_path: String, definition: JsonValue) -> Result<Jso
     duckle_duckdb_engine::replication::save_edited(std::path::Path::new(&workspace_path), &definition, "desktop")
 }
 
-/// Start, stop, reload a table of, check, or compare a task.
+/// Start, stop, reload a table of, check, compare, verify or repair a task.
 #[tauri::command]
 async fn replication_control(
     app: tauri::AppHandle,
@@ -1342,7 +1342,12 @@ async fn replication_control(
             replication::request_reload(&ws, &task, &table, target.as_deref(), "desktop")?;
             Ok(serde_json::json!({ "reloadRequested": table }))
         }
-        "start" | "validate" | "compare" => {
+        "repair" => {
+            let table = table.ok_or("repair needs a table")?;
+            let targets = replication::request_repair(&ws, &task, &table, target.as_deref(), "desktop")?;
+            Ok(serde_json::json!({ "repairRequested": table, "targets": targets }))
+        }
+        "start" | "validate" | "compare" | "verify" => {
             let runner = replication_runner(&app)?;
             tokio::task::spawn_blocking(move || match action.as_str() {
                 "start" => {
@@ -1352,6 +1357,16 @@ async fn replication_control(
                 // The shapes the console's routes answer with, so one page
                 // reads both.
                 "validate" => replication_runner_verb(&runner, &workspace_path, &task, "validate", &[]),
+                "verify" => {
+                    let mut extra: Vec<String> = Vec::new();
+                    for (flag, value) in [("--table", table), ("--target", target)] {
+                        if let Some(v) = value {
+                            extra.extend([flag.to_string(), v]);
+                        }
+                    }
+                    let rows = replication_runner_verb(&runner, &workspace_path, &task, "verify", &extra)?;
+                    Ok(serde_json::json!({ "verification": rows }))
+                }
                 _ => {
                     let extra: Vec<String> =
                         table.map(|t| vec!["--table".to_string(), t]).unwrap_or_default();
@@ -1362,7 +1377,10 @@ async fn replication_control(
             .await
             .map_err(|e| e.to_string())?
         }
-        other => Err(format!("unknown action '{}': start, stop, reload, validate or compare", other)),
+        other => Err(format!(
+            "unknown action '{}': start, stop, reload, validate, compare, verify or repair",
+            other
+        )),
     }
 }
 

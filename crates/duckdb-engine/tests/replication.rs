@@ -999,6 +999,190 @@ fn an_unreachable_server_never_reports_a_password() {
     assert!(read > 0, "the task wrote nothing to look at");
 }
 
+/// A target that lost a row, gained one and had one changed is found out row
+/// by row, and a repair puts those three right from the source.
+#[test]
+fn a_verify_finds_rows_a_target_lost_and_a_repair_puts_only_them_right() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-verify", &["public.rp_verify"]);
+    l.exec(&[
+        "CREATE TABLE public.rp_verify(id int PRIMARY KEY, note text, amount numeric(10,2), placed timestamptz, ok boolean)",
+        "INSERT INTO public.rp_verify VALUES (1, 'one', 1.50, '2026-01-02 03:04:05+00', true), (2, 'two', NULL, NULL, false), \
+         (3, 'three', 3, now(), NULL), (4, 'four', 4.25, now(), true), (5, 'five', 5, NULL, true)",
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    let db = ws.path().join("copy.duckdb");
+    l.task(
+        ws.path(),
+        json!({
+            "name": "rp-verify",
+            "source": { "tables": ["public.rp_verify"] },
+            "targets": [{ "name": "local", "componentId": "snk.duckdb",
+                          "properties": { "database": db.to_string_lossy() } }]
+        }),
+    );
+    let mut r = l.replicator(ws.path(), "rp-verify");
+    settle(&mut r);
+    let wait = std::time::Duration::from_secs(30);
+    let same = replication::verify(&l.engine(), ws.path(), r.task(), None, None, wait).unwrap();
+    assert_eq!(same.len(), 1, "{same:?}");
+    assert!(same[0].matches && same[0].confirmed, "a fresh copy matches: {same:?}");
+    assert_eq!((same[0].source_rows, same[0].target_rows), (Some(5), Some(5)));
+
+    // The target drifts: a row lost, one changed, and one that never was.
+    let path = db.to_string_lossy().replace('\\', "/");
+    duckdb(
+        &l.bin,
+        &format!(
+            "ATTACH '{}' AS d; USE d; DELETE FROM rp_verify WHERE id = 2; UPDATE rp_verify SET note = 'THREE' WHERE id = 3; \
+             INSERT INTO rp_verify (id, note) VALUES (99, 'stray');",
+            q(&path)
+        ),
+    );
+
+    let found = replication::verify(&l.engine(), ws.path(), r.task(), Some("public.rp_verify"), Some("local"), wait).unwrap();
+    let v = &found[0];
+    assert_eq!((v.missing, v.extra, v.different), (1, 1, 1), "{v:?}");
+    assert_eq!(v.sample, vec!["2: missing", "3: different", "99: extra"]);
+    assert!(!v.matches && !v.confirmed, "the task is not running, so nothing is confirmed: {v:?}");
+    assert!(v.note.as_deref().unwrap_or("").contains("not running"), "{v:?}");
+
+    let asked = replication::request_repair(ws.path(), "rp-verify", "public.rp_verify", None, "test").unwrap();
+    assert_eq!(asked, vec!["local".to_string()]);
+    let pass = r.cycle();
+    ok(&pass);
+    let events = state::read_events(ws.path(), "rp-verify", 10);
+    assert_eq!(pass.repaired, vec![("local".to_string(), "public.rp_verify".to_string(), 3)], "{pass:?} {events:?}");
+    assert!(events.iter().any(|e| e.message.contains("put right 3 row(s)")), "{events:?}");
+
+    let rows = target(&l.bin, &db, "SELECT id, note FROM rp_verify ORDER BY id");
+    assert_eq!(
+        ids_and_notes(&rows),
+        vec![(1, "one".into()), (2, "two".into()), (3, "three".into()), (4, "four".into()), (5, "five".into())],
+        "{rows:?}"
+    );
+    // The repair used up what the verify kept: another needs a verify first.
+    let again = replication::request_repair(ws.path(), "rp-verify", "public.rp_verify", None, "test").unwrap_err();
+    assert!(again.contains("verify it first"), "{again}");
+    let after = replication::verify(&l.engine(), ws.path(), r.task(), None, None, wait).unwrap();
+    assert!(after[0].matches, "{after:?}");
+}
+
+/// On a PostgreSQL target a repair writes the rows that differ and no others:
+/// every other row is still the version an earlier transaction wrote.
+#[test]
+fn a_repair_on_a_postgres_target_leaves_the_other_rows_alone() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-repair-pg", &["public.rp_repair_pg"]);
+    l.exec(&[
+        "CREATE SCHEMA rp_replica",
+        "CREATE TABLE public.rp_repair_pg(id int PRIMARY KEY, note text, amount numeric(10,2), placed timestamptz, ok boolean)",
+        "INSERT INTO public.rp_repair_pg VALUES (1, 'one', 1.50, '2026-01-02 03:04:05+00', true), (2, 'two', 2, now(), false), \
+         (3, 'three', 3, NULL, NULL), (4, 'four', 4.25, now(), true), (5, 'five', NULL, now(), true)",
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    l.task(
+        ws.path(),
+        json!({
+            "name": "rp-repair-pg",
+            "source": { "tables": ["public.rp_repair_pg"] },
+            "targets": [{ "name": "replica", "componentId": "snk.postgres", "schema": "rp_replica",
+                          "properties": l.props.clone() }]
+        }),
+    );
+    let mut r = l.replicator(ws.path(), "rp-repair-pg");
+    settle(&mut r);
+    let wait = std::time::Duration::from_secs(30);
+    let same = replication::verify(&l.engine(), ws.path(), r.task(), None, None, wait).unwrap();
+    assert!(same[0].matches, "typed values read back the same from PostgreSQL: {same:?}");
+
+    l.exec(&[
+        "DELETE FROM rp_replica.rp_repair_pg WHERE id = 2",
+        "UPDATE rp_replica.rp_repair_pg SET amount = 30 WHERE id = 3",
+        "INSERT INTO rp_replica.rp_repair_pg (id, note) VALUES (99, 'stray')",
+    ]);
+    let found = replication::verify(&l.engine(), ws.path(), r.task(), None, None, wait).unwrap();
+    assert_eq!((found[0].missing, found[0].extra, found[0].different), (1, 1, 1), "{found:?}");
+    // The transaction that wrote each row's current version.
+    let written = || l.rows("SELECT id, xmin::text AS x FROM rp_replica.rp_repair_pg ORDER BY id");
+    let before = written();
+    replication::request_repair(ws.path(), "rp-repair-pg", "public.rp_repair_pg", Some("replica"), "test").unwrap();
+    let pass = r.cycle();
+    ok(&pass);
+    assert_eq!(pass.repaired, vec![("replica".to_string(), "public.rp_repair_pg".to_string(), 3)], "{pass:?}");
+
+    let rows = l.rows("SELECT id, amount::text AS amount FROM rp_replica.rp_repair_pg ORDER BY id");
+    let got: Vec<(i64, String)> =
+        rows.iter().map(|r| (r["id"].as_i64().unwrap_or(-1), r["amount"].as_str().unwrap_or("NULL").to_string())).collect();
+    assert_eq!(
+        got,
+        vec![(1, "1.50".into()), (2, "2.00".into()), (3, "3.00".into()), (4, "4.25".into()), (5, "NULL".into())],
+        "the missing row is back, the changed one put right, the stray gone: {rows:?}"
+    );
+    let after = written();
+    let version = |rows: &[Value], id: i64| rows.iter().find(|r| r["id"] == json!(id)).map(|r| r["x"].clone());
+    for id in [1, 4, 5] {
+        assert_eq!(version(&after, id), version(&before, id), "row {id} was written again: {before:?} {after:?}");
+    }
+    assert_ne!(version(&after, 3), version(&before, 3), "row 3 was put right: {after:?}");
+    let again = replication::verify(&l.engine(), ws.path(), r.task(), None, None, wait).unwrap();
+    assert!(again[0].matches, "{again:?}");
+}
+
+/// While the task runs, a row a change is still on its way to is not
+/// reported: the verify waits for the task to catch up and looks again, and
+/// only the row that stays different is.
+#[test]
+fn a_verify_of_a_running_task_reports_only_rows_that_stay_different() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-verify-live", &["public.rp_verify_live"]);
+    l.exec(&[
+        "CREATE TABLE public.rp_verify_live(id int PRIMARY KEY, note text)",
+        "INSERT INTO public.rp_verify_live VALUES (1, 'one'), (2, 'two'), (3, 'three')",
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    let db = ws.path().join("copy.duckdb");
+    let task = l.task(
+        ws.path(),
+        json!({
+            "name": "rp-verify-live",
+            "source": { "tables": ["public.rp_verify_live"] },
+            "targets": [{ "name": "local", "componentId": "snk.duckdb",
+                          "properties": { "database": db.to_string_lossy() } }]
+        }),
+    );
+    let mut r = l.replicator(ws.path(), "rp-verify-live");
+    settle(&mut r);
+    let path = db.to_string_lossy().replace('\\', "/");
+    duckdb(&l.bin, &format!("ATTACH '{}' AS d; USE d; UPDATE rp_verify_live SET note = 'THREE' WHERE id = 3;", q(&path)));
+    // A change at the source the target does not have yet.
+    l.exec(&["UPDATE public.rp_verify_live SET note = 'deux' WHERE id = 2"]);
+
+    // This process stands in for the runner: it holds the task, and passes
+    // run while the verify waits.
+    let _held = state::claim(ws.path(), "rp-verify-live").unwrap();
+    let (engine, wsp) = (l.engine(), ws.path().to_path_buf());
+    let verifying = std::thread::spawn(move || {
+        replication::verify(&engine, &wsp, &task, None, None, std::time::Duration::from_secs(90))
+    });
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    while !verifying.is_finished() {
+        ok(&r.cycle());
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    let found = verifying.join().unwrap().unwrap();
+    let v = &found[0];
+    assert!(v.confirmed, "looked again once the task caught up: {v:?}");
+    assert_eq!((v.missing, v.extra, v.different), (0, 0, 1), "{v:?}");
+    assert_eq!(v.sample, vec!["3: different"]);
+    assert!(v.changing <= 1, "{v:?}");
+    let rows = target(&l.bin, &db, "SELECT id, note FROM rp_verify_live ORDER BY id");
+    assert_eq!(ids_and_notes(&rows)[1], (2, "deux".to_string()), "the change arrived meanwhile: {rows:?}");
+}
+
 fn mysql_props() -> Option<Value> {
     let host = std::env::var("DUCKLE_MYSQL_HOST").ok().filter(|h| !h.trim().is_empty())?;
     let var = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());

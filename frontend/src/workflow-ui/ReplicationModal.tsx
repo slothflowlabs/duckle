@@ -11,6 +11,7 @@ import {
     type ReplicationComparison,
     type ReplicationIssue,
     type ReplicationStatus,
+    type ReplicationVerification,
     type ReplicationView,
 } from '../tauri-bridge';
 
@@ -49,6 +50,7 @@ const NEW_TASK = {
 type Outcome =
     | { kind: 'check'; data: ReplicationCheck }
     | { kind: 'compare'; data: ReplicationComparison[] }
+    | { kind: 'verify'; data: ReplicationVerification[] }
     | { kind: 'note'; text: string }
     | { kind: 'error'; text: string };
 
@@ -186,6 +188,25 @@ export default function ReplicationModal({ workspacePath, draft, focus, onClose 
             const r = (await replicationControl(ws, task, 'compare')) as { comparison?: ReplicationComparison[] };
             return { kind: 'compare', data: r.comparison ?? [] };
         });
+    const verify = (task: string) =>
+        act(task, 'verify', async () => {
+            const r = (await replicationControl(ws, task, 'verify')) as { verification?: ReplicationVerification[] };
+            return { kind: 'verify', data: r.verification ?? [] };
+        });
+    const repair = (task: string, table: string, target: string) => {
+        // Twice, as it deletes the rows the source no longer has.
+        if (armed !== `${task}:repair:${target}:${table}`) {
+            setArmed(`${task}:repair:${target}:${table}`);
+            return;
+        }
+        void act(task, `repair:${target}:${table}`, async () => {
+            await replicationControl(ws, task, 'repair', { table, target });
+            return {
+                kind: 'note',
+                text: `The rows that differ in ${table} on ${target} will be put right on the next pass. Verify again to see them match.`,
+            };
+        });
+    };
     const reload = (task: string, table: string, target: string) =>
         act(task, `reload:${target}:${table}`, async () => {
             await replicationControl(ws, task, 'reload', { table, target });
@@ -363,6 +384,8 @@ export default function ReplicationModal({ workspacePath, draft, focus, onClose 
                                             onStop={() => void stop(s.name)}
                                             onCheck={() => void check(s.name)}
                                             onCompare={() => void compare(s.name)}
+                                            onVerify={() => void verify(s.name)}
+                                            onRepair={(table, target) => repair(s.name, table, target)}
                                             onEdit={() => void edit(s.name)}
                                             onReload={(table, target) => void reload(s.name, table, target)}
                                             onDestroy={action => destroy(s.name, action)}
@@ -404,6 +427,8 @@ function TaskCard(p: {
     onStop: () => void;
     onCheck: () => void;
     onCompare: () => void;
+    onVerify: () => void;
+    onRepair: (table: string, target: string) => void;
     onEdit: () => void;
     onReload: (table: string, target: string) => void;
     onDestroy: (action: 'reset' | 'remove') => void;
@@ -454,6 +479,15 @@ function TaskCard(p: {
                     <button type="button" className="btn btn-small" onClick={p.onCompare} disabled={anyBusy}>
                         {mine('compare') ? 'Counting…' : 'Compare'}
                     </button>
+                    <button
+                        type="button"
+                        className="btn btn-small"
+                        onClick={p.onVerify}
+                        disabled={anyBusy}
+                        title="Compare every row by its key"
+                    >
+                        {mine('verify') ? 'Verifying…' : 'Verify'}
+                    </button>
                     <button type="button" className="btn btn-small" onClick={p.onEdit} disabled={anyBusy}>
                         <Pencil size={12} /> Edit
                     </button>
@@ -490,7 +524,14 @@ function TaskCard(p: {
                 ))}
             </div>
 
-            {p.outcome ? <OutcomeView outcome={p.outcome} /> : null}
+            {p.outcome ? (
+                <OutcomeView
+                    outcome={p.outcome}
+                    onRepair={p.onRepair}
+                    armed={(table, target) => p.armed === `${s.name}:repair:${target}:${table}`}
+                    busy={anyBusy}
+                />
+            ) : null}
 
             {p.open ? (
                 <div className="repl-detail">
@@ -584,9 +625,72 @@ function TaskCard(p: {
     );
 }
 
-function OutcomeView({ outcome }: { outcome: Outcome }) {
+function OutcomeView({
+    outcome,
+    onRepair,
+    armed,
+    busy,
+}: {
+    outcome: Outcome;
+    onRepair: (table: string, target: string) => void;
+    armed: (table: string, target: string) => boolean;
+    busy: boolean;
+}) {
     if (outcome.kind === 'error') return <div className="modal-error">{outcome.text}</div>;
     if (outcome.kind === 'note') return <div className="repl-note">{outcome.text}</div>;
+    if (outcome.kind === 'verify') {
+        return (
+            <table className="repl-table">
+                <thead>
+                    <tr>
+                        <th>Target</th>
+                        <th>Table</th>
+                        <th>Source rows</th>
+                        <th>Target rows</th>
+                        <th />
+                        <th />
+                    </tr>
+                </thead>
+                <tbody>
+                    {outcome.data.map(v => {
+                        const differ = v.missing + v.extra + v.different;
+                        return (
+                            <tr key={`${v.target}:${v.table}`}>
+                                <td>{v.target}</td>
+                                <td>{v.table}</td>
+                                <td>{v.sourceRows ?? '?'}</td>
+                                <td>{v.targetRows ?? '?'}</td>
+                                <td>
+                                    <span className={v.matches ? 'repl-ok-text' : 'repl-err-text'}>
+                                        {v.matches
+                                            ? 'same'
+                                            : differ > 0
+                                              ? `${v.missing} missing, ${v.extra} extra, ${v.different} different${v.confirmed ? '' : ' (unconfirmed)'}`
+                                              : 'not checked'}
+                                    </span>
+                                    {v.sample.length ? <div className="repl-dim">e.g. {v.sample.join('; ')}</div> : null}
+                                    {v.note ? <div className="repl-dim">{v.note}</div> : null}
+                                </td>
+                                <td>
+                                    {differ > 0 ? (
+                                        <button
+                                            type="button"
+                                            className="btn btn-small"
+                                            onClick={() => onRepair(v.table, v.target)}
+                                            disabled={busy}
+                                            title="Rewrite these rows from the source between batches, and delete the ones it no longer has"
+                                        >
+                                            {armed(v.table, v.target) ? 'Click again to repair' : 'Repair'}
+                                        </button>
+                                    ) : null}
+                                </td>
+                            </tr>
+                        );
+                    })}
+                </tbody>
+            </table>
+        );
+    }
     if (outcome.kind === 'compare') {
         return (
             <table className="repl-table">

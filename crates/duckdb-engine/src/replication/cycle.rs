@@ -20,6 +20,7 @@ use super::sqlserver;
 use super::state::{self, now_rfc3339, Desired, TablePhase, TableProgress, TableShape};
 use super::store::{self, Manifest};
 use super::task::{self, InitialLoad, Mode, TableName, Task, TargetSpec};
+use super::verify;
 use crate::DuckdbEngine;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -59,11 +60,13 @@ pub struct CycleReport {
     /// them, so this site goes on at its own pace.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub store_error: Option<String>,
+    /// Target, table, rows put right after a verify.
+    pub repaired: Vec<(String, String, u64)>,
 }
 
 impl CycleReport {
     pub fn did_work(&self) -> bool {
-        self.stored.is_some() || self.applied.iter().any(|a| a.1 > 0) || !self.loaded.is_empty()
+        self.stored.is_some() || self.applied.iter().any(|a| a.1 > 0) || !self.loaded.is_empty() || !self.repaired.is_empty()
     }
 
     pub fn errors(&self) -> Vec<String> {
@@ -102,6 +105,8 @@ pub struct Replicator {
     sent: BTreeMap<String, Vec<u8>>,
     /// When the store was last tended.
     tended: Option<Instant>,
+    /// When the last pass that found nothing left to do began.
+    caught_up_since: Option<String>,
 }
 
 fn mtime(p: &Path) -> Option<SystemTime> {
@@ -140,6 +145,7 @@ impl Replicator {
             upstream: None,
             sent: BTreeMap::new(),
             tended: None,
+            caught_up_since: None,
         })
     }
 
@@ -170,6 +176,7 @@ impl Replicator {
                 phase: phase.to_string(),
                 message,
                 error,
+                caught_up_since: self.caught_up_since.clone(),
             },
         );
     }
@@ -890,6 +897,76 @@ impl Replicator {
         Ok(())
     }
 
+    /// Put right the rows a verify found different, where asked: here,
+    /// between batches, so that no change can land on a row between the
+    /// repair reading it and writing it.
+    fn take_repairs(&self, report: &mut CycleReport) -> Result<(), String> {
+        let control = state::read_control(&self.workspace, &self.name);
+        if control.repair.is_empty() {
+            return Ok(());
+        }
+        let mut taken = Vec::new();
+        for r in &control.repair {
+            // A target that failed this pass is repaired once it recovers.
+            if report.target_errors.iter().any(|(t, _)| *t == r.target) {
+                continue;
+            }
+            taken.push(r.clone());
+            let outcome = match self.task.target(&r.target).filter(|t| self.applies(t)) {
+                Some(target) => self.repair(target, &r.table),
+                None => Err(format!("{} is not a target applied here", r.target)),
+            };
+            match outcome {
+                Ok(Some(k)) => {
+                    self.event(
+                        "repair",
+                        &format!(
+                            "put right {} row(s) of {} on {}: {} missing, {} extra, {} different (asked by {})",
+                            k.total(),
+                            r.table,
+                            r.target,
+                            k.missing,
+                            k.extra,
+                            k.different,
+                            r.requested_by
+                        ),
+                    );
+                    report.repaired.push((r.target.clone(), r.table.clone(), k.total()));
+                }
+                Ok(None) => self.event("repair", &format!("nothing to put right in {} on {}: verify it again first", r.table, r.target)),
+                Err(e) => self.event("error", &format!("repairing {} on {}: {e}", r.table, r.target)),
+            }
+        }
+        state::update_control(&self.workspace, &self.name, &self.actor, |c| c.repair.retain(|r| !taken.contains(r)))?;
+        Ok(())
+    }
+
+    /// Rewrite from the source, as it is now, the rows of `table` the last
+    /// verify found different on `target`, and delete those the source no
+    /// longer has. None when no differences are kept for it.
+    fn repair(&self, target: &TargetSpec, table: &str) -> Result<Option<verify::Kinds>, String> {
+        let name = TableName::parse(table).ok_or_else(|| format!("'{table}' is not a table name"))?;
+        let file = verify::differences_path(&self.workspace, &self.name, &target.name, &name);
+        if !file.exists() {
+            return Ok(None);
+        }
+        let st = state::read_target(&self.workspace, &self.name, &target.name);
+        if !st.tables.get(table).is_some_and(|p| p.phase == TablePhase::Ready) {
+            let _ = std::fs::remove_file(&file);
+            return Err("it is waiting to be copied again, which puts every row right".into());
+        }
+        let shape = self.shapes.get(&name).ok_or("it has not been read from the source yet")?;
+        let found = verify::kinds(&self.engine, &file, &shape.key)?;
+        self.beat("repairing", Some(format!("putting right {} row(s) of {table} on {}", found.total(), target.name)), None);
+        let doc = apply::repair_doc(&self.task, target, &name, &shape.columns, &shape.key, &file)?;
+        let result = self.engine.execute_pipeline_named(&doc, &format!("replication-{}-{}-repair", self.name, target.name));
+        if result.status != "ok" {
+            return Err(result.error.clone().unwrap_or_else(|| format!("the repair ended {}", result.status)));
+        }
+        let _ = std::fs::remove_file(&file);
+        Ok(Some(found))
+    }
+
     /// Copy one table to a target and give it the key its upsert needs.
     fn load(&self, target: &TargetSpec, table: &TableName, key: &[String], columns: &[(String, String)]) -> Result<Option<u64>, String> {
         let doc = apply::load_doc(&self.task, target, table, columns)?;
@@ -1135,6 +1212,7 @@ impl Replicator {
     /// not stop the targets catching up on what was already stored, and one
     /// target failing does not hold up the others.
     pub fn cycle(&mut self) -> CycleReport {
+        let began = now_rfc3339();
         let mut report = CycleReport::default();
         // Every error below is scrubbed where it is caught: from here it goes
         // to the status, the events and whoever asked.
@@ -1197,6 +1275,9 @@ impl Replicator {
                 also(&mut report.store_error, self.task.scrub(&e));
             }
         }
+        if let Err(e) = self.take_repairs(&mut report) {
+            also(&mut report.capture_error, self.task.scrub(&e));
+        }
         // A batch goes from here once every target here has it and, where
         // the source is read, once it is in the store too.
         let applied_here = self
@@ -1211,6 +1292,13 @@ impl Replicator {
         store::prune(&self.workspace, &self.name, floor, self.task.options.retain_hours);
         if let Err(e) = self.tend() {
             also(&mut report.store_error, self.task.scrub(&e));
+        }
+        // Nothing left to do anywhere here: every change made before this
+        // pass began is on each target, which is what a verify waits for.
+        let all_applied =
+            self.task.targets.iter().filter(|t| self.applies(t)).all(|t| report.applied.iter().any(|a| a.0 == t.name));
+        if all_applied && !report.did_work() && report.errors().is_empty() {
+            self.caught_up_since = Some(began);
         }
         report
     }
@@ -1297,7 +1385,7 @@ fn also(slot: &mut Option<String>, e: String) {
 }
 
 /// Where a runner runs a task, in words.
-fn site_words(site: &Option<String>) -> String {
+pub(super) fn site_words(site: &Option<String>) -> String {
     match site {
         Some(s) => format!("at site {s}"),
         None => "where its source is read".into(),
@@ -1316,6 +1404,9 @@ fn summary(r: &CycleReport) -> String {
     }
     for (t, table, rows) in &r.loaded {
         parts.push(format!("{t}: copied {table}{}", counted(*rows)));
+    }
+    for (t, table, rows) in &r.repaired {
+        parts.push(format!("{t}: put right {rows} row(s) of {table}"));
     }
     if parts.is_empty() {
         "no new changes".into()
@@ -1565,7 +1656,7 @@ fn counted(rows: Option<u64>) -> String {
 
 /// How DuckDB reaches a target's copy of `table`: what attaches the target,
 /// and the table's name there. None for a target it cannot read.
-fn target_relation(target: &TargetSpec, table: &TableName) -> Result<Option<(String, String)>, String> {
+pub(super) fn target_relation(target: &TargetSpec, table: &TableName) -> Result<Option<(String, String)>, String> {
     let (schema, name) = task::target_table(target, table);
     let qi = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
     let props = serde_json::Value::Object(target.properties.clone());

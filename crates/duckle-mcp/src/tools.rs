@@ -382,6 +382,23 @@ pub fn list_tools() -> Value {
                 "task": { "type": "string" },
                 "table": { "type": "string", "description": "schema.table. Default: every table." }
             }, "required": ["workspace", "task"] })),
+        tool("replication_verify",
+            "Compare every row of each table at the source and on each target here, by key, and count the rows each target is missing, has extra, or holds different, with a few of their keys. While the task runs, rows that differed because a change was still on its way are looked at again once it catches up, and only those that stay different are counted (confirmed: true). The keys found are kept for replication_repair. Needs the duckle-runner binary.",
+            json!({ "type": "object", "properties": {
+                "workspace": { "type": "string" },
+                "task": { "type": "string" },
+                "table": { "type": "string", "description": "schema.table. Default: every table." },
+                "target": { "type": "string", "description": "Target name. Default: every target applied here." },
+                "wait": { "type": "integer", "description": "Seconds to wait, at most, for a running task to catch up before looking again. Default 60, at most 600." }
+            }, "required": ["workspace", "task"] })),
+        tool("replication_repair",
+            "Put right the rows the last replication_verify found different in a table: between batches, the task rewrites them from the source as it is then and deletes those the source no longer has, writing no other row. Run replication_verify first; a stopped task does it when it next runs.",
+            json!({ "type": "object", "properties": {
+                "workspace": { "type": "string" },
+                "task": { "type": "string" },
+                "table": { "type": "string", "description": "schema.table" },
+                "target": { "type": "string", "description": "Target name. Default: every target the verify found rows on." }
+            }, "required": ["workspace", "task", "table"] })),
         tool("replication_reset",
             "DESTRUCTIVE. Forget everything a replication task captured, drop its replication slot (PostgreSQL), and copy every table afresh on its next start. Refused while it runs. Pass confirm: true only when the user asked for it.",
             json!({ "type": "object", "properties": {
@@ -459,6 +476,8 @@ pub fn call_tool(params: Value) -> Result<Value, (i64, String)> {
         "replication_stop" => t_replication_stop(&args),
         "replication_reload" => t_replication_reload(&args),
         "replication_compare" => t_replication_runner(&args, "compare", &["table"]),
+        "replication_verify" => t_replication_verify(&args),
+        "replication_repair" => t_replication_repair(&args),
         "replication_reset" => t_replication_destroy(&args, "reset"),
         "replication_remove" => t_replication_destroy(&args, "remove"),
         "baseline_list" => t_baseline_list(&args),
@@ -1905,6 +1924,20 @@ fn t_replication_reload(args: &Value) -> Result<Value, String> {
     let target = arg_str(args, "target");
     duckle_duckdb_engine::replication::request_reload(&ws, &task, table, target, &actor())?;
     Ok(json!({ "task": task, "table": table, "target": target, "reloadRequested": true }))
+}
+
+fn t_replication_verify(args: &Value) -> Result<Value, String> {
+    let wait = args.get("wait").and_then(|v| v.as_u64()).map(|n| n.min(600).to_string());
+    let extra: Vec<&str> = wait.as_deref().map(|w| vec!["--wait", w]).unwrap_or_default();
+    t_replication_runner_with(args, "verify", &["table", "target"], &extra)
+}
+
+fn t_replication_repair(args: &Value) -> Result<Value, String> {
+    let (ws, task) = replication_target(args)?;
+    let table = arg_str(args, "table").ok_or("missing 'table' (schema.table)")?;
+    let target = arg_str(args, "target");
+    let targets = duckle_duckdb_engine::replication::request_repair(&ws, &task, table, target, &actor())?;
+    Ok(json!({ "task": task, "table": table, "targets": targets, "repairRequested": true }))
 }
 
 fn t_replication_destroy(args: &Value, verb: &str) -> Result<Value, String> {

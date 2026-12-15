@@ -1503,6 +1503,25 @@ export type ReplicationComparison = {
     note?: string;
 };
 
+/** What a verify found for one table on one target, row by row. */
+export type ReplicationVerification = {
+    target: string;
+    table: string;
+    sourceRows?: number | null;
+    targetRows?: number | null;
+    missing: number;
+    extra: number;
+    different: number;
+    /** Rows that differed only while a change to them was on its way. */
+    changing: number;
+    /** A few of the keys that differ, and how. */
+    sample: string[];
+    /** Seen twice with the task caught up in between. */
+    confirmed: boolean;
+    matches: boolean;
+    note?: string;
+};
+
 /**
  * Replication tasks of a workspace. Every call is answered by the desktop or by
  * `duckle-runner serve` with the same functions the management console uses, so
@@ -1524,11 +1543,11 @@ export async function replicationSave(
     return await invoke('replication_save', { workspacePath, definition });
 }
 
-/** Start, stop, reload one table of, check, or compare a task. */
+/** Start, stop, reload one table of, check, compare, verify or repair a task. */
 export async function replicationControl(
     workspacePath: string,
     task: string,
-    action: 'start' | 'stop' | 'reload' | 'validate' | 'compare',
+    action: 'start' | 'stop' | 'reload' | 'validate' | 'compare' | 'verify' | 'repair',
     opts: { table?: string; target?: string } = {},
 ): Promise<Record<string, unknown>> {
     return await invoke('replication_control', {

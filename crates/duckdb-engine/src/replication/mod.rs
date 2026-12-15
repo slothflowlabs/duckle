@@ -31,6 +31,7 @@ pub mod state;
 pub mod status;
 pub mod store;
 pub mod task;
+mod verify;
 
 pub use cycle::{compare, remove, request_reload, request_stop, reset, Comparison, CycleReport, Replicator, Resolver};
 pub use mysql::ServerInfo as MysqlServerInfo;
@@ -39,6 +40,7 @@ pub use pg::{Counts, ServerInfo};
 pub use sqlserver::ServerInfo as SqlserverServerInfo;
 pub use status::{list, status, TableStatus, TargetStatus, TaskStatus};
 pub use task::{InitialLoad, Issue, Mode, Options, Severity, SourceSpec, TableName, TargetSpec, Task};
+pub use verify::{request_repair, verify, Verification};
 
 /// Whether a task can be started: its definition loads and has no errors.
 pub fn check(workspace: &std::path::Path, name: &str) -> Result<Vec<Issue>, String> {

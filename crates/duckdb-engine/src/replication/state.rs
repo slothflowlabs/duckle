@@ -235,6 +235,18 @@ pub struct ReloadRequest {
     pub requested_by: String,
 }
 
+/// A request to put right, on one target, the rows of a table that the last
+/// verify there found different.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RepairRequest {
+    /// `schema.table`.
+    pub table: String,
+    pub target: String,
+    pub requested_at: String,
+    pub requested_by: String,
+}
+
 /// What surfaces ask a running task to do. The task reads it between batches.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -242,6 +254,8 @@ pub struct Control {
     pub desired: Desired,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reload: Vec<ReloadRequest>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repair: Vec<RepairRequest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -289,6 +303,10 @@ pub struct Heartbeat {
     pub message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// When the last pass that found nothing left to do began: every change
+    /// made before then had reached each target here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caught_up_since: Option<String>,
 }
 
 pub fn heartbeat_path(workspace: &Path, task: &str) -> PathBuf {

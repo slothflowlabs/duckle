@@ -161,6 +161,7 @@ impl Stage {
                 "replication_start",
                 "replication_events",
                 "replication_compare",
+                "replication_verify",
             ],
             Stage::Repair => &[
                 "replication_status",
@@ -170,6 +171,8 @@ impl Stage {
                 "replication_validate",
                 "replication_stop",
                 "replication_start",
+                "replication_verify",
+                "replication_repair",
                 "replication_reload",
                 "replication_reset",
             ],
@@ -290,18 +293,23 @@ impl Stage {
                  task with replication_start unless it is running: it copies each table once, then \
                  applies every change as it is committed. Read replication_status again until every \
                  table on every target is ready or a target reports an error, then count rows at \
-                 the source and on each target with replication_compare. Hand off with verdict \
-                 \"pass\" only if every table is ready on every target, no target reports an \
-                 error, and any difference compare finds is one batches still waiting explain. \
-                 Otherwise give verdict \"fail\" and list each problem: the table, the target, \
-                 what was expected and what came back. Leave the task running."
+                 the source and on each target with replication_compare, and compare the rows \
+                 themselves with replication_verify. Hand off with verdict \"pass\" only if every \
+                 table is ready on every target, no target reports an error, any difference \
+                 compare finds is one batches still waiting explain, and verify finds no row \
+                 missing, extra or different. Otherwise give verdict \"fail\" and list each \
+                 problem: the table, the target, what was expected and what came back, and the \
+                 keys verify shows. Leave the task running."
             }
             Stage::Repair => {
                 "The tests reported problems. Find each cause with replication_status and \
                  replication_events. Fix the definition with replication_save; a running task takes \
-                 it between batches. Copy one table again with replication_reload when its copy is \
-                 wrong. Stop the task with replication_stop and start it again with \
-                 replication_start when it must start over from where it stopped. The person who \
+                 it between batches. When replication_verify finds rows that differ, put just \
+                 those right with replication_repair: the task rewrites them from the source \
+                 between batches, then verify again. Copy a whole table again with \
+                 replication_reload when most of its copy is wrong. Stop the task with \
+                 replication_stop and start it again with replication_start when it must start \
+                 over from where it stopped. The person who \
                  set the goal lets you reset the task with replication_reset (confirm: true) only \
                  when nothing else can recover it, such as a slot that lost its log: a reset \
                  forgets everything captured and copies every table again, and the task must be \
@@ -2858,6 +2866,7 @@ mod tests {
                     vec![
                         ("replication_start", json!({ "task": "payroll" })),
                         ("replication_compare", json!({})),
+                        ("replication_verify", json!({ "task": "payroll", "wait": 5 })),
                     ],
                 ),
                 ("Tester", "", vec![verdict("every table ready, counts match", "pass")]),
@@ -2881,7 +2890,7 @@ mod tests {
         assert_eq!(done["taskWritten"], json!(true));
 
         let ws_text = ws.to_string_lossy().to_string();
-        assert_eq!(calls.len(), 6, "{calls:?}");
+        assert_eq!(calls.len(), 7, "{calls:?}");
         for (name, args, by) in &calls {
             assert_eq!(args["workspace"], json!(ws_text), "{name} reached another workspace");
             if name != "replication_list" && name != "replication_save" {

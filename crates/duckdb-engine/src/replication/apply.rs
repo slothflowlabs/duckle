@@ -60,25 +60,7 @@ fn doc(nodes: Vec<JsonValue>, edges: Vec<JsonValue>) -> Result<PipelineDoc, Stri
 /// every reload. A history target gets the rows marked as a snapshot, each
 /// with an id of its own. `columns` are the ones replication keeps.
 pub(crate) fn load_doc(task: &Task, target: &TargetSpec, table: &TableName, columns: &[(String, String)]) -> Result<PipelineDoc, String> {
-    let mut src = task.source.properties.clone();
-    src.insert("mode".into(), json!("table"));
-    src.insert("schemaName".into(), json!(table.schema));
-    src.insert("tableName".into(), json!(table.table));
-    if task.sqlserver_source() {
-        // The columns change data capture records and no others, typed as a
-        // captured change is, so a row reads the same either way.
-        let b = super::sqlserver::bracket;
-        let list: Vec<String> = columns.iter().map(|(c, _)| b(c)).collect();
-        src.insert("query".into(), json!(format!("SELECT {} FROM {}.{}", list.join(", "), b(&table.schema), b(&table.table))));
-        src.insert("declaredTypes".into(), json!(true));
-    }
-    if task.oracle_source() {
-        // Each column as the text a captured change carries for it, typed
-        // below the same way, so a row reads the same either way.
-        let q = super::oracle::quoted;
-        let list: Vec<String> = columns.iter().map(|(c, ty)| super::oracle::copied(c, ty)).collect();
-        src.insert("query".into(), json!(format!("SELECT {} FROM {}.{}", list.join(", "), q(&table.schema), q(&table.table))));
-    }
+    let (mut nodes, mut edges, upstream) = source_part(task, table, columns);
     let mut sink = sink_props(target, table);
     sink.insert(
         "mode".into(),
@@ -87,19 +69,6 @@ pub(crate) fn load_doc(task: &Task, target: &TargetSpec, table: &TableName, colu
             _ => "overwrite",
         }),
     );
-    let mut nodes = vec![node("src", "source", &table.to_string(), &task.source.component_id, src, 0.0, 0.0)];
-    let mut edges = Vec::new();
-    let mut upstream = "src";
-    if task.oracle_source() {
-        let q = |c: &str| format!("\"{}\"", c.replace('"', "\"\""));
-        let list: Vec<String> = columns.iter().map(|(c, ty)| format!("{} AS {}", super::oracle::typed(&q(c), ty), q(c))).collect();
-        let mut p = Map::new();
-        p.insert("sql".into(), json!(format!("SELECT {} FROM \"src\"", list.join(", "))));
-        p.insert("rawSql".into(), json!(true));
-        nodes.push(node("cast", "transform", "type as captured", "code.sql", p, 125.0, 0.0));
-        edges.push(edge("ec", "src", "cast"));
-        upstream = "cast";
-    }
     let into_sink = if target.mode == Mode::History {
         let sql = format!(
             "SELECT *, 'snapshot' AS _duckle_op, CAST(NULL AS VARCHAR) AS _duckle_lsn, \
@@ -119,6 +88,113 @@ pub(crate) fn load_doc(task: &Task, target: &TargetSpec, table: &TableName, colu
     nodes.push(node("dst", "sink", &table.to_string(), &target.component_id, sink, 500.0, 0.0));
     edges.push(edge("e1", into_sink, "dst"));
     doc(nodes, edges)
+}
+
+/// The steps that read one source table as replication keeps it, and the id
+/// of the last: what a first copy reads, and what verify and repair read, so
+/// a row is read the same way by each of them.
+pub(crate) fn source_part(task: &Task, table: &TableName, columns: &[(String, String)]) -> (Vec<JsonValue>, Vec<JsonValue>, &'static str) {
+    let mut src = task.source.properties.clone();
+    src.insert("mode".into(), json!("table"));
+    src.insert("schemaName".into(), json!(table.schema));
+    src.insert("tableName".into(), json!(table.table));
+    if task.sqlserver_source() {
+        // The columns change data capture records and no others, typed as a
+        // captured change is, so a row reads the same either way.
+        let b = super::sqlserver::bracket;
+        let list: Vec<String> = columns.iter().map(|(c, _)| b(c)).collect();
+        src.insert("query".into(), json!(format!("SELECT {} FROM {}.{}", list.join(", "), b(&table.schema), b(&table.table))));
+        src.insert("declaredTypes".into(), json!(true));
+    }
+    if task.oracle_source() {
+        // Each column as the text a captured change carries for it, typed
+        // below the same way, so a row reads the same either way.
+        let q = super::oracle::quoted;
+        let list: Vec<String> = columns.iter().map(|(c, ty)| super::oracle::copied(c, ty)).collect();
+        src.insert("query".into(), json!(format!("SELECT {} FROM {}.{}", list.join(", "), q(&table.schema), q(&table.table))));
+    }
+    let mut nodes = vec![node("src", "source", &table.to_string(), &task.source.component_id, src, 0.0, 0.0)];
+    let mut edges = Vec::new();
+    let mut upstream = "src";
+    if task.oracle_source() {
+        let q = |c: &str| format!("\"{}\"", c.replace('"', "\"\""));
+        let list: Vec<String> = columns.iter().map(|(c, ty)| format!("{} AS {}", super::oracle::typed(&q(c), ty), q(c))).collect();
+        let mut p = Map::new();
+        p.insert("sql".into(), json!(format!("SELECT {} FROM \"src\"", list.join(", "))));
+        p.insert("rawSql".into(), json!(true));
+        nodes.push(node("cast", "transform", "type as captured", "code.sql", p, 125.0, 0.0));
+        edges.push(edge("ec", "src", "cast"));
+        upstream = "cast";
+    }
+    (nodes, edges, upstream)
+}
+
+/// A pipeline that reads one source table, as its first copy reads it, into
+/// a Parquet file: the source's side of a verify.
+pub(crate) fn dump_doc(task: &Task, table: &TableName, columns: &[(String, String)], path: &Path) -> Result<PipelineDoc, String> {
+    let (mut nodes, mut edges, upstream) = source_part(task, table, columns);
+    let mut p = Map::new();
+    p.insert("path".into(), json!(path.display().to_string().replace('\\', "/")));
+    nodes.push(node("dst", "sink", &format!("{table} to compare"), "snk.parquet", p, 500.0, 0.0));
+    edges.push(edge("e1", upstream, "dst"));
+    doc(nodes, edges)
+}
+
+/// A pipeline that rewrites, on a mirror target, the rows a verify found
+/// different: what the source holds for them now, through the target's own
+/// sink, and a delete for each the source no longer has.
+pub(crate) fn repair_doc(
+    task: &Task,
+    target: &TargetSpec,
+    table: &TableName,
+    columns: &[(String, String)],
+    key: &[String],
+    differences: &Path,
+) -> Result<PipelineDoc, String> {
+    if key.is_empty() {
+        return Err(format!("{table} has no key to match rows on"));
+    }
+    let (mut nodes, mut edges, upstream) = source_part(task, table, columns);
+    let names: Vec<String> = columns.iter().map(|(c, _)| c.clone()).collect();
+    let file = differences.display().to_string().replace('\\', "/");
+    let mut p = Map::new();
+    p.insert("sql".into(), json!(repair_sql(upstream, &file, key, &names)));
+    p.insert("rawSql".into(), json!(true));
+    nodes.push(node("fix", "transform", "rows to repair", "code.sql", p, 250.0, 0.0));
+    edges.push(edge("ef", upstream, "fix"));
+    let mut props = sink_props(target, table);
+    props.insert("mode".into(), json!("upsert"));
+    props.insert("conflictColumns".into(), json!(key));
+    props.insert("deleteColumn".into(), json!("_duckle_op"));
+    props.insert("deleteValue".into(), json!("delete"));
+    props.remove("validateBeforeInsert");
+    nodes.push(node("dst", "sink", &table.to_string(), &target.component_id, props, 500.0, 0.0));
+    edges.push(edge("e1", "fix", "dst"));
+    doc(nodes, edges)
+}
+
+/// The rows a repair writes, from the step `upstream` that reads the source
+/// table and the `differences` a verify found: each key's row as the source
+/// holds it now, marked to be written, and each key the source no longer has,
+/// marked to be deleted. Nothing else is touched.
+pub(crate) fn repair_sql(upstream: &str, differences: &str, key: &[String], columns: &[String]) -> String {
+    let keys: Vec<String> = key.iter().map(|k| q(k)).collect();
+    let on: Vec<String> = key.iter().map(|k| format!("s.{0} = d.{0}", q(k))).collect();
+    let cols: Vec<String> = columns.iter().map(|c| format!("s.{}", q(c))).collect();
+    let d_keys: Vec<String> = key.iter().map(|k| format!("d.{}", q(k))).collect();
+    format!(
+        "WITH d AS (SELECT DISTINCT {} FROM read_parquet({})), s AS (SELECT * FROM {}) \
+         SELECT {}, 'upsert' AS _duckle_op FROM s SEMI JOIN d ON {} \
+         UNION ALL BY NAME \
+         SELECT {}, 'delete' AS _duckle_op FROM d ANTI JOIN s ON {}",
+        keys.join(", "),
+        sql_text(differences),
+        q(upstream),
+        cols.join(", "),
+        on.join(" AND "),
+        d_keys.join(", "),
+        on.join(" AND ")
+    )
 }
 
 /// One table's stored changes across a run of batches.
@@ -379,6 +455,26 @@ mod tests {
         let t = batches(vec![a.display().to_string().replace('\\', "/")], false);
         let got = rows(&bin, &format!("SELECT id, _duckle_op, {CHANGE_ID} FROM ({}) ORDER BY 3", history_sql(&t)));
         assert_eq!(got, vec!["1|insert|9-1", "1|update|9-2", "1|delete|9-3"]);
+    }
+
+    /// A repair writes each key the source still has, as the source has it
+    /// now, and deletes each it no longer has; a key not named is left alone,
+    /// and a key typed as the target holds it still finds its source row.
+    #[test]
+    fn a_repair_rewrites_the_keys_named_and_deletes_the_ones_gone() {
+        let Some(bin) = duckdb() else { return eprintln!("skipping: DUCKLE_DUCKDB_BIN") };
+        let dir = tempfile::tempdir().unwrap();
+        let diff = dir.path().join("d.parquet").display().to_string().replace('\\', "/");
+        rows(
+            &bin,
+            &format!("COPY (SELECT * FROM (VALUES (2::BIGINT, 'different'), (3::BIGINT, 'extra')) v(id, _duckle_diff)) TO '{diff}' (FORMAT parquet)"),
+        );
+        let sql = repair_sql("src", &diff, &["id".into()], &["id".into(), "note".into()]);
+        let got = rows(
+            &bin,
+            &format!("CREATE TABLE src AS SELECT * FROM (VALUES (1, 'one'), (2, 'two')) v(id, note); SELECT id, note, _duckle_op FROM ({sql}) ORDER BY id"),
+        );
+        assert_eq!(got, vec!["2|two|upsert", "3|NULL|delete"]);
     }
 
     fn target(component: &str, schema: Option<&str>) -> TargetSpec {

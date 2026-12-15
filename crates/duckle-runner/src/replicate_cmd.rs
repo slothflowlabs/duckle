@@ -27,6 +27,12 @@ fn usage() -> ExitCode {
          \x20                          copy a table again, on one target or all\n\
          \x20 compare <task> [--table schema.table]\n\
          \x20                          row counts at the source and on each target\n\
+         \x20 verify <task> [--table schema.table] [--target NAME] [--wait SECONDS]\n\
+         \x20                          compare every row by its key; while the task runs, wait up to\n\
+         \x20                          SECONDS (60) for it to catch up and look again\n\
+         \x20 repair <task> --table schema.table [--target NAME]\n\
+         \x20                          rewrite from the source the rows the last verify found\n\
+         \x20                          different, between batches, and delete the ones it lacks\n\
          \x20 events <task> [--limit N]\n\
          \x20                          what happened: starts, stops, loads, errors\n\
          \x20 reset <task> --yes       forget everything captured and copy every table afresh\n\
@@ -72,6 +78,7 @@ struct Args {
     table: Option<String>,
     target: Option<String>,
     max_cycles: Option<u64>,
+    wait: Option<u64>,
     limit: usize,
     by: String,
 }
@@ -95,6 +102,7 @@ fn parse() -> Result<Args, String> {
                 a.max_cycles = Some(value("--max-cycles")?.parse().map_err(|_| "--max-cycles takes a number")?)
             }
             "--limit" => a.limit = value("--limit")?.parse().map_err(|_| "--limit takes a number")?,
+            "--wait" => a.wait = Some(value("--wait")?.parse().map_err(|_| "--wait takes a number of seconds")?),
             other if other.starts_with('-') => return Err(format!("unknown flag {other}")),
             other if a.task.is_none() => a.task = Some(other.to_string()),
             other => return Err(format!("unexpected argument {other}")),
@@ -125,6 +133,8 @@ pub fn run() -> ExitCode {
         "stop" => stop(&a),
         "reload" => reload(&a),
         "compare" => compare(&a),
+        "verify" => verify(&a),
+        "repair" => repair(&a),
         "events" => events(&a),
         "reset" => reset(&a),
         "remove" => remove(&a),
@@ -394,6 +404,54 @@ fn reload(a: &Args) -> Result<u8, String> {
     Ok(0)
 }
 
+/// How long a verify waits, at most, for a running task to catch up.
+const VERIFY_WAIT_SECS: u64 = 60;
+
+fn verify(a: &Args) -> Result<u8, String> {
+    let t = resolved(a)?;
+    let wait = std::time::Duration::from_secs(a.wait.unwrap_or(VERIFY_WAIT_SECS));
+    let rows = replication::verify(&engine(a)?, &a.workspace, &t, a.table.as_deref(), a.target.as_deref(), wait)?;
+    if a.json {
+        print_json(&rows);
+    } else {
+        for v in &rows {
+            let n = |v: Option<u64>| v.map(|n| n.to_string()).unwrap_or_else(|| "?".into());
+            let verdict = if v.matches {
+                "same".to_string()
+            } else if v.missing + v.extra + v.different > 0 {
+                format!(
+                    "DIFFERENT: {} missing, {} extra, {} different{}",
+                    v.missing,
+                    v.extra,
+                    v.different,
+                    if v.confirmed { "" } else { " (unconfirmed)" }
+                )
+            } else {
+                "NOT CHECKED".to_string()
+            };
+            println!("{:<8} {:<32} source {:>10}  target {:>10}  {verdict}", v.target, v.table, n(v.source_rows), n(v.target_rows));
+            if !v.sample.is_empty() {
+                println!("{:<41} e.g. {}", "", v.sample.join("; "));
+            }
+            if let Some(note) = &v.note {
+                println!("{:<41} ({note})", "");
+            }
+        }
+    }
+    Ok(if rows.iter().all(|v| v.matches) { 0 } else { 1 })
+}
+
+fn repair(a: &Args) -> Result<u8, String> {
+    let table = a.table.as_deref().ok_or("--table schema.table is required")?;
+    let targets = replication::request_repair(&a.workspace, name(a), table, a.target.as_deref(), &a.by)?;
+    println!(
+        "{}: the rows the last verify found different in {table} on {} will be put right on the next pass",
+        name(a),
+        targets.join(", ")
+    );
+    Ok(0)
+}
+
 fn compare(a: &Args) -> Result<u8, String> {
     let t = resolved(a)?;
     let rows = replication::compare(&engine(a)?, &a.workspace, &t, a.table.as_deref())?;
@@ -535,7 +593,27 @@ pub fn api_action(workspace: &Path, duckdb: &Path, body: &JsonValue, by: &str) -
             let engine = DuckdbEngine::new(duckdb.to_path_buf());
             Ok(json!({ "comparison": replication::compare(&engine, workspace, &t, text_arg(body, "table"))? }))
         }
-        other => Err(format!("unknown action '{other}': start, stop, reload, validate or compare")),
+        "verify" => {
+            let t = resolved_task(workspace, name)?;
+            let engine = DuckdbEngine::new(duckdb.to_path_buf());
+            // A request holds a connection open while it waits: ten minutes at most.
+            let wait = body.get("wait").and_then(|v| v.as_u64()).unwrap_or(VERIFY_WAIT_SECS).min(600);
+            let found = replication::verify(
+                &engine,
+                workspace,
+                &t,
+                text_arg(body, "table"),
+                text_arg(body, "target"),
+                std::time::Duration::from_secs(wait),
+            )?;
+            Ok(json!({ "verification": found }))
+        }
+        "repair" => {
+            let table = text_arg(body, "table").ok_or("repair needs a table")?;
+            let targets = replication::request_repair(workspace, name, table, text_arg(body, "target"), by)?;
+            Ok(json!({ "repairRequested": table, "targets": targets }))
+        }
+        other => Err(format!("unknown action '{other}': start, stop, reload, validate, compare, verify or repair")),
     }
 }
 
@@ -682,5 +760,28 @@ mod tests {
         assert!(!store.url.contains("${workspace}") && store.url.ends_with("store"), "{}", store.url);
         assert_eq!(store.storage_options["aws_secret_access_key"], json!("from-the-environment"));
         assert_eq!(t.targets[0].properties["database"], json!("x.duckdb"), "the targets are still filled in from their own nodes");
+    }
+
+    /// A repair asked for over the API names its table, and is refused until a
+    /// verify has found rows to put right; the actions are listed when one is
+    /// not known.
+    #[test]
+    fn a_repair_waits_for_a_verify_to_find_something() {
+        let ws = tempfile::tempdir().unwrap();
+        let t: Task = serde_json::from_value(json!({
+            "name": "t",
+            "source": {"componentId": "src.postgres", "properties": {}, "tables": ["public.a"]},
+            "targets": [{"name": "x", "componentId": "snk.duckdb", "properties": {"database": "x.duckdb"}}]
+        }))
+        .unwrap();
+        replication::task::save(ws.path(), &t).unwrap();
+        let duckdb = Path::new("duckdb");
+        let ask = |body: JsonValue| api_action(ws.path(), duckdb, &body, "alice").unwrap_err();
+        assert_eq!(ask(json!({"task": "t", "action": "repair"})), "repair needs a table");
+        let refused = ask(json!({"task": "t", "action": "repair", "table": "public.a"}));
+        assert!(refused.contains("verify it first"), "{refused}");
+        assert!(replication::state::read_control(ws.path(), "t").repair.is_empty(), "nothing was queued");
+        let unknown = ask(json!({"task": "t", "action": "fix"}));
+        assert!(unknown.contains("verify or repair"), "{unknown}");
     }
 }
