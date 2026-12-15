@@ -7514,6 +7514,18 @@ fn sql_literal(v: &JsonValue, target_type: Option<&str>, dialect: Dialect) -> St
                     }
                 }
             }
+            // SQL Server's DATETIMEOFFSET takes an offset as +HH:MM only, and
+            // DuckDB prints a whole-hour one as +HH (every host in UTC): the
+            // minutes are added. Keyed off the column type, as above.
+            if dialect == Dialect::SqlServer {
+                if let Some(t) = target_type {
+                    let norm = t.trim().to_ascii_uppercase();
+                    let whole_hour = s.len() > 3 && matches!(s.as_bytes()[s.len() - 3], b'+' | b'-');
+                    if (norm.contains("TIME ZONE") || norm.contains("TIMESTAMPTZ")) && whole_hour {
+                        return quote(&format!("{s}:00"));
+                    }
+                }
+            }
             quote(s)
         }
         JsonValue::Array(_) | JsonValue::Object(_) => {
@@ -10189,6 +10201,22 @@ mod sql_literal_tests {
             sql_literal(&json!("2024-12-31 09:00:00+00"), Some("TIMESTAMP WITH TIME ZONE"), d),
             "TO_TIMESTAMP_TZ('2024-12-31 09:00:00+00', 'YYYY-MM-DD HH24:MI:SS.FF6 TZR')"
         );
+    }
+
+    /// SQL Server's DATETIMEOFFSET takes an offset as +HH:MM only, and
+    /// DuckDB prints a whole-hour one as +HH, as on every host in UTC: the
+    /// minutes are added. The column type decides, never the value's shape.
+    #[test]
+    fn sqlserver_time_zone_offsets_carry_minutes() {
+        let d = Dialect::SqlServer;
+        let tz = Some("TIMESTAMP WITH TIME ZONE");
+        assert_eq!(sql_literal(&json!("2026-12-15 09:04:12.123456+00"), tz, d), "'2026-12-15 09:04:12.123456+00:00'");
+        assert_eq!(sql_literal(&json!("2026-12-15 04:04:12-05"), Some("TIMESTAMPTZ"), d), "'2026-12-15 04:04:12-05:00'");
+        assert_eq!(sql_literal(&json!("2026-12-15 14:34:12.5+05:30"), tz, d), "'2026-12-15 14:34:12.5+05:30'");
+        assert_eq!(sql_literal(&json!("infinity"), tz, d), "'infinity'");
+        assert_eq!(sql_literal(&json!(""), tz, d), "''");
+        assert_eq!(sql_literal(&json!("2026-12-15 09:04:12+00"), Some("VARCHAR"), d), "'2026-12-15 09:04:12+00'");
+        assert_eq!(sql_literal(&json!("2026-12-15 09:04:12+00"), None, d), "'2026-12-15 09:04:12+00'");
     }
 
     #[test]
