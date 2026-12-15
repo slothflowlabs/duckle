@@ -1785,16 +1785,35 @@ mod tests {
     }
 
     fn workspace() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "duckle-swarm-test-{}-{}",
-            std::process::id(),
+        workspace_at(
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
+                .as_nanos(),
+        )
+    }
+
+    /// A folder for one test, its own even when the clock reads the same for
+    /// two: macOS reads it to the microsecond, and two tests started in the
+    /// same one shared a folder until the first to finish deleted it.
+    fn workspace_at(nanos: u128) -> PathBuf {
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "duckle-swarm-test-{}-{}-{}",
+            std::process::id(),
+            nanos,
+            MADE.fetch_add(1, Ordering::SeqCst)
         ));
         std::fs::create_dir_all(dir.join("pipelines")).unwrap();
         dir
+    }
+
+    #[test]
+    fn two_tests_started_in_the_same_microsecond_get_a_folder_each() {
+        let (a, b) = (workspace_at(7), workspace_at(7));
+        assert_ne!(a, b);
+        let _ = std::fs::remove_dir_all(a);
+        let _ = std::fs::remove_dir_all(b);
     }
 
     fn custom(id: &str, name: &str, stage: Stage, brief: &str) -> AgentSpec {
