@@ -471,6 +471,7 @@ function TaskCard(p: {
                         <span className="repl-dim">
                             {t.component}
                             {t.mode === 'history' ? ', history' : ''}
+                            {t.site ? `, site ${t.site}` : ''}
                         </span>
                         <span>
                             {t.backlog > 0

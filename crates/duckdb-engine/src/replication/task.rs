@@ -20,6 +20,9 @@ pub struct Task {
     pub targets: Vec<TargetSpec>,
     #[serde(default)]
     pub options: Options,
+    /// A store every site can reach, for targets applied at another site.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<StoreSpec>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -61,6 +64,66 @@ pub struct TargetSpec {
     pub mode: Mode,
     #[serde(default)]
     pub initial_load: InitialLoad,
+    /// Where this target is applied: by a runner whose
+    /// DUCKLE_REPLICATION_SITE names this site, from the batches in the
+    /// task's store. None: where the source is read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
+}
+
+/// Where a task's batches are kept for its other sites: an object store, or
+/// a folder every site can reach.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StoreSpec {
+    /// `s3://bucket/prefix`, `gs://bucket/prefix`, `az://container/prefix`,
+    /// or a folder.
+    pub url: String,
+    /// What the store's client takes, under its own names (`aws_region`,
+    /// `aws_access_key_id`, `google_service_account_key`,
+    /// `azure_storage_account_name` and the rest), with `${ENV:...}` for
+    /// anything secret. One not given is read from the environment, as the
+    /// cloud's own tools read it.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub storage_options: Map<String, JsonValue>,
+}
+
+impl StoreSpec {
+    /// The options as the client takes them: each one text.
+    pub(crate) fn options(&self) -> Result<Vec<(String, String)>, String> {
+        self.storage_options
+            .iter()
+            .map(|(k, v)| match v {
+                JsonValue::String(s) => Ok((k.clone(), s.clone())),
+                JsonValue::Bool(_) | JsonValue::Number(_) => Ok((k.clone(), v.to_string())),
+                _ => Err(format!("store.storageOptions.{k} must be text")),
+            })
+            .collect()
+    }
+}
+
+/// What is wrong with a store's URL, found without reaching the store.
+fn store_problem(url: &str) -> Option<String> {
+    let url = url.trim();
+    if url.is_empty() {
+        return Some("give the store: s3://bucket/prefix, gs://bucket/prefix, az://container/prefix or a folder".into());
+    }
+    if url.contains("${") {
+        return None;
+    }
+    if !url.contains("://") {
+        let whole = Path::new(url).is_absolute();
+        return (!whole).then(|| format!("'{url}' is not a whole path: give the folder from its root, as every site reaches it"));
+    }
+    use object_store::ObjectStoreScheme as S;
+    match url::Url::parse(url) {
+        Err(e) => Some(format!("'{url}' is not a URL: {e}")),
+        Ok(u) if u.scheme() == "file" => None,
+        Ok(u) => match S::parse(&u) {
+            Ok((S::AmazonS3 | S::GoogleCloudStorage | S::MicrosoftAzure, _)) => None,
+            _ => Some(format!("'{url}' is not a store replication can use: give s3://, gs://, az:// or a folder")),
+        },
+    }
 }
 
 /// What a target holds.
@@ -412,6 +475,16 @@ pub fn validate(task: &Task) -> Vec<Issue> {
                 }
             }
         }
+        if let Some(site) = &target.site {
+            if !valid_name(site, 32) {
+                err(&at("site"), format!("'{site}' is not a usable site name: 1-32 lowercase letters, digits, '-' or '_'"));
+            } else if task.store.is_none() {
+                err(
+                    &at("site"),
+                    format!("a target applied at site {site} takes its batches from a store every site reaches: set store.url"),
+                );
+            }
+        }
         if target.mode == Mode::History && target.initial_load == InitialLoad::Truncate {
             err(
                 &at("initialLoad"),
@@ -421,6 +494,15 @@ pub fn validate(task: &Task) -> Vec<Issue> {
         secret_warnings(&target.properties, &at("properties"), &mut out_warn(&mut warnings));
     }
     secret_warnings(&task.source.properties, "source.properties", &mut out_warn(&mut warnings));
+    if let Some(store) = &task.store {
+        if let Some(problem) = store_problem(&store.url) {
+            err("store.url", problem);
+        }
+        if let Err(e) = store.options() {
+            err("store.storageOptions", e);
+        }
+        secret_warnings(&store.storage_options, "store.storageOptions", &mut out_warn(&mut warnings));
+    }
     if task.options.max_batch_changes == 0 {
         err("options.maxBatchChanges", "must be at least 1".into());
     }
@@ -456,6 +538,7 @@ impl Task {
     pub fn scrub(&self, text: &str) -> String {
         let mut secrets: Vec<String> = std::iter::once(&self.source.properties)
             .chain(self.targets.iter().map(|t| &t.properties))
+            .chain(self.store.iter().map(|s| &s.storage_options))
             .flat_map(|props| props.iter())
             .filter(|(key, _)| crate::util::is_secret_prop_key(key))
             .filter_map(|(_, value)| value.as_str())
@@ -493,6 +576,9 @@ pub fn masked(task: &Task) -> Task {
     for target in &mut t.targets {
         mask(&mut target.properties);
     }
+    if let Some(store) = &mut t.store {
+        mask(&mut store.storage_options);
+    }
     t
 }
 
@@ -515,6 +601,10 @@ pub fn unmask(edited: &mut Task, saved: Option<&Task>) -> Result<(), String> {
     for t in &mut edited.targets {
         let from = saved.and_then(|s| s.target(&t.name)).map(|x| &x.properties);
         fill(&mut t.properties, from, &format!("targets.{}.properties", t.name))?;
+    }
+    if let Some(store) = &mut edited.store {
+        let from = saved.and_then(|s| s.store.as_ref()).map(|s| &s.storage_options);
+        fill(&mut store.storage_options, from, "store.storageOptions")?;
     }
     Ok(())
 }
@@ -758,5 +848,64 @@ mod tests {
         let err = save(dir.path(), &t).expect_err("no targets");
         assert!(err.contains("targets"), "{err}");
         assert!(!definition_path(dir.path(), "orders-eu").exists());
+    }
+
+    fn fields(issues: &[Issue]) -> Vec<&str> {
+        errors(issues).iter().map(|i| i.field.as_str()).collect()
+    }
+
+    /// A target at another site takes its batches from a store, which must be
+    /// one replication can reach from every site.
+    #[test]
+    fn a_target_at_another_site_needs_a_store_every_site_reaches() {
+        let mut t = task();
+        t.targets[0].site = Some("eu".into());
+        assert_eq!(fields(&validate(&t)), vec!["targets[0].site"], "no store");
+
+        let store = |url: &str| Some(StoreSpec { url: url.into(), storage_options: Map::new() });
+        let folder = std::env::temp_dir().join("duckle-store").to_string_lossy().into_owned();
+        for good in ["s3://bucket/duckle", "gs://bucket", "az://container/prefix", folder.as_str(), "${ENV:STORE_URL}"] {
+            t.store = store(good);
+            assert!(errors(&validate(&t)).is_empty(), "{good}: {:?}", validate(&t));
+        }
+        for bad in ["", "shared/store", "ftp://host/store", "http://"] {
+            t.store = store(bad);
+            assert_eq!(fields(&validate(&t)), vec!["store.url"], "{bad:?}");
+        }
+
+        t.store = store("s3://bucket/duckle");
+        t.targets[0].site = Some("EU West".into());
+        assert_eq!(fields(&validate(&t)), vec!["targets[0].site"], "not a usable name");
+    }
+
+    /// The store's options are its client's own, as text; a literal secret
+    /// among them is warned of, hidden when shown, kept through an edit and
+    /// scrubbed from errors, as the source's and targets' are.
+    #[test]
+    fn a_store_secret_is_treated_as_every_other_secret() {
+        let mut saved = task();
+        let mut opts = Map::new();
+        opts.insert("aws_region".into(), json!("eu-west-1"));
+        opts.insert("aws_secret_access_key".into(), json!("store-Secret-5"));
+        saved.store = Some(StoreSpec { url: "s3://bucket/duckle".into(), storage_options: opts });
+        let issues = validate(&saved);
+        assert!(errors(&issues).is_empty(), "{issues:?}");
+        let warned: Vec<&str> = issues.iter().map(|i| i.field.as_str()).collect();
+        assert_eq!(warned, vec!["store.storageOptions.aws_secret_access_key"]);
+
+        let shown = masked(&saved);
+        let shown_opts = &shown.store.as_ref().unwrap().storage_options;
+        assert_eq!(shown_opts["aws_secret_access_key"], json!(MASK));
+        assert_eq!(shown_opts["aws_region"], json!("eu-west-1"));
+        let mut edited = shown.clone();
+        unmask(&mut edited, Some(&saved)).unwrap();
+        assert_eq!(edited.store.unwrap().storage_options["aws_secret_access_key"], json!("store-Secret-5"));
+        let err = unmask(&mut shown.clone(), None).unwrap_err();
+        assert!(err.contains("store.storageOptions.aws_secret_access_key"), "{err}");
+
+        assert!(!saved.scrub("the store refused store-Secret-5").contains("store-Secret-5"));
+
+        saved.store.as_mut().unwrap().storage_options.insert("aws_region".into(), json!(["eu-west-1"]));
+        assert_eq!(fields(&validate(&saved)), vec!["store.storageOptions"], "a list is not text");
     }
 }

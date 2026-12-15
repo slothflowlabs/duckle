@@ -94,12 +94,22 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 /// Check every file of a batch against its manifest. Changed, missing or
 /// extra-long files all fail: a batch is applied exactly as it was stored.
 pub fn verify(workspace: &Path, task: &str, m: &Manifest) -> Result<(), String> {
-    let dir = batch_dir(workspace, task, m.seq);
+    verify_in(&batch_dir(workspace, task, m.seq), m)
+}
+
+/// A file a manifest names, in its batch's folder `dir`. A name that would
+/// reach outside the folder is refused.
+pub(crate) fn file_in(dir: &Path, seq: u64, file: &str) -> Result<PathBuf, String> {
+    if file.contains(['/', '\\']) || file.starts_with('.') {
+        return Err(format!("batch {seq} names a file outside its folder: {file}"));
+    }
+    Ok(dir.join(file))
+}
+
+/// `verify`, for a batch whose files are in `dir`.
+pub(crate) fn verify_in(dir: &Path, m: &Manifest) -> Result<(), String> {
     for t in &m.tables {
-        if t.file.contains(['/', '\\']) || t.file.starts_with('.') {
-            return Err(format!("batch {} names a file outside its folder: {}", m.seq, t.file));
-        }
-        let path = dir.join(&t.file);
+        let path = file_in(dir, m.seq, &t.file)?;
         let bytes = std::fs::read(&path).map_err(|e| format!("batch {}: read {}: {e}", m.seq, path.display()))?;
         let got = sha256_hex(&bytes);
         if got != t.sha256 {

@@ -50,7 +50,12 @@ fn usage() -> ExitCode {
          (dbo.orders), with change data capture on for the database and each table.\n\
          An Oracle source is \"componentId\": \"src.oracle\", its tables written schema.table\n\
          (HR.ORDERS), read from the redo with LogMiner: the database in ARCHIVELOG mode and each\n\
-         table logging all its columns."
+         table logging all its columns.\n\
+         \n\
+         A target applied in another region is given a \"site\", such as \"eu\", and the task a\n\
+         store both reach: \"store\": {{ \"url\": \"s3://bucket/prefix\" }} (or gs://, az://, a shared\n\
+         folder). Where the source is read, every batch is put there; a runner started with\n\
+         DUCKLE_REPLICATION_SITE=eu applies only the eu targets, from the store."
     );
     ExitCode::from(2)
 }
@@ -154,6 +159,12 @@ pub fn resolver(workspace: PathBuf) -> Resolver {
         for t in &task.targets {
             nodes.push(node(&format!("target-{}", t.name), &t.component_id, &t.properties));
         }
+        if let Some(s) = &task.store {
+            let mut props = serde_json::Map::new();
+            props.insert("url".into(), json!(s.url));
+            props.insert("storageOptions".into(), JsonValue::Object(s.storage_options.clone()));
+            nodes.push(node("store", "replication.store", &props));
+        }
         let mut doc: PipelineDoc =
             serde_json::from_value(json!({"nodes": nodes, "edges": []})).map_err(|e| e.to_string())?;
         duckle_secrets::resolve_connection_refs(&workspace, &mut doc.nodes)?;
@@ -165,6 +176,11 @@ pub fn resolver(workspace: PathBuf) -> Resolver {
         task.source.properties = props(0);
         for (i, t) in task.targets.iter_mut().enumerate() {
             t.properties = props(i + 1);
+        }
+        if let Some(s) = &mut task.store {
+            let p = props(task.targets.len() + 1);
+            s.url = p.get("url").and_then(JsonValue::as_str).unwrap_or_default().to_string();
+            s.storage_options = p.get("storageOptions").and_then(JsonValue::as_object).cloned().unwrap_or_default();
         }
         Ok(())
     })
@@ -329,16 +345,19 @@ fn validate(a: &Args) -> Result<u8, String> {
 
 fn run_here(a: &Args) -> Result<u8, String> {
     std::env::set_var("DUCKLE_WORKSPACE", &a.workspace);
-    let mut r = replication::Replicator::new(engine(a)?, &a.workspace, name(a), &a.by, resolver(a.workspace.clone()))?;
+    let site = std::env::var("DUCKLE_REPLICATION_SITE").ok();
+    let mut r = replication::Replicator::new(engine(a)?, &a.workspace, name(a), &a.by, resolver(a.workspace.clone()))?
+        .at_site(site.clone());
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     if let Err(e) = ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed)) {
         eprintln!("replicate: could not install a Ctrl-C handler ({e}); Ctrl-C will stop the process at once");
     }
     eprintln!(
-        "duckle-runner replicate: {} (workspace {}). Ctrl-C stops after the batch in flight.",
+        "duckle-runner replicate: {} (workspace {}{}). Ctrl-C stops after the batch in flight.",
         name(a),
-        a.workspace.display()
+        a.workspace.display(),
+        site.as_deref().map(|s| format!(", site {s}")).unwrap_or_default()
     );
     let cycles = r.run(a.max_cycles, stop)?;
     eprintln!("duckle-runner replicate: stopped after {cycles} pass(es)");
@@ -643,5 +662,25 @@ mod tests {
         assert_eq!(t.source.properties["host"], json!("db.internal"));
         let db = t.targets[0].properties["database"].as_str().unwrap().to_string();
         assert!(!db.contains("${workspace}"), "{db}");
+    }
+
+    /// The store's url and options take the same passes, so its secret can
+    /// stay in the environment and its folder sit beside the workspace.
+    #[test]
+    fn a_stores_references_are_filled_in_too() {
+        let ws = tempfile::tempdir().unwrap();
+        let mut t: Task = serde_json::from_value(json!({
+            "name": "t",
+            "source": {"componentId": "src.postgres", "properties": {}, "tables": ["public.a"]},
+            "targets": [{"name": "x", "componentId": "snk.duckdb", "properties": {"database": "x.duckdb"}}],
+            "store": {"url": "${workspace}/store", "storageOptions": {"aws_secret_access_key": "${ENV:REPL_TEST_STORE_KEY}"}}
+        }))
+        .unwrap();
+        std::env::set_var("REPL_TEST_STORE_KEY", "from-the-environment");
+        resolver(ws.path().to_path_buf())(&mut t).unwrap();
+        let store = t.store.expect("the store is kept");
+        assert!(!store.url.contains("${workspace}") && store.url.ends_with("store"), "{}", store.url);
+        assert_eq!(store.storage_options["aws_secret_access_key"], json!("from-the-environment"));
+        assert_eq!(t.targets[0].properties["database"], json!("x.duckdb"), "the targets are still filled in from their own nodes");
     }
 }

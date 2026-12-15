@@ -89,6 +89,9 @@ pub struct CaptureState {
     /// The capture instance each SQL Server table is read from.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub instances: BTreeMap<String, String>,
+    /// Where the task stands in the store it shares with other sites.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<Shared>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
 }
@@ -103,6 +106,36 @@ pub fn read_capture(workspace: &Path, task: &str) -> CaptureState {
 
 pub fn write_capture(workspace: &Path, task: &str, state: &CaptureState) -> Result<(), String> {
     write_json(&capture_path(workspace, task), state)
+}
+
+/// Where a task stands in the store it shares with other sites.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Shared {
+    /// Begun when the task first puts its batches in the store, and again
+    /// after a reset.
+    pub generation: String,
+    /// The oldest batch still in the store.
+    pub first_seq: u64,
+    /// Every batch up to this one is in the store.
+    pub put_seq: u64,
+}
+
+/// The site a workspace runs a task at, kept from the first time it runs one
+/// with a store: none where the source is read.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Site {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
+}
+
+pub fn read_site(workspace: &Path, task: &str) -> Option<Site> {
+    read_json(&runtime_dir(workspace, task).join("site.json"))
+}
+
+pub fn write_site(workspace: &Path, task: &str, site: &Site) -> Result<(), String> {
+    write_json(&runtime_dir(workspace, task).join("site.json"), site)
 }
 
 /// Where one table stands on one target.

@@ -1434,6 +1434,8 @@ export type ReplicationTargetStatus = {
     error?: string;
     failures: number;
     tables: ReplicationTableStatus[];
+    /** The site it is applied at, when that is not where the source is read. */
+    site?: string;
 };
 
 export type ReplicationStatus = {

@@ -40,6 +40,12 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 webpki-roots = "1.0"
 rustls-native-certs = "0.8"
 rustls-pemfile = "2"
+# The store a replication task keeps its batches in for its other sites: S3
+# and what speaks its API, Google Cloud Storage, Azure Blob Storage, or a
+# folder. Its client is reqwest on rustls with ring, as above: the `-base`
+# features and `rustls-no-provider`, not the ones that bring aws-lc-rs.
+object_store = { version = "0.14", default-features = false, features = ["fs", "aws-base", "gcp-base", "azure-base", "ring", "reqwest"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 # src.ldap: LDAP and Active Directory. Its rustls feature takes Duckle's own
 # client config (set_config), so it trusts what every other connector trusts.
 ldap3 = { version = "0.12.1", default-features = false, features = ["sync", "tls-rustls-ring"] }

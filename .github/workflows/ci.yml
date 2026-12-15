@@ -903,6 +903,18 @@ jobs:
         run: |
           cargo test -p duckle-duckdb-engine --test execution -- minio_
           cargo test -p duckle-duckdb-engine --test keyless_cloud
+      # The store replication keeps its batches in for its other sites, against
+      # the same server: writing only where nothing is, which is what refuses a
+      # second runner, goes through the S3 condition only a real server checks.
+      - name: Run the replication store's S3 test
+        env:
+          DUCKLE_REPLICATION_TEST_STORE: s3://duckle-test/replication
+          AWS_ACCESS_KEY_ID: minioadmin
+          AWS_SECRET_ACCESS_KEY: minioadmin
+          AWS_ENDPOINT: http://localhost:9000
+          AWS_ALLOW_HTTP: 'true'
+          AWS_REGION: us-east-1
+        run: cargo test -p duckle-duckdb-engine --lib replication::bucket
 
   # Live Salesforce integration (#166): runs the credential-free lifecycle
   # suite in docs/salesforce-sink/live-suite against a REAL org - insert ->

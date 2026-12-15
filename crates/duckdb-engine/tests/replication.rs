@@ -323,6 +323,209 @@ fn a_target_holding_the_rows_already_gets_every_change_kept() {
     assert_eq!(ids_and_notes(&target(&l.bin, &held, all)), vec![(1, "a2".to_string()), (2, "b".to_string())]);
 }
 
+/// Files under `dir` whose names end in `suffix`.
+fn files_ending(dir: &Path, suffix: &str) -> usize {
+    std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .map(|e| match e.path().is_dir() {
+                    true => files_ending(&e.path(), suffix),
+                    false => usize::from(e.file_name().to_string_lossy().ends_with(suffix)),
+                })
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+/// Two sites and a store they share. Where the source is read, the near
+/// target is applied and every batch put in the store; a runner at site eu
+/// applies only the far target, from the store. A batch leaves the store once
+/// both have it, the reading site shows how far eu got, and a reset where the
+/// source is read starts eu over too.
+#[test]
+fn a_second_site_applies_its_own_target_from_the_store() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-sites", &["public.rp_sites"]);
+    l.exec(&["CREATE TABLE public.rp_sites(id int PRIMARY KEY, note text)", "INSERT INTO public.rp_sites VALUES (1, 'a')"]);
+    let (here, there, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (near, far) = (here.path().join("near.duckdb"), there.path().join("far.duckdb"));
+    let def = json!({
+        "name": "rp-sites",
+        "source": { "tables": ["public.rp_sites"] },
+        "targets": [
+            { "name": "near", "componentId": "snk.duckdb", "properties": { "database": near.to_string_lossy() } },
+            { "name": "far", "componentId": "snk.duckdb", "site": "eu", "properties": { "database": far.to_string_lossy() } }
+        ],
+        "store": { "url": shared.path().to_string_lossy() },
+        "options": { "retainHours": 0 }
+    });
+    let task = l.task(here.path(), def.clone());
+    l.task(there.path(), def);
+    let mut reader = l.replicator(here.path(), "rp-sites");
+    let mut eu = l.replicator(there.path(), "rp-sites").at_site(Some("eu".into()));
+    settle(&mut reader);
+    assert!(!far.exists(), "where the source is read, eu's target is left to eu");
+    settle(&mut eu);
+    let all = "SELECT id, note FROM rp_sites ORDER BY id";
+    assert_eq!(ids_and_notes(&target(&l.bin, &far, all)), vec![(1, "a".to_string())], "eu copied its target");
+    assert_eq!(state::read_target(there.path(), "rp-sites", "near"), state::TargetState::default(), "eu left near alone");
+
+    // Its word lost, eu keeps every batch: a reader tending the store
+    // before eu says how far it got prunes none of them.
+    std::fs::remove_file(shared.path().join("rp-sites/applied/far.json")).unwrap();
+    l.exec(&["INSERT INTO public.rp_sites VALUES (2, 'b')", "UPDATE public.rp_sites SET note = 'a2' WHERE id = 1"]);
+    let stored = settle(&mut reader);
+    assert!(stored.iter().any(|r| r.stored.is_some()), "{stored:?}");
+    settle(&mut l.replicator(here.path(), "rp-sites"));
+    let applied = settle(&mut eu);
+    assert!(applied.iter().any(|r| r.applied.iter().any(|a| a.0 == "far" && a.1 > 0)), "eu applied from the store: {applied:?}");
+    let want = vec![(1, "a2".to_string()), (2, "b".to_string())];
+    assert_eq!(ids_and_notes(&target(&l.bin, &near, all)), want);
+    assert_eq!(ids_and_notes(&target(&l.bin, &far, all)), want);
+
+    // A reader started again tends the store at once: it shows how far eu
+    // got, and prunes what both targets have.
+    settle(&mut l.replicator(here.path(), "rp-sites"));
+    let status = replication::status(here.path(), "rp-sites").unwrap();
+    let far_status = status.targets.iter().find(|t| t.name == "far").expect("far is shown where the source is read");
+    assert_eq!((far_status.site.as_deref(), far_status.backlog, far_status.error.as_deref()), (Some("eu"), 0, None), "{status:?}");
+    assert!(far_status.applied_seq >= 1, "{status:?}");
+    let in_store = shared.path().join("rp-sites");
+    assert_eq!((files_ending(&in_store, ".parquet"), files_ending(&in_store, "manifest.json")), (0, 0), "both have every batch");
+    let at_eu = replication::status(there.path(), "rp-sites").unwrap();
+    assert_eq!(at_eu.targets.iter().map(|t| (t.name.as_str(), t.backlog)).collect::<Vec<_>>(), vec![("far", 0)], "{at_eu:?}");
+
+    // A reset where the source is read: eu starts over from the new copy.
+    replication::reset(&l.engine(), here.path(), &task, "test").unwrap();
+    l.exec(&["INSERT INTO public.rp_sites VALUES (3, 'c')"]);
+    settle(&mut l.replicator(here.path(), "rp-sites"));
+    settle(&mut eu);
+    let want = vec![(1, "a2".to_string()), (2, "b".to_string()), (3, "c".to_string())];
+    assert_eq!(ids_and_notes(&target(&l.bin, &far, all)), want);
+    let events = state::read_events(there.path(), "rp-sites", 50);
+    assert!(events.iter().any(|e| e.kind == "reset" && e.message.contains("began again")), "{events:?}");
+}
+
+/// What a site is refused: applying a target the reading site's definition
+/// does not name (the store would let go of its batches too early), a site
+/// no target has, a site without the store it needs, and a workspace
+/// changing site. Removing the task at another site leaves the source and
+/// the store alone.
+#[test]
+fn a_site_out_of_step_with_the_store_is_refused() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-wrong", &["public.rp_wrong"]);
+    l.exec(&["CREATE TABLE public.rp_wrong(id int PRIMARY KEY, note text)"]);
+    let (here, there, plain, shared) =
+        (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let duck = |name: &str, site: Option<&str>, dir: &Path| {
+        let mut t = json!({ "name": name, "componentId": "snk.duckdb", "properties": { "database": dir.join(format!("{name}.duckdb")).to_string_lossy() } });
+        if let Some(s) = site {
+            t["site"] = json!(s);
+        }
+        t
+    };
+    let def = |targets: Vec<Value>| {
+        json!({ "name": "rp-wrong", "source": { "tables": ["public.rp_wrong"] }, "targets": targets,
+                "store": { "url": shared.path().to_string_lossy() } })
+    };
+    l.task(here.path(), def(vec![duck("near", None, here.path())]));
+    settle(&mut l.replicator(here.path(), "rp-wrong"));
+    let errors = |r: &mut Replicator| r.cycle().errors();
+
+    l.task(there.path(), def(vec![duck("near", None, here.path()), duck("far", Some("eu"), there.path())]));
+    let e = errors(&mut l.replicator(there.path(), "rp-wrong").at_site(Some("eu".into())));
+    assert!(e.iter().any(|e| e.contains("does not name far")), "{e:?}");
+    let e = errors(&mut l.replicator(there.path(), "rp-wrong").at_site(Some("asia".into())));
+    assert!(e.iter().any(|e| e.contains("no target of rp-wrong is applied at site asia")), "{e:?}");
+    let e = errors(&mut l.replicator(there.path(), "rp-wrong"));
+    assert!(e.iter().any(|e| e.contains("a workspace keeps its site")), "{e:?}");
+
+    let mut alone = def(vec![duck("near", None, plain.path())]);
+    alone.as_object_mut().unwrap().remove("store");
+    l.task(plain.path(), alone);
+    let e = errors(&mut l.replicator(plain.path(), "rp-wrong").at_site(Some("eu".into())));
+    assert!(e.iter().any(|e| e.contains("names no store")), "{e:?}");
+
+    // A reload is taken only where its target is applied.
+    let e = replication::request_reload(there.path(), "rp-wrong", "public.rp_wrong", Some("near"), "test");
+    assert!(e.is_err_and(|e| e.contains("near is applied where its source is read")), "a reload of near at eu");
+
+    let at_eu = replication::task::load(there.path(), "rp-wrong").unwrap();
+    let done = replication::remove(&l.engine(), there.path(), &at_eu, true).unwrap();
+    assert!(done.iter().any(|d| d.contains("does not read the source")), "{done:?}");
+    let slot = l.rows("SELECT slot_name FROM pg_replication_slots WHERE slot_name = 'duckle_rp_wrong'");
+    assert_eq!(slot.len(), 1, "the slot is the reading site's: {slot:?}");
+    assert!(shared.path().join("rp-wrong").join("capture.json").is_file(), "and so is the store");
+
+    // The store saying another reading of the source put it there: this
+    // reader is refused rather than take over.
+    let pointer = shared.path().join("rp-wrong").join("capture.json");
+    let mut published: Value = serde_json::from_slice(&std::fs::read(&pointer).unwrap()).unwrap();
+    published["generation"] = json!("20261214T000000Z-elsewhere");
+    std::fs::write(&pointer, serde_json::to_vec(&published).unwrap()).unwrap();
+    let refused = l.replicator(here.path(), "rp-wrong").cycle();
+    let why = refused.store_error.clone().unwrap_or_default();
+    assert!(why.contains("only one site may read it"), "{refused:?}");
+    assert!(refused.capture_error.is_none() && refused.target_errors.is_empty(), "{refused:?}");
+}
+
+/// A store out of reach holds up only the other sites. Where the source is
+/// read, its own target goes on, and every batch is kept until it is in the
+/// store; once it can be reached, they go there in order and the other site
+/// applies them.
+#[test]
+fn a_store_out_of_reach_holds_up_only_the_other_sites() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-away", &["public.rp_away"]);
+    l.exec(&["CREATE TABLE public.rp_away(id int PRIMARY KEY, note text)", "INSERT INTO public.rp_away VALUES (1, 'a')"]);
+    let (here, there, shared) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (near, far) = (here.path().join("near.duckdb"), there.path().join("far.duckdb"));
+    let store = shared.path().join("store");
+    let def = json!({
+        "name": "rp-away",
+        "source": { "tables": ["public.rp_away"] },
+        "targets": [
+            { "name": "near", "componentId": "snk.duckdb", "properties": { "database": near.to_string_lossy() } },
+            { "name": "far", "componentId": "snk.duckdb", "site": "eu", "properties": { "database": far.to_string_lossy() } }
+        ],
+        "store": { "url": store.to_string_lossy() },
+        "options": { "retainHours": 0 }
+    });
+    l.task(here.path(), def.clone());
+    l.task(there.path(), def);
+    let mut reader = l.replicator(here.path(), "rp-away");
+    let mut eu = l.replicator(there.path(), "rp-away").at_site(Some("eu".into()));
+    settle(&mut reader);
+    settle(&mut eu);
+
+    // A file where the store's folder was: nothing can be put there.
+    let away = shared.path().join("store-away");
+    std::fs::rename(&store, &away).unwrap();
+    std::fs::write(&store, b"not a folder").unwrap();
+    l.exec(&["INSERT INTO public.rp_away VALUES (2, 'b')", "UPDATE public.rp_away SET note = 'a2' WHERE id = 1"]);
+    let all = "SELECT id, note FROM rp_away ORDER BY id";
+    let want = vec![(1, "a2".to_string()), (2, "b".to_string())];
+    let mut passes = Vec::new();
+    while passes.len() < 10 && ids_and_notes(&target(&l.bin, &near, all)) != want {
+        let r = reader.cycle();
+        assert!(r.capture_error.is_none() && r.target_errors.is_empty(), "only the store is out of reach: {r:?}");
+        passes.push(r);
+    }
+    assert_eq!(ids_and_notes(&target(&l.bin, &near, all)), want, "near went on: {passes:?}");
+    assert!(passes.iter().all(|r| r.store_error.is_some()), "{passes:?}");
+    assert!(!replication::store::list(here.path(), "rp-away").is_empty(), "every batch is kept until it is in the store");
+
+    std::fs::remove_file(&store).unwrap();
+    std::fs::rename(&away, &store).unwrap();
+    settle(&mut reader);
+    settle(&mut eu);
+    assert_eq!(ids_and_notes(&target(&l.bin, &far, all)), want, "eu applied what was kept");
+}
+
 /// A TRUNCATE empties the target table, and rows inserted after it arrive.
 #[test]
 fn a_truncate_empties_the_target_and_later_rows_arrive() {

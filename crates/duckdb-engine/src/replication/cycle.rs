@@ -12,6 +12,7 @@
 //!    made since, and those changes are applied after it.
 
 use super::apply;
+use super::bucket::{self, Applied, Bucket, Pointer, Published};
 use super::mysql;
 use super::oracle;
 use super::pg::{self, Source};
@@ -35,6 +36,10 @@ pub type Resolver = Box<dyn Fn(&mut Task) -> Result<(), String> + Send + Sync>;
 /// once lands the same rows as applying them one by one, in far fewer writes.
 const MAX_BATCHES_PER_APPLY: usize = 50;
 
+/// How often the site that reads the source reads the other sites' progress
+/// and prunes the store.
+const TEND_EVERY: Duration = Duration::from_secs(60);
+
 /// What one pass did.
 #[derive(Debug, Default, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,6 +55,10 @@ pub struct CycleReport {
     pub capture_error: Option<String>,
     /// Per target: what stopped it this pass.
     pub target_errors: Vec<(String, String)>,
+    /// What kept the store from the other sites this pass. It holds up only
+    /// them, so this site goes on at its own pace.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub store_error: Option<String>,
 }
 
 impl CycleReport {
@@ -60,6 +69,7 @@ impl CycleReport {
     pub fn errors(&self) -> Vec<String> {
         let mut out: Vec<String> = self.capture_error.iter().map(|e| format!("capture: {e}")).collect();
         out.extend(self.target_errors.iter().map(|(t, e)| format!("{t}: {e}")));
+        out.extend(self.store_error.iter().map(|e| format!("store: {e}")));
         out
     }
 }
@@ -79,6 +89,19 @@ pub struct Replicator {
     /// The zone a MySQL source's TIMESTAMP values are read in.
     zone: String,
     started_at: String,
+    /// The site this runner applies targets for (DUCKLE_REPLICATION_SITE):
+    /// none where the source is read.
+    site: Option<String>,
+    /// The store shared with the other sites, opened when first needed.
+    bucket: Option<Bucket>,
+    /// At another site: what the site that reads the source last published,
+    /// and the tag it was read with.
+    upstream: Option<(Published, Option<String>)>,
+    /// What this runner last put in the store, so it is not put there again
+    /// unchanged: the publication, and each target's progress by name.
+    sent: BTreeMap<String, Vec<u8>>,
+    /// When the store was last tended.
+    tended: Option<Instant>,
 }
 
 fn mtime(p: &Path) -> Option<SystemTime> {
@@ -112,7 +135,19 @@ impl Replicator {
             shapes: BTreeMap::new(),
             zone: String::new(),
             started_at: now_rfc3339(),
+            site: None,
+            bucket: None,
+            upstream: None,
+            sent: BTreeMap::new(),
+            tended: None,
         })
+    }
+
+    /// Run at another site: apply the targets named for `site`, from the
+    /// batches in the store, rather than read the source.
+    pub fn at_site(mut self, site: Option<String>) -> Self {
+        self.site = site.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        self
     }
 
     pub fn task(&self) -> &Task {
@@ -163,8 +198,279 @@ impl Replicator {
         self.task = fresh;
         self.definition_mtime = now;
         self.prepared = false;
+        // The store may be another one now.
+        self.bucket = None;
+        self.upstream = None;
+        self.sent.clear();
+        self.tended = None;
         self.event("definition", "definition changed; picked up");
         Ok(())
+    }
+
+    /// Whether this runner applies a target: one named for its site, or,
+    /// where the source is read, one named for no site.
+    fn applies(&self, target: &TargetSpec) -> bool {
+        target.site.as_deref() == self.site.as_deref()
+    }
+
+    fn bucket(&mut self) -> Result<&Bucket, String> {
+        if self.bucket.is_none() {
+            let spec = self.task.store.as_ref().ok_or("the task names no store")?;
+            self.bucket = Some(Bucket::open(spec, &self.name)?);
+        }
+        Ok(self.bucket.as_ref().expect("opened above"))
+    }
+
+    /// A workspace keeps the site it first ran a task at with a store: a
+    /// runner that lost its site would read the source a second time, and
+    /// one given another site would apply another site's targets.
+    fn check_site(&self) -> Result<(), String> {
+        if self.task.store.is_none() {
+            return match &self.site {
+                Some(s) => Err(format!(
+                    "{} names no store, so it runs only where its source is read, and this runner runs at site {s} (DUCKLE_REPLICATION_SITE)",
+                    self.name
+                )),
+                None => Ok(()),
+            };
+        }
+        if let Some(s) = &self.site {
+            if !self.task.targets.iter().any(|t| t.site.as_deref() == Some(s.as_str())) {
+                return Err(format!("no target of {} is applied at site {s}", self.name));
+            }
+        }
+        let here = state::Site { site: self.site.clone() };
+        match state::read_site(&self.workspace, &self.name) {
+            Some(before) if before != here => Err(format!(
+                "this workspace ran {} {}, and this runner would run it {}: a workspace keeps its site. \
+                 Remove the task here, keeping its definition, to run it as another",
+                self.name,
+                site_words(&before.site),
+                site_words(&here.site)
+            )),
+            Some(_) => Ok(()),
+            None => {
+                state::ensure_runtime_dir(&self.workspace, &self.name)?;
+                state::write_site(&self.workspace, &self.name, &here)
+            }
+        }
+    }
+
+    /// Where the source is read: put every batch stored here and not yet in
+    /// the store there, in order, then publish how far that is.
+    fn share(&mut self) -> Result<(), String> {
+        if self.task.store.is_none() {
+            return Ok(());
+        }
+        let (ws, name) = (self.workspace.clone(), self.name.clone());
+        let mut cap = state::read_capture(&ws, &name);
+        let stored = store::list(&ws, &name);
+        let mut shared = cap.shared.clone().unwrap_or_else(|| {
+            // The first time, or the first after a reset: a new generation,
+            // from the oldest batch still here.
+            let first = stored.first().copied().unwrap_or(cap.last_seq + 1);
+            state::Shared { generation: bucket::new_generation(), first_seq: first, put_seq: first - 1 }
+        });
+        let unput: Vec<u64> = stored.into_iter().filter(|s| *s > shared.put_seq).collect();
+        for seq in unput {
+            if seq != shared.put_seq + 1 {
+                return Err(format!(
+                    "batch {} is missing here, so the batches after it cannot be put in the store in order: reset the task",
+                    shared.put_seq + 1
+                ));
+            }
+            self.bucket()?.upload(&ws, &name, &shared.generation, seq)?;
+            shared.put_seq = seq;
+            cap.shared = Some(shared.clone());
+            state::write_capture(&ws, &name, &cap)?;
+        }
+        if cap.shared.is_none() {
+            cap.shared = Some(shared);
+            state::write_capture(&ws, &name, &cap)?;
+        }
+        self.publish(&cap, false)
+    }
+
+    /// Say in the store how far its batches go and what the tables are, when
+    /// that changed or `again`. A store that says so for another reading of
+    /// the source refuses it: only one site may read the source.
+    fn publish(&mut self, cap: &state::CaptureState, again: bool) -> Result<(), String> {
+        // Until the source is read, the tables' shapes are not known.
+        let Some(shared) = cap.shared.clone().filter(|_| self.prepared) else {
+            return Ok(());
+        };
+        let p = Published {
+            format: bucket::FORMAT,
+            task: self.name.clone(),
+            generation: shared.generation.clone(),
+            first_seq: shared.first_seq,
+            targets: self.task.targets.iter().map(|t| t.name.clone()).collect(),
+            capture: state::CaptureState { last_seq: shared.put_seq, shared: None, ..cap.clone() },
+        };
+        // What moves on every pass is no reason to publish again.
+        let steady = Published {
+            capture: state::CaptureState { end_lsn: None, lag_bytes: 0, updated_at: None, ..p.capture.clone() },
+            ..p.clone()
+        };
+        let key = serde_json::to_vec(&steady).map_err(|e| e.to_string())?;
+        if !again && self.sent.get("capture.json") == Some(&key) {
+            return Ok(());
+        }
+        let name = self.name.clone();
+        let bucket = self.bucket()?;
+        if let Some(there) = bucket.published()?.filter(|there| there.generation != p.generation) {
+            return Err(format!(
+                "the store holds the batches of another reading of {name}'s source (generation {}): only one site may read it. \
+                 If this is the site that reads it, reset the task here to start every site over; \
+                 if not, give this runner the site it applies (DUCKLE_REPLICATION_SITE)",
+                there.generation
+            ));
+        }
+        bucket.publish(&p)?;
+        self.sent.insert("capture.json".into(), key);
+        Ok(())
+    }
+
+    /// At another site: take what the site that reads the source published.
+    /// When that site began again from nothing, every target here does too.
+    fn follow(&mut self) -> Result<(), String> {
+        let seen = self.upstream.as_ref().and_then(|(_, tag)| tag.clone());
+        let (p, tag) = match self.bucket()?.published_since(seen.as_deref())? {
+            Pointer::Unchanged => return Ok(()),
+            Pointer::Changed(p, tag) => (*p, tag),
+            Pointer::Missing => {
+                // Not put there yet, or emptied by a reset where the source is read.
+                self.upstream = None;
+                self.prepared = false;
+                return Ok(());
+            }
+        };
+        let ws = self.workspace.clone();
+        let cap = state::read_capture(&ws, &self.name);
+        if cap.shared.as_ref().is_some_and(|s| s.generation != p.generation) {
+            for t in self.task.targets.iter().filter(|t| self.applies(t)) {
+                let _ = std::fs::remove_file(state::target_path(&ws, &self.name, &t.name));
+            }
+            let _ = std::fs::remove_dir_all(store::changes_dir(&ws, &self.name));
+            self.sent.clear();
+            self.event("reset", "the site that reads the source began again from nothing, so every table is copied again here");
+        }
+        let unnamed: Vec<&str> =
+            self.task.targets.iter().filter(|t| self.applies(t) && !p.targets.contains(&t.name)).map(|t| t.name.as_str()).collect();
+        if !unnamed.is_empty() {
+            return Err(format!(
+                "the definition where the source is read does not name {}: add it there too, or the store may let go of batches before it has them",
+                unnamed.join(", ")
+            ));
+        }
+        let unread: Vec<String> =
+            self.task.tables().iter().map(|t| t.to_string()).filter(|t| !p.capture.tables.contains_key(t)).collect();
+        if !unread.is_empty() {
+            return Err(format!("the site that reads the source does not read {} yet: add it to the definition there", unread.join(", ")));
+        }
+        self.shapes = p.capture.tables.iter().filter_map(|(n, s)| Some((TableName::parse(n)?, s.clone()))).collect();
+        let shared = state::Shared { generation: p.generation.clone(), first_seq: p.first_seq, put_seq: p.capture.last_seq };
+        let mirror = state::CaptureState { shared: Some(shared), ..p.capture.clone() };
+        if mirror != cap {
+            state::write_capture(&ws, &self.name, &mirror)?;
+        }
+        self.prepared = true;
+        self.upstream = Some((p, tag));
+        Ok(())
+    }
+
+    /// At another site: bring the batches after `seq` here from the store,
+    /// as many as one apply takes.
+    fn fetch_after(&self, seq: u64) -> Result<(), String> {
+        let (Some((p, _)), Some(bucket)) = (&self.upstream, &self.bucket) else {
+            return Ok(());
+        };
+        let here = store::list(&self.workspace, &self.name);
+        let last = p.capture.last_seq.min(seq + MAX_BATCHES_PER_APPLY as u64);
+        for s in seq + 1..=last {
+            if here.contains(&s) {
+                continue;
+            }
+            if s < p.first_seq || !bucket.download(&self.workspace, &self.name, &p.generation, s)? {
+                return Err(format!(
+                    "batch {s} is no longer in the store, so the batches after it cannot be applied in order. Reload every table on this target"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The last batch there is: here, or at another site, in the store.
+    fn store_end(&self) -> u64 {
+        match &self.upstream {
+            Some((p, _)) => p.capture.last_seq,
+            None => store::list(&self.workspace, &self.name).last().copied().unwrap_or(0),
+        }
+    }
+
+    /// At another site: tell the store how far a target got, when that
+    /// changed, so the site that reads the source keeps every batch it still
+    /// needs and shows where it is.
+    fn report_progress(&mut self, target: &TargetSpec) -> Result<(), String> {
+        let (Some(site), Some(generation)) = (self.site.clone(), self.upstream.as_ref().map(|(p, _)| p.generation.clone())) else {
+            return Ok(());
+        };
+        let a = Applied {
+            format: bucket::FORMAT,
+            generation,
+            site,
+            state: state::read_target(&self.workspace, &self.name, &target.name),
+        };
+        let bytes = serde_json::to_vec(&a).map_err(|e| e.to_string())?;
+        if self.sent.get(&target.name) == Some(&bytes) {
+            return Ok(());
+        }
+        self.bucket()?.record_applied(&target.name, &a)?;
+        self.sent.insert(target.name.clone(), bytes);
+        Ok(())
+    }
+
+    /// Where the source is read, once a minute: read how far each target at
+    /// another site got and keep it here for the status, prune from the
+    /// store what every target has, and say again how far the store goes.
+    fn tend(&mut self) -> Result<(), String> {
+        if self.site.is_some() || self.task.store.is_none() || self.tended.is_some_and(|t| t.elapsed() < TEND_EVERY) {
+            return Ok(());
+        }
+        self.tended = Some(Instant::now());
+        let (ws, name) = (self.workspace.clone(), self.name.clone());
+        let mut cap = state::read_capture(&ws, &name);
+        let Some(mut shared) = cap.shared.clone() else {
+            return Ok(());
+        };
+        let mut floor = shared.put_seq;
+        for t in self.task.targets.clone() {
+            let applied = match &t.site {
+                None => state::read_target(&ws, &name, &t.name).applied_seq,
+                Some(_) => {
+                    let marker = self.bucket()?.applied(&t.name)?;
+                    match marker.filter(|a| a.generation == shared.generation) {
+                        Some(a) => {
+                            state::write_target(&ws, &name, &t.name, &a.state)?;
+                            a.state.applied_seq
+                        }
+                        // Not heard from in this generation: it may need every batch.
+                        None => 0,
+                    }
+                }
+            };
+            floor = floor.min(applied);
+        }
+        let retain = self.task.options.retain_hours;
+        let bucket = self.bucket()?;
+        let first = bucket.prune(&shared.generation, shared.first_seq, floor, retain)?;
+        bucket.drop_other_generations(&shared.generation)?;
+        if first != shared.first_seq {
+            shared.first_seq = first;
+            cap.shared = Some(shared);
+            state::write_capture(&ws, &name, &cap)?;
+        }
+        self.publish(&cap, true)
     }
 
     fn source(&self) -> Result<Source<'_>, String> {
@@ -567,7 +873,7 @@ impl Replicator {
             return Ok(());
         }
         for r in &control.reload {
-            for target in &self.task.targets {
+            for target in self.task.targets.iter().filter(|t| self.applies(t)) {
                 if r.target.as_deref().is_some_and(|t| t != target.name) {
                     continue;
                 }
@@ -633,7 +939,7 @@ impl Replicator {
         // pruned start at all.
         let all_waiting = st.tables.iter().filter(|(t, _)| wanted.contains(t)).all(|(_, p)| p.phase == TablePhase::Pending);
         if all_waiting && target.initial_load != InitialLoad::None {
-            st.applied_seq = st.applied_seq.max(store::list(ws, &self.name).last().copied().unwrap_or(0));
+            st.applied_seq = st.applied_seq.max(self.store_end());
         }
 
         // First copies and reloads, once the source is holding every change
@@ -669,7 +975,9 @@ impl Replicator {
             report.loaded.push((target.name.clone(), t.clone(), rows));
         }
 
-        // Stored batches, in order.
+        // Stored batches, in order: at another site, brought from the store
+        // first.
+        self.fetch_after(st.applied_seq)?;
         let waiting: Vec<u64> =
             store::list(ws, &self.name).into_iter().filter(|s| *s > st.applied_seq).take(MAX_BATCHES_PER_APPLY).collect();
         if waiting.is_empty() {
@@ -834,19 +1142,40 @@ impl Replicator {
             report.capture_error = Some(self.task.scrub(&e));
             return report;
         }
+        if let Err(e) = self.check_site() {
+            report.capture_error = Some(self.task.scrub(&e));
+            return report;
+        }
         if let Err(e) = self.take_reloads() {
             report.capture_error = Some(self.task.scrub(&e));
         }
-        self.beat("capturing", None, None);
-        match self.capture() {
-            Ok(Some(m)) => report.stored = Some((m.seq, m.changes())),
-            Ok(None) => {}
-            Err(e) => {
+        if self.site.is_none() {
+            self.beat("capturing", None, None);
+            match self.capture() {
+                Ok(Some(m)) => report.stored = Some((m.seq, m.changes())),
+                Ok(None) => {}
+                Err(e) => {
+                    self.prepared = false;
+                    report.capture_error = Some(self.task.scrub(&e));
+                }
+            }
+            if let Err(e) = self.share() {
+                report.store_error = Some(self.task.scrub(&e));
+            }
+        } else {
+            self.beat("following", None, None);
+            if let Err(e) = self.follow() {
                 self.prepared = false;
+                self.upstream = None;
                 report.capture_error = Some(self.task.scrub(&e));
             }
         }
         for target in self.task.targets.clone() {
+            // At another site, nothing is applied until the site that reads
+            // the source has said where its batches stand.
+            if !self.applies(&target) || (self.site.is_some() && self.upstream.is_none()) {
+                continue;
+            }
             let mut st = state::read_target(&self.workspace, &self.name, &target.name);
             if Self::backed_off(&st) {
                 continue;
@@ -864,15 +1193,25 @@ impl Replicator {
                 }
                 report.target_errors.push((target.name.clone(), e));
             }
+            if let Err(e) = self.report_progress(&target) {
+                also(&mut report.store_error, self.task.scrub(&e));
+            }
         }
-        let applied_by_all = self
+        // A batch goes from here once every target here has it and, where
+        // the source is read, once it is in the store too.
+        let applied_here = self
             .task
             .targets
             .iter()
-            .map(|t| state::read_target(&self.workspace, &self.name, &t.name).applied_seq)
-            .min()
-            .unwrap_or(0);
-        store::prune(&self.workspace, &self.name, applied_by_all, self.task.options.retain_hours);
+            .filter(|t| self.applies(t))
+            .map(|t| state::read_target(&self.workspace, &self.name, &t.name).applied_seq);
+        let put = (self.site.is_none() && self.task.store.is_some())
+            .then(|| state::read_capture(&self.workspace, &self.name).shared.map_or(0, |s| s.put_seq));
+        let floor = applied_here.chain(put).min().unwrap_or(0);
+        store::prune(&self.workspace, &self.name, floor, self.task.options.retain_hours);
+        if let Err(e) = self.tend() {
+            also(&mut report.store_error, self.task.scrub(&e));
+        }
         report
     }
 
@@ -908,14 +1247,22 @@ impl Replicator {
                     Duration::from_millis(self.task.options.idle_ms)
                 }
             } else {
-                failures = failures.saturating_add(1);
+                // The store out of reach holds up only the other sites: this
+                // one goes on at its own pace.
+                let held = report.capture_error.is_some() || !report.target_errors.is_empty();
+                failures = if held { failures.saturating_add(1) } else { 0 };
                 let joined = errors.join("; ");
-                if report.capture_error.is_some() && last_error.as_deref() != Some(joined.as_str()) {
+                if (report.capture_error.is_some() || report.store_error.is_some()) && last_error.as_deref() != Some(joined.as_str()) {
                     self.event("error", &joined);
                 }
                 last_error = Some(joined.clone());
-                self.beat("waiting", Some(summary(&report)), Some(joined));
-                Duration::from_secs((1u64 << failures.min(8)).min(300))
+                let phase = if held { "waiting" } else if report.did_work() { "running" } else { "idle" };
+                self.beat(phase, Some(summary(&report)), Some(joined));
+                match held {
+                    true => Duration::from_secs((1u64 << failures.min(8)).min(300)),
+                    false if report.did_work() => Duration::ZERO,
+                    false => Duration::from_millis(self.task.options.idle_ms),
+                }
             };
             if max_cycles.is_some_and(|m| cycles >= m) {
                 break;
@@ -938,6 +1285,22 @@ impl Replicator {
         self.beat("stopped", None, None);
         self.event("stop", &format!("stopped after {cycles} pass(es)"));
         Ok(cycles)
+    }
+}
+
+/// Add an error to one a pass already has.
+fn also(slot: &mut Option<String>, e: String) {
+    *slot = Some(match slot.take() {
+        Some(before) => format!("{before}; {e}"),
+        None => e,
+    });
+}
+
+/// Where a runner runs a task, in words.
+fn site_words(site: &Option<String>) -> String {
+    match site {
+        Some(s) => format!("at site {s}"),
+        None => "where its source is read".into(),
     }
 }
 
@@ -977,8 +1340,13 @@ pub fn request_reload(workspace: &Path, name: &str, table: &str, target: Option<
         return Err(format!("{parsed} is not one of this task's tables"));
     }
     if let Some(target) = target {
-        if t.target(target).is_none() {
+        let Some(spec) = t.target(target) else {
             return Err(format!("this task has no target named {target}"));
+        };
+        // Only the runner that applies a target takes its reloads.
+        let here = state::read_site(workspace, name).and_then(|s| s.site);
+        if spec.site != here {
+            return Err(format!("{target} is applied {}: ask for the reload there", site_words(&spec.site)));
         }
     }
     state::update_control(workspace, name, by, |c| {
@@ -1005,9 +1373,23 @@ fn reset_unscrubbed(engine: &DuckdbEngine, workspace: &Path, task: &Task, by: &s
         return Err(format!("{} is running; stop it first", task.name));
     }
     let mut done = Vec::new();
+    let reads = reads_source(workspace, task);
+    // Where the source is read, the store is emptied first: the next run
+    // begins a new generation, which a store still holding the old one
+    // refuses, and every other site starts over from it.
+    if let Some(spec) = task.store.as_ref().filter(|_| reads) {
+        Bucket::open(spec, &task.name)
+            .and_then(|b| b.remove_all())
+            .map_err(|e| format!("the store could not be emptied, so nothing was reset: {e}"))?;
+        let mut cap = state::read_capture(workspace, &task.name);
+        if cap.shared.take().is_some() {
+            state::write_capture(workspace, &task.name, &cap)?;
+        }
+        done.push("emptied its part of the store; every other site copies every table again".into());
+    }
     // A MySQL or SQL Server source keeps nothing for the task: the next run
     // reads its changes from where they end, after copying every table again.
-    if task.postgres_source() {
+    if reads && task.postgres_source() {
         let owns = task.source.publication.as_deref().map(str::trim).unwrap_or("").is_empty();
         let source = Source::new(engine, &task.source.properties, task.slot(), task.publication(), owns)?;
         if source.slot_state()?.is_some() {
@@ -1024,9 +1406,27 @@ fn reset_unscrubbed(engine: &DuckdbEngine, workspace: &Path, task: &Task, by: &s
     }
     let _ = std::fs::remove_dir_all(store::changes_dir(workspace, &task.name));
     state::update_control(workspace, &task.name, by, |c| *c = state::Control { desired: control.desired, ..Default::default() })?;
-    done.push("cleared captured changes and progress; every table is copied again on the next run".into());
+    done.push(match reads {
+        true => "cleared captured changes and progress; every table is copied again on the next run".into(),
+        false => "cleared what this site applied; every table is copied again here on the next run".into(),
+    });
     state::record_event(workspace, &task.name, "reset", by, &done.join("; "));
     Ok(done)
+}
+
+/// Whether this workspace reads the task's source, which is what lets reset
+/// and remove let go of what the task keeps there and in its store. With a
+/// store, a workspace that ran the task at another site does not, and one
+/// that has not run it since the store was named does only if it captured
+/// something before then.
+fn reads_source(workspace: &Path, task: &Task) -> bool {
+    if task.store.is_none() {
+        return true;
+    }
+    match state::read_site(workspace, &task.name) {
+        Some(s) => s.site.is_none(),
+        None => state::read_capture(workspace, &task.name) != state::CaptureState::default(),
+    }
 }
 
 /// Remove a task: its slot and publication at the source, what it kept here,
@@ -1040,14 +1440,24 @@ fn remove_unscrubbed(engine: &DuckdbEngine, workspace: &Path, task: &Task, keep_
         return Err(format!("{} is running; stop it first", task.name));
     }
     let mut done = Vec::new();
-    if task.postgres_source() {
+    let reads = reads_source(workspace, task);
+    if !reads {
+        done.push(format!("left the source and the store alone: this workspace does not read the source of {}", task.name));
+    }
+    if reads && task.postgres_source() {
         let owns = task.source.publication.as_deref().map(str::trim).unwrap_or("").is_empty();
         let source = Source::new(engine, &task.source.properties, task.slot(), task.publication(), owns)?;
         done = source.drop_all()?;
     }
+    if let Some(spec) = task.store.as_ref().filter(|_| reads) {
+        match Bucket::open(spec, &task.name).and_then(|b| b.remove_all()) {
+            Ok(()) => done.push("removed its batches from the store".into()),
+            Err(e) => done.push(format!("left its batches in the store, which could not be reached: {e}")),
+        }
+    }
     // Its row in the table each read commits to; the source being out of
     // reach is no reason to keep the task.
-    if task.oracle_source() {
+    if reads && task.oracle_source() {
         match oracle::Source::new(&task.source.properties, &task.name).and_then(|s| s.forget()) {
             Ok(d) => done.extend(d),
             Err(e) => done.push(format!("left its row in {} at the source, which could not be reached: {e}", oracle::FLUSH_TABLE)),
@@ -1107,13 +1517,16 @@ fn compare_unscrubbed(engine: &DuckdbEngine, workspace: &Path, task: &Task, only
         Box::new(move |t| source.count(t))
     };
     let captured = state::read_capture(workspace, &task.name).last_seq;
+    // At another site, only its own targets: the others' progress is not
+    // kept here.
+    let here = state::read_site(workspace, &task.name).and_then(|s| s.site);
     let mut out = Vec::new();
     for table in task.tables() {
         if only_table.is_some_and(|t| TableName::parse(t).as_ref() != Some(&table)) {
             continue;
         }
         let source_rows = count(&table).ok();
-        for target in &task.targets {
+        for target in task.targets.iter().filter(|t| here.is_none() || t.site == here) {
             let st = state::read_target(workspace, &task.name, &target.name);
             let (target_rows, note) = match count_target(engine, target, &table) {
                 Ok(n) => (Some(n), None),

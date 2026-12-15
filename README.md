@@ -2558,6 +2558,51 @@ target's backlog and how far behind it is, and how much log the source holds
 for the task (on MySQL, SQL Server and Oracle, how much it has not read yet), with a
 warning past `maxLagMb` (4096).
 
+**Targets in other regions.** A target in another region can be applied there,
+by a runner of its own, instead of across the network from where the source is
+read. Give the target a `site` and the task a `store` every site reaches:
+
+```json
+"targets": [
+  { "name": "us", "componentId": "snk.postgres", "properties": { "connectionRef": "pg-us" } },
+  { "name": "eu", "componentId": "snk.postgres", "site": "eu",
+    "properties": { "connectionRef": "pg-eu" } }
+],
+"store": { "url": "s3://replication-bucket/duckle" }
+```
+
+Where the source is read, the runner applies the targets with no site and puts
+every batch in the store. In the other region, a runner started with
+`DUCKLE_REPLICATION_SITE=eu` and the same definition applies only the `eu`
+targets, from the store, and records there how far each one got. The store is
+`s3://` (or anything that speaks its API, such as MinIO), `gs://`,
+`az://`, or a folder every site can reach. Its credentials and settings go in
+`storageOptions` under the store's own names (`aws_region`,
+`aws_access_key_id`, `aws_endpoint`, `google_service_account_key`,
+`azure_storage_account_name` and the rest), with `${ENV:NAME}` for secrets.
+Any not given are read from the environment, as the cloud's own tools read
+them (`AWS_*`, `GOOGLE_*`, `AZURE_*`), and a name the store does not take is
+refused rather than ignored.
+
+A batch leaves the store once every target at every site has it and
+`retainHours` has passed; a site that has not reported yet keeps every batch.
+Each batch is checked against its digests where it lands. A second runner that
+reads the same source into the same store is refused, and a workspace keeps the
+site it first ran the task at. A site's first copy of a table reads the source
+directly, so each site needs the source's connection for that copy; every change
+after it comes from the store. Status where the source is read shows every
+target, those at other sites as it last heard from them (once a minute while it
+runs); at another site, it shows that site's own, and a reload is asked for at
+the site that applies the target. A reset where the source is read empties the
+task's part of the store first, and is refused while the store cannot be
+reached, so every other site starts over with it. Reset or remove the task at
+another site to clear what it applied there; only where the source is read do
+they let go of the source and the store. Anyone who can write to the store can
+change what lands on the targets, so give write access only to the sites that
+run the task. S3 (on MinIO) and folder stores are run by the test suite; Google
+Cloud Storage and Azure go through the same client but have not yet been run
+against the real services.
+
 **Sources and targets.** PostgreSQL, MySQL, SQL Server and Oracle sources, and
 PostgreSQL, MySQL, SQL Server, DuckDB and SQLite targets, each run against a
 real database by the test suite, and each counted by `compare`. Oracle,

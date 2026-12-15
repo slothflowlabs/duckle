@@ -21,6 +21,7 @@
 //! ```
 
 mod apply;
+mod bucket;
 pub mod cycle;
 mod mysql;
 mod oracle;
