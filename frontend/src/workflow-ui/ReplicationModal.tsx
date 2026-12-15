@@ -505,6 +505,7 @@ function TaskCard(p: {
                         <span className="repl-dim">
                             {t.component}
                             {t.mode === 'history' ? ', history' : ''}
+                            {t.softDelete ? ', keeps deleted rows' : ''}
                             {t.site ? `, site ${t.site}` : ''}
                         </span>
                         <span>

@@ -15378,30 +15378,17 @@ impl DuckdbEngine {
             qualified,
             col_defs
         );
-        let key_set: std::collections::HashSet<&str> =
-            spec.upsert_keys.iter().map(|s| s.as_str()).collect();
-        let update_set = data_cols
-            .iter()
-            .filter(|c| !key_set.contains(c.as_str()))
-            .map(|c| format!("t.{q} = s.{q}", q = ss_quote_ident(c)))
-            .collect::<Vec<_>>()
-            .join(", ");
         let insert_vals = data_cols
             .iter()
             .map(|c| format!("s.{}", ss_quote_ident(c)))
             .collect::<Vec<_>>()
             .join(", ");
-        // DELETE-by-flag clause + a NULL-safe NOT-MATCHED guard so a flagged
-        // row that has no target match is skipped rather than inserted.
-        let (delete_clause, not_matched_guard) = match delete_col {
-            Some(dc) => {
-                let q = ss_quote_ident(dc);
-                let (deletes, stays) =
-                    plan::delete_flag_sql(&format!("s.{q}"), &spec.delete_value, |v| v.replace('\'', "''"));
-                (format!(" WHEN MATCHED AND {deletes} THEN DELETE"), format!(" AND {stays}"))
-            }
-            None => (String::new(), String::new()),
-        };
+        let (update_set, delete_clause, not_matched_guard) = sqlserver_merge_clauses(
+            &data_cols,
+            &spec.upsert_keys,
+            delete_col.map(|c| (c, spec.delete_value.as_str())),
+            &spec.soft_delete_columns,
+        );
         let cancel = self.cancel.clone();
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -22977,6 +22964,76 @@ pub(crate) fn sanitize_path_segment(name: &str) -> String {
 /// NULL, so it counts as one). Decides which keys a MERGE matches null-safely (#414).
 fn holds_null(rows: &[JsonValue], column: &str) -> bool {
     rows.iter().any(|r| r.get(column).map_or(true, JsonValue::is_null))
+}
+
+/// A SQL Server upsert MERGE's write clauses: the SET list of its matched
+/// UPDATE, the clause that removes a row flagged for delete, and a NOT MATCHED
+/// guard so a flagged row that has no target match is skipped rather than
+/// inserted.
+fn sqlserver_merge_clauses(
+    data_cols: &[&String],
+    keys: &[String],
+    delete: Option<(&str, &str)>,
+    soft: &[String],
+) -> (String, String, String) {
+    let flag = delete.map(|(dc, value)| {
+        plan::delete_flag_sql(&format!("s.{}", ss_quote_ident(dc)), value, |v| v.replace('\'', "''"))
+    });
+    // Keeping deleted rows: SQL Server allows only one matched UPDATE, so a
+    // flagged row keeps each value through a CASE and sets only the
+    // soft-delete columns.
+    let keep = flag.as_ref().filter(|_| !soft.is_empty()).map(|(deletes, _)| deletes);
+    let update_set = data_cols
+        .iter()
+        .filter(|c| !keys.iter().any(|k| k == c.as_str()))
+        .map(|c| {
+            let q = ss_quote_ident(c);
+            match keep {
+                Some(deletes) if !soft.iter().any(|s| s == c.as_str()) => {
+                    format!("t.{q} = CASE WHEN {deletes} THEN t.{q} ELSE s.{q} END")
+                }
+                _ => format!("t.{q} = s.{q}"),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let (delete_clause, not_matched_guard) = match &flag {
+        Some((deletes, stays)) if keep.is_none() => {
+            (format!(" WHEN MATCHED AND {deletes} THEN DELETE"), format!(" AND {stays}"))
+        }
+        Some((_, stays)) => (String::new(), format!(" AND {stays}")),
+        None => (String::new(), String::new()),
+    };
+    (update_set, delete_clause, not_matched_guard)
+}
+
+#[cfg(test)]
+mod sqlserver_merge_tests {
+    use super::*;
+
+    /// Keeping deleted rows: SQL Server takes one matched UPDATE, so a flagged
+    /// row keeps every value through a CASE and sets only the soft-delete
+    /// columns, and nothing is deleted.
+    #[test]
+    fn a_soft_delete_keeps_the_row_and_sets_only_the_flag_columns() {
+        let cols: Vec<String> = ["id", "name", "deleted", "deleted_at"].iter().map(|s| s.to_string()).collect();
+        let data: Vec<&String> = cols.iter().collect();
+        let key = vec!["id".to_string()];
+        let soft = vec!["deleted".to_string(), "deleted_at".to_string()];
+        let (set, removes, guard) = sqlserver_merge_clauses(&data, &key, Some(("op", "delete")), &soft);
+        assert_eq!(
+            set,
+            "t.[name] = CASE WHEN s.[op] IN ('delete', 'deleted') THEN t.[name] ELSE s.[name] END, \
+             t.[deleted] = s.[deleted], t.[deleted_at] = s.[deleted_at]"
+        );
+        assert_eq!(removes, "");
+        assert_eq!(guard, " AND (s.[op] IS NULL OR s.[op] NOT IN ('delete', 'deleted'))");
+
+        // Without them a flagged row is deleted.
+        let (set, removes, _) = sqlserver_merge_clauses(&data, &key, Some(("op", "delete")), &[]);
+        assert_eq!(set, "t.[name] = s.[name], t.[deleted] = s.[deleted], t.[deleted_at] = s.[deleted_at]");
+        assert_eq!(removes, " WHEN MATCHED AND s.[op] IN ('delete', 'deleted') THEN DELETE");
+    }
 }
 
 fn snowflake_body_error(body: &str) -> Option<String> {

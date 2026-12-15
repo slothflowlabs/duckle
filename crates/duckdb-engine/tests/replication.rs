@@ -1183,6 +1183,297 @@ fn a_verify_of_a_running_task_reports_only_rows_that_stay_different() {
     assert_eq!(ids_and_notes(&rows)[1], (2, "deux".to_string()), "the change arrived meanwhile: {rows:?}");
 }
 
+/// A target that keeps deleted rows: a delete marks its row with when it was
+/// committed and keeps the values it last had, even a row written and deleted
+/// before the target applied either; a key written again comes back live; a
+/// truncate marks every row held then, at its time; a verify and a compare
+/// count only live rows; and a reload keeps the rows the source no longer has
+/// as they were marked, and marks a row only the target had.
+#[test]
+fn a_soft_delete_target_keeps_each_deleted_row_marked() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-soft", &["public.rp_soft"]);
+    l.exec(&[
+        "CREATE TABLE public.rp_soft(id int PRIMARY KEY, note text)",
+        "INSERT INTO public.rp_soft VALUES (1, 'one'), (2, 'two'), (3, 'three')",
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    let db = ws.path().join("copy.duckdb");
+    l.task(
+        ws.path(),
+        json!({
+            "name": "rp-soft",
+            "source": { "tables": ["public.rp_soft"] },
+            "targets": [{ "name": "local", "componentId": "snk.duckdb", "softDelete": true,
+                          "properties": { "database": db.to_string_lossy() } }]
+        }),
+    );
+    let mut r = l.replicator(ws.path(), "rp-soft");
+    settle(&mut r);
+    let status = serde_json::to_value(replication::status(ws.path(), "rp-soft").unwrap()).unwrap();
+    assert_eq!(status["targets"][0]["softDelete"], json!(true), "the status says the target keeps deleted rows");
+    let held = || {
+        ids_and_notes(&target(
+            &l.bin,
+            &db,
+            "SELECT id, coalesce(note, '-') || ':' || _duckle_deleted || ':' || (_duckle_deleted_at IS NOT NULL) AS note \
+             FROM rp_soft ORDER BY id",
+        ))
+    };
+    let live = |n: &str| format!("{n}:false:false");
+    let gone = |n: &str| format!("{n}:true:true");
+    assert_eq!(held(), vec![(1, live("one")), (2, live("two")), (3, live("three"))]);
+
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    let before = now();
+    l.exec(&[
+        "UPDATE public.rp_soft SET note = 'uno' WHERE id = 1",
+        "DO $$ BEGIN UPDATE public.rp_soft SET note = 'dos' WHERE id = 2; DELETE FROM public.rp_soft WHERE id = 2; END $$",
+        "INSERT INTO public.rp_soft VALUES (4, 'four')",
+        "DO $$ BEGIN INSERT INTO public.rp_soft VALUES (6, 'six'); DELETE FROM public.rp_soft WHERE id = 6; END $$",
+        "DELETE FROM public.rp_soft WHERE id = 3",
+    ]);
+    let after = now();
+    settle(&mut r);
+    assert_eq!(
+        held(),
+        vec![(1, live("uno")), (2, gone("dos")), (3, gone("three")), (4, live("four")), (6, gone("six"))]
+    );
+    let at = target(&l.bin, &db, "SELECT epoch(_duckle_deleted_at) AS at FROM rp_soft WHERE id = 2")[0]["at"].as_f64().unwrap();
+    assert!(at > before - 5.0 && at < after + 5.0, "marked when the delete was committed: {at} is not in {before}..{after}");
+
+    l.exec(&["INSERT INTO public.rp_soft VALUES (2, 'two again')"]);
+    settle(&mut r);
+    assert_eq!(held()[1], (2, live("two again")), "a key written again comes back");
+
+    l.exec(&["TRUNCATE public.rp_soft", "INSERT INTO public.rp_soft VALUES (5, 'five')"]);
+    settle(&mut r);
+    assert_eq!(
+        held(),
+        vec![
+            (1, gone("uno")),
+            (2, gone("two again")),
+            (3, gone("three")),
+            (4, gone("four")),
+            (5, live("five")),
+            (6, gone("six"))
+        ]
+    );
+    let truncated = target(
+        &l.bin,
+        &db,
+        "SELECT count(DISTINCT _duckle_deleted_at) AS n, CAST(max(_duckle_deleted_at) AS VARCHAR) AS at, \
+         max(_duckle_deleted_at) > (SELECT _duckle_deleted_at FROM rp_soft WHERE id = 6) AS later \
+         FROM rp_soft WHERE _duckle_deleted AND id IN (1, 2, 4)",
+    );
+    assert_eq!(truncated[0]["n"], json!(1), "every row the truncate left is marked at its time: {truncated:?}");
+    assert_eq!(truncated[0]["later"], json!(true), "a row deleted before keeps its own time: {truncated:?}");
+
+    let wait = std::time::Duration::from_secs(30);
+    let v = replication::verify(&l.engine(), ws.path(), r.task(), None, None, wait).unwrap();
+    assert!(v[0].matches, "only live rows are compared: {v:?}");
+    assert_eq!((v[0].source_rows, v[0].target_rows), (Some(1), Some(1)), "{v:?}");
+    let cmp = replication::compare(&l.engine(), ws.path(), r.task(), None).unwrap();
+    assert!(cmp.iter().all(|c| c.matches), "only live rows are counted: {cmp:?}");
+
+    // A row only the target had, then a reload.
+    let path = db.to_string_lossy().replace('\\', "/");
+    duckdb(&l.bin, &format!("ATTACH '{}' AS d; INSERT INTO d.rp_soft VALUES (99, 'stray', false, NULL);", q(&path)));
+    replication::request_reload(ws.path(), "rp-soft", "public.rp_soft", None, "test").unwrap();
+    settle(&mut r);
+    assert_eq!(
+        held(),
+        vec![
+            (1, gone("uno")),
+            (2, gone("two again")),
+            (3, gone("three")),
+            (4, gone("four")),
+            (5, live("five")),
+            (6, gone("six")),
+            (99, gone("stray"))
+        ]
+    );
+    let kept = target(&l.bin, &db, "SELECT CAST(max(_duckle_deleted_at) AS VARCHAR) AS at FROM rp_soft WHERE id IN (1, 2, 4)");
+    assert_eq!(kept[0]["at"], truncated[0]["at"], "a reload leaves the marks it found");
+    let v = replication::verify(&l.engine(), ws.path(), r.task(), None, None, wait).unwrap();
+    assert!(v[0].matches, "{v:?}");
+}
+
+/// A target that keeps deleted rows in a table of its own, copied into by a
+/// truncate or not copied at all, is told which columns marking them it
+/// needs, then carries on by itself once they are added.
+#[test]
+fn a_soft_target_of_its_own_is_told_which_columns_to_add() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-soft-own", &["public.rp_soft_own"]);
+    l.exec(&[
+        "CREATE TABLE public.rp_soft_own(id int PRIMARY KEY, note text)",
+        "INSERT INTO public.rp_soft_own VALUES (1, 'one')",
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    let (kept, held) = (ws.path().join("kept.duckdb"), ws.path().join("held.duckdb"));
+    let file = |db: &Path| q(&db.to_string_lossy().replace('\\', "/"));
+    let own = "CREATE TABLE d.rp_soft_own(id int PRIMARY KEY, note text);";
+    duckdb(&l.bin, &format!("ATTACH '{}' AS d; {own}", file(&kept)));
+    duckdb(&l.bin, &format!("ATTACH '{}' AS d; {own} INSERT INTO d.rp_soft_own VALUES (1, 'one');", file(&held)));
+    l.task(
+        ws.path(),
+        json!({
+            "name": "rp-soft-own",
+            "source": { "tables": ["public.rp_soft_own"] },
+            "targets": [
+                { "name": "kept", "componentId": "snk.duckdb", "softDelete": true, "initialLoad": "truncate",
+                  "properties": { "database": kept.to_string_lossy() } },
+                { "name": "held", "componentId": "snk.duckdb", "softDelete": true, "initialLoad": "none",
+                  "properties": { "database": held.to_string_lossy() } }
+            ]
+        }),
+    );
+    let mut r = l.replicator(ws.path(), "rp-soft-own");
+    let told = |target: &str, rep: &CycleReport| {
+        let want = format!(
+            "{target}: public.rp_soft_own on {target} keeps deleted rows, so its table needs column(s) \
+             _duckle_deleted (true or false), _duckle_deleted_at (a timestamp); add them to the target table, \
+             and the task carries on by itself"
+        );
+        assert!(rep.errors().contains(&want), "{target} is told what to add: {:?}", rep.errors());
+    };
+    told("kept", &r.cycle());
+    l.exec(&["INSERT INTO public.rp_soft_own VALUES (2, 'two')"]);
+    told("held", &r.cycle());
+
+    for db in [&kept, &held] {
+        duckdb(
+            &l.bin,
+            &format!(
+                "ATTACH '{}' AS d; ALTER TABLE d.rp_soft_own ADD COLUMN _duckle_deleted BOOLEAN; \
+                 ALTER TABLE d.rp_soft_own ADD COLUMN _duckle_deleted_at TIMESTAMPTZ;",
+                file(db)
+            ),
+        );
+    }
+    // A target that failed is tried again after a wait: two seconds after one failure.
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    settle(&mut r);
+    let live = "SELECT id, note || ':' || CAST(NOT coalesce(_duckle_deleted, false) AS VARCHAR) AS note FROM rp_soft_own ORDER BY id";
+    for db in [&kept, &held] {
+        assert_eq!(ids_and_notes(&target(&l.bin, db, live)), vec![(1, "one:true".into()), (2, "two:true".into())], "{db:?}");
+    }
+    let v = replication::verify(&l.engine(), ws.path(), r.task(), None, None, std::time::Duration::from_secs(30)).unwrap();
+    assert!(v.iter().all(|v| v.matches), "{v:?}");
+}
+
+/// Every kind of target that keeps deleted rows, through its own sink: a
+/// delete marks the row and keeps the values it last had, a row written and
+/// deleted in one go arrives marked, and a truncate marks every row held
+/// then. MySQL and SQL Server join when their servers are given.
+#[test]
+fn every_target_that_keeps_deleted_rows_marks_them() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-soft-all", &["public.rp_soft_all"]);
+    l.exec(&[
+        "CREATE SCHEMA rp_replica",
+        "CREATE TABLE public.rp_soft_all(id int PRIMARY KEY, note text)",
+        "INSERT INTO public.rp_soft_all VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    let file = ws.path().join("copy.sqlite");
+    let lite = file.to_string_lossy().replace('\\', "/");
+    let mut targets = vec![
+        json!({ "name": "pg", "componentId": "snk.postgres", "schema": "rp_replica", "softDelete": true,
+                "properties": l.props.clone() }),
+        json!({ "name": "lite", "componentId": "snk.sqlite", "softDelete": true,
+                "properties": { "database": file.to_string_lossy() } }),
+    ];
+    let mysql = mysql_props();
+    if let Some(my) = &mysql {
+        mysql_exec(&l.bin, my, "DROP TABLE IF EXISTS rp_soft_all");
+        let schema = my["database"].as_str().unwrap_or("duckle").to_string();
+        targets.push(json!({ "name": "my", "componentId": "snk.mysql", "schema": schema, "softDelete": true,
+                             "properties": my.clone() }));
+    }
+    let mssql = mssql_props();
+    if let Some(ms) = &mssql {
+        // Marks found in the target are kept, so an earlier run's go first.
+        mssql_exec(ms, "DROP TABLE IF EXISTS dbo.rp_soft_all");
+        targets.push(json!({ "name": "ms", "componentId": "snk.sqlserver", "schema": "dbo", "softDelete": true,
+                             "properties": ms.clone() }));
+    }
+    l.task(ws.path(), json!({ "name": "rp-soft-all", "source": { "tables": ["public.rp_soft_all"] }, "targets": targets }));
+    let mut r = l.replicator(ws.path(), "rp-soft-all");
+    settle(&mut r);
+
+    // What each target holds, as id and "note:deleted:has a time".
+    let held = |name: &str| -> Vec<(i64, String)> {
+        let rows = match name {
+            "pg" => l.rows(
+                "SELECT id, coalesce(note, '-') || ':' || _duckle_deleted::text || ':' || (_duckle_deleted_at IS NOT NULL)::text AS note \
+                 FROM rp_replica.rp_soft_all ORDER BY id",
+            ),
+            "lite" => duckdb(
+                &l.bin,
+                &format!(
+                    "LOAD sqlite; ATTACH '{}' AS s (TYPE sqlite, READ_ONLY); \
+                     SELECT id, coalesce(note, '-') || ':' || CAST(CAST(_duckle_deleted AS BOOLEAN) AS VARCHAR) || ':' \
+                     || CAST(_duckle_deleted_at IS NOT NULL AS VARCHAR) AS note FROM s.rp_soft_all ORDER BY id",
+                    q(&lite)
+                ),
+            ),
+            "my" => mysql_rows(
+                &l.bin,
+                mysql.as_ref().unwrap(),
+                "SELECT id, CONCAT(COALESCE(note, '-'), ':', IF(_duckle_deleted, 'true', 'false'), ':', \
+                 IF(_duckle_deleted_at IS NULL, 'false', 'true')) AS note FROM rp_soft_all ORDER BY id",
+            ),
+            _ => mssql_rows(
+                &l,
+                mssql.as_ref().unwrap(),
+                "SELECT id, CONCAT(COALESCE(note, '-'), ':', CASE WHEN _duckle_deleted = 1 THEN 'true' ELSE 'false' END, ':', \
+                 CASE WHEN _duckle_deleted_at IS NULL THEN 'false' ELSE 'true' END) AS note FROM dbo.rp_soft_all ORDER BY id",
+            ),
+        };
+        ids_and_notes(&rows)
+    };
+    let names: Vec<String> = r.task().targets.iter().map(|t| t.name.clone()).collect();
+    let (live, gone) = (|n: &str| format!("{n}:false:false"), |n: &str| format!("{n}:true:true"));
+    for n in &names {
+        assert_eq!(held(n), vec![(1, live("a")), (2, live("b")), (3, live("c"))], "{n}: the copy");
+    }
+
+    l.exec(&[
+        "UPDATE public.rp_soft_all SET note = 'a2' WHERE id = 1",
+        "DO $$ BEGIN UPDATE public.rp_soft_all SET note = 'b2' WHERE id = 2; DELETE FROM public.rp_soft_all WHERE id = 2; END $$",
+        "INSERT INTO public.rp_soft_all VALUES (4, 'd')",
+        "DO $$ BEGIN INSERT INTO public.rp_soft_all VALUES (6, 'f'); DELETE FROM public.rp_soft_all WHERE id = 6; END $$",
+        "DELETE FROM public.rp_soft_all WHERE id = 3",
+    ]);
+    settle(&mut r);
+    for n in &names {
+        assert_eq!(
+            held(n),
+            vec![(1, live("a2")), (2, gone("b2")), (3, gone("c")), (4, live("d")), (6, gone("f"))],
+            "{n}: a delete"
+        );
+    }
+
+    l.exec(&["TRUNCATE public.rp_soft_all", "INSERT INTO public.rp_soft_all VALUES (5, 'e')"]);
+    settle(&mut r);
+    for n in &names {
+        assert_eq!(
+            held(n),
+            vec![(1, gone("a2")), (2, gone("b2")), (3, gone("c")), (4, gone("d")), (5, live("e")), (6, gone("f"))],
+            "{n}: a truncate"
+        );
+    }
+    let cmp = replication::compare(&l.engine(), ws.path(), r.task(), None).unwrap();
+    assert!(cmp.iter().all(|c| c.matches), "only live rows are counted: {cmp:?}");
+    let v = replication::verify(&l.engine(), ws.path(), r.task(), None, None, std::time::Duration::from_secs(30)).unwrap();
+    assert!(v.iter().all(|v| v.matches), "only live rows are compared: {v:?}");
+}
+
 fn mysql_props() -> Option<Value> {
     let host = std::env::var("DUCKLE_MYSQL_HOST").ok().filter(|h| !h.trim().is_empty())?;
     let var = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
@@ -1225,6 +1516,32 @@ fn mssql_props() -> Option<Value> {
         "password": var("DUCKLE_MSSQL_PASS", ""),
         "trustCert": true,
     }))
+}
+
+/// A T-SQL batch on the SQL Server given.
+fn mssql_exec(p: &Value, sql: &str) {
+    use tokio_util::compat::TokioAsyncWriteCompatExt;
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let mut config = tiberius::Config::new();
+        config.host(p["host"].as_str().unwrap_or_default());
+        config.port(p["port"].as_u64().unwrap_or(1433) as u16);
+        config.authentication(tiberius::AuthMethod::sql_server(
+            p["user"].as_str().unwrap_or_default(),
+            p["password"].as_str().unwrap_or_default(),
+        ));
+        config.database(p["database"].as_str().unwrap_or("master"));
+        config.trust_cert();
+        let tcp = tokio::net::TcpStream::connect(config.get_addr()).await.expect("connect to SQL Server");
+        let mut client = tiberius::Client::connect(config, tcp.compat_write()).await.expect("log in to SQL Server");
+        client
+            .simple_query(sql)
+            .await
+            .unwrap_or_else(|e| panic!("`{sql}` failed: {e}"))
+            .into_results()
+            .await
+            .unwrap_or_else(|e| panic!("`{sql}` failed: {e}"));
+    });
 }
 
 /// SQL Server rows, read through the engine's own SQL Server source.

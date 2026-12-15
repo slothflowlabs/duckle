@@ -2457,6 +2457,20 @@ reads it in commit order, the first copy being batch 0. `initialLoad` is
 `overwrite` (the default), `truncate` to keep the target's own table
 definition, or `none` when the target already holds the rows.
 
+**Keeping deleted rows.** A mirror target with `"softDelete": true` keeps a row
+the source deletes, marked instead of removed: `_duckle_deleted` is true and
+`_duckle_deleted_at` holds when the delete was committed. The row keeps the
+values it last had, even one written and deleted before the target applied
+either, and a key written again comes back live. A truncate marks every row
+the target held then, at its time. A copy (a reload, or a first copy into a
+table that has the two columns already) keeps the marked rows and marks any
+row the source no longer has at the time of the copy. `verify` and `compare`
+count only live rows, and a repair marks a row the source does not have
+instead of deleting it. With `initialLoad` `truncate` or `none` the target's
+own table needs the two columns, and the target says which to add until they
+are there. It is on PostgreSQL, MySQL, SQL Server, DuckDB and SQLite targets;
+a history target keeps every delete already.
+
 **Nothing lost, nothing applied twice.** A batch is written to the workspace
 before the source is told it may let go of that part of its log, each target
 records the last batch it applied, and applying a batch again changes nothing.

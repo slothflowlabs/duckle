@@ -274,7 +274,8 @@ impl Stage {
                  target's sink with get_component_schema and use only the property keys it lists, \
                  with connectionRef for a saved connection. For each target give a short name, the \
                  sink's component id, its properties, its mode (mirror keeps the same rows as the \
-                 source; history keeps every change as a row of its own) and its initialLoad \
+                 source; history keeps every change as a row of its own), softDelete true on a \
+                 mirror when a row the source deletes must stay, marked, and its initialLoad \
                  (overwrite creates each table from a fresh copy; truncate keeps the target's own \
                  table definition; none when the target already holds the rows). If the task is \
                  already there, change only what the goal asks for. Hand off the whole definition \

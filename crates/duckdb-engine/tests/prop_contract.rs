@@ -409,6 +409,10 @@ mod plan_arms {
                 "set only by a replication task's first copy, so a copied row is typed as its \
                  captured changes are (replication/apply.rs:73, mod.rs:6988)",
             ),
+            (_, "softDeleteColumns") => Some(
+                "set only by a replication target that keeps deleted rows (replication/apply.rs:35), \
+                 read through soft_delete_columns_from (mod.rs:2297)",
+            ),
 
             // Rendered by PropertiesPanel itself rather than by a manifest
             // section, so it is reachable in the editor and invisible to a

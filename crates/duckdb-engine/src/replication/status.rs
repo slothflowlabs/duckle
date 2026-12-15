@@ -72,6 +72,9 @@ pub struct TargetStatus {
     /// The site it is applied at, when that is not where the source is read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub site: Option<String>,
+    /// It keeps a row the source deletes, marked deleted.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub soft_delete: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -171,6 +174,7 @@ pub fn status(workspace: &Path, name: &str) -> Result<TaskStatus, String> {
                 failures: st.failures,
                 tables,
                 site: target.site.clone(),
+                soft_delete: target.soft_delete,
             });
         }
     }

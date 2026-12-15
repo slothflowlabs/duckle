@@ -7440,6 +7440,29 @@ pub(crate) fn build_db_sink(
             .map(|k| quote_ident(k))
             .collect::<Vec<_>>()
             .join(", ");
+        let soft = super::soft_delete_columns_from(props);
+        if let (Some(c), false) = (&del_col, soft.is_empty()) {
+            // A flagged row sets only the soft-delete columns of the row with
+            // its key. A live row is written by name: the table can hold its
+            // columns in another order, a column added after these last.
+            let (deletes, stays) = super::delete_flag_sql(&quote_ident(c), &del_val, sql_escape);
+            let set = soft
+                .iter()
+                .map(|s| format!("{q} = d.{q}", q = quote_ident(s)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let on = keys
+                .iter()
+                .map(|k| format!("tgt.{q} = d.{q}", q = quote_ident(k)))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            return Ok(format!(
+                "CREATE TABLE IF NOT EXISTS duckle_dst.{t} AS SELECT {sel} FROM {up} LIMIT 0; \
+                 DELETE FROM duckle_dst.{t} WHERE ({key_tuple}) IN (SELECT {key_tuple} FROM {up} WHERE {stays}); \
+                 INSERT INTO duckle_dst.{t} BY NAME SELECT {sel} FROM {up} WHERE {stays}; \
+                 UPDATE duckle_dst.{t} AS tgt SET {set} FROM (SELECT * FROM {up} WHERE {deletes}) AS d WHERE {on}"
+            ));
+        }
         let insert_filter = match &del_col {
             Some(c) => format!(
                 " WHERE {}",

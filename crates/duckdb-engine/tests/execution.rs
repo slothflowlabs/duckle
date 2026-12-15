@@ -4633,6 +4633,70 @@ fn duckdb_upsert_with_delete_propagation() {
     assert_delete_propagation_result(&out);
 }
 
+/// With softDeleteColumns, a row flagged for delete sets only those columns on
+/// the row with its key, which keeps every other value; a live row writes them
+/// too, so a key written again comes back; a flagged key the table does not
+/// have is not written at all. The changes name their columns in another
+/// order than the table, so they must be written by name.
+#[test]
+fn a_soft_delete_marks_the_row_and_keeps_its_values() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let seed = write_file(
+        tmp.path(),
+        "seed.csv",
+        "id,name,deleted,deleted_at\n1,alice,false,\n2,bob,false,\n3,carol,false,\n5,erin,true,2026-12-01 09:00:00\n",
+    );
+    let changes = write_file(
+        tmp.path(),
+        "changes.csv",
+        "id,deleted_at,name,op,deleted\n2,,BOB,upsert,false\n3,2026-12-15 10:00:00,,delete,true\n\
+         4,,dave,upsert,false\n9,2026-12-15 10:00:00,,delete,true\n5,,erin,upsert,false\n",
+    );
+    for (sink, reader) in [("snk.duckdb", "src.duckdb"), ("snk.sqlite", "src.sqlite")] {
+        let db = out_path(tmp.path(), &format!("{}.db", sink.replace('.', "_")));
+        let out = out_path(tmp.path(), &format!("{}.csv", sink.replace('.', "_")));
+        let seeded = engine.execute_pipeline(&doc(
+            json!([
+                node("s", "src.csv", json!({ "path": seed, "hasHeader": true })),
+                node("w", sink, json!({ "database": db, "tableName": "people", "mode": "overwrite" })),
+            ]),
+            json!([main_edge("e", "s", "w")]),
+        ));
+        assert_eq!(seeded.status, "ok", "{sink} seed: {:?}", seeded.error);
+        let applied = engine.execute_pipeline(&doc(
+            json!([
+                node("s", "src.csv", json!({ "path": changes, "hasHeader": true })),
+                node("w", sink, json!({
+                    "database": db, "tableName": "people", "mode": "upsert",
+                    "conflictColumns": ["id"], "deleteColumn": "op", "deleteValue": "delete",
+                    "softDeleteColumns": ["deleted", "deleted_at"]
+                })),
+            ]),
+            json!([main_edge("e", "s", "w")]),
+        ));
+        assert_eq!(applied.status, "ok", "{sink} apply: {:?}", applied.error);
+        let read = engine.execute_pipeline(&doc(
+            json!([
+                node("r", reader, json!({ "database": db, "tableName": "people" })),
+                node("k", "snk.csv", json!({ "path": out, "hasHeader": true })),
+            ]),
+            json!([main_edge("e", "r", "k")]),
+        ));
+        assert_eq!(read.status, "ok", "{sink} read: {:?}", read.error);
+        let rows = scalar_string(&format!(
+            "SELECT string_agg(id || ':' || coalesce(name, '-') || ':' || CAST(deleted AS BOOLEAN) || ':' \
+             || coalesce(strftime(CAST(deleted_at AS TIMESTAMP), '%Y-%m-%d %H:%M'), '-'), ' ' ORDER BY id) \
+             FROM read_csv_auto('{out}', all_varchar = true)"
+        ));
+        assert_eq!(
+            rows,
+            "1:alice:false:- 2:BOB:false:- 3:carol:true:2026-12-15 10:00 4:dave:false:- 5:erin:false:-",
+            "{sink}"
+        );
+    }
+}
+
 /// Seed `sink` with ids 1..3, then send it xf.cdc.diff's changes on the sink's
 /// DEFAULT delete value: 2 renamed, 3 removed (which the diff tags "deleted"),
 /// 4 added. Returns the target read back as CSV.

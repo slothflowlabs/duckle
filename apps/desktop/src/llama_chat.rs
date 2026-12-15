@@ -103,6 +103,7 @@ Rules:
 - A database server is named by "connectionRef", its saved connection. A snk.duckdb or snk.sqlite target names its file instead: { "database": "replica.duckdb" }.
 - Never write a password: the saved connection holds it.
 - Add "mode": "history" to a target only when the user wants every change kept as a row of its own.
+- Add "softDelete": true to a target only when the user wants a row the source deletes kept there, marked deleted (in _duckle_deleted, with when in _duckle_deleted_at) instead of removed; never together with "mode": "history".
 
 If the user is just chatting, reply conversationally without JSON.
 "#;

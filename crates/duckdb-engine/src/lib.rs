@@ -8142,14 +8142,30 @@ fn build_native_upsert_sql(
                         .map(|c| format!("\"{}\"", c.replace('"', "\"\"")))
                         .collect::<Vec<_>>()
                         .join(", ");
-                    vec![
+                    let removes = if spec.soft_delete_columns.is_empty() {
                         format!(
                             "DELETE FROM {target} WHERE ({keys}) IN (SELECT {keys} FROM {staging} WHERE {deletes})",
                             target = target_native,
                             staging = staging_native,
                             keys = key_list,
                             deletes = deletes,
-                        ),
+                        )
+                    } else {
+                        // Keeping deleted rows: a flagged row sets only the
+                        // soft-delete columns of the row with its key.
+                        let q = |c: &str| format!("\"{}\"", c.replace('"', "\"\""));
+                        let (flagged, _) =
+                            plan::delete_flag_sql(&format!("s.{flag}"), &spec.delete_value, |v| v.replace('\'', "''"));
+                        let set = spec.soft_delete_columns.iter().map(|c| format!("{c} = s.{c}", c = q(c))).collect::<Vec<_>>();
+                        let on = spec.conflict_cols.iter().map(|c| format!("t.{c} = s.{c}", c = q(c))).collect::<Vec<_>>();
+                        format!(
+                            "UPDATE {target_native} AS t SET {} FROM {staging_native} AS s WHERE {} AND {flagged}",
+                            set.join(", "),
+                            on.join(" AND ")
+                        )
+                    };
+                    vec![
+                        removes,
                         format!(
                             "INSERT INTO {target} ({cols}) SELECT {cols} FROM {staging} WHERE {stays} {conflict}",
                             target = target_native,
@@ -8237,14 +8253,28 @@ fn build_native_upsert_sql(
                         Some(set_clause) => format!(" ON DUPLICATE KEY UPDATE {}", set_clause),
                         None => String::new(),
                     };
-                    vec![
+                    let removes = if spec.soft_delete_columns.is_empty() {
                         format!(
                             "DELETE FROM {target} WHERE ({keys}) IN (SELECT {keys} FROM {staging} WHERE {deletes})",
                             target = target_native,
                             staging = staging_native,
                             keys = key_list,
                             deletes = deletes
-                        ),
+                        )
+                    } else {
+                        let q = |c: &str| format!("`{}`", c.replace('`', "``"));
+                        let (flagged, _) =
+                            plan::delete_flag_sql(&format!("s.{flag}"), &spec.delete_value, |v| v.replace('\'', "''"));
+                        let set = spec.soft_delete_columns.iter().map(|c| format!("t.{c} = s.{c}", c = q(c))).collect::<Vec<_>>();
+                        let on = spec.conflict_cols.iter().map(|c| format!("t.{c} = s.{c}", c = q(c))).collect::<Vec<_>>();
+                        format!(
+                            "UPDATE {target_native} AS t JOIN {staging_native} AS s ON {} SET {} WHERE {flagged}",
+                            on.join(" AND "),
+                            set.join(", ")
+                        )
+                    };
+                    vec![
+                        removes,
                         format!(
                             "{head} ({cols}) SELECT {cols} FROM {staging} WHERE {stays}{tail}",
                             staging = staging_native,
@@ -8258,6 +8288,57 @@ fn build_native_upsert_sql(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod native_upsert_tests {
+    use super::*;
+
+    fn spec(family: plan::UpsertFamily, soft: &[&str]) -> plan::UpsertSpec {
+        plan::UpsertSpec {
+            family,
+            attach: String::new(),
+            target: "duckle_dst.\"app\".\"people\"".into(),
+            from_view: "up".into(),
+            raw_schema: Some("app".into()),
+            raw_table: "people".into(),
+            conflict_cols: vec!["id".into()],
+            delete_column: Some("op".into()),
+            delete_value: "delete".into(),
+            soft_delete_columns: soft.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    /// Keeping deleted rows: a flagged row updates only the soft-delete
+    /// columns of the row with its key, and no statement deletes anything.
+    #[test]
+    fn a_soft_delete_updates_the_flag_columns_instead_of_deleting() {
+        let cols: Vec<String> = ["id", "name", "deleted", "deleted_at"].iter().map(|s| s.to_string()).collect();
+        let data: Vec<&String> = cols.iter().collect();
+        let set: Vec<&String> = cols[1..].iter().collect();
+        let soft = ["deleted", "deleted_at"];
+
+        let pg = build_native_upsert_sql(&spec(plan::UpsertFamily::Postgres, &soft), &set, &data, "\"app\".\"people\"", "public.stage");
+        assert_eq!(
+            pg[0],
+            "UPDATE \"app\".\"people\" AS t SET \"deleted\" = s.\"deleted\", \"deleted_at\" = s.\"deleted_at\" \
+             FROM public.stage AS s WHERE t.\"id\" = s.\"id\" AND s.\"op\" IN ('delete', 'deleted')"
+        );
+        assert!(pg[1].starts_with("INSERT INTO \"app\".\"people\" (\"id\", \"name\", \"deleted\", \"deleted_at\") SELECT"), "{}", pg[1]);
+        assert!(pg.iter().all(|s| !s.starts_with("DELETE")), "{pg:?}");
+
+        let my = build_native_upsert_sql(&spec(plan::UpsertFamily::MySql, &soft), &set, &data, "", "stage");
+        assert_eq!(
+            my[0],
+            "UPDATE `app`.`people` AS t JOIN stage AS s ON t.`id` = s.`id` \
+             SET t.`deleted` = s.`deleted`, t.`deleted_at` = s.`deleted_at` WHERE s.`op` IN ('delete', 'deleted')"
+        );
+        assert!(my.iter().all(|s| !s.starts_with("DELETE")), "{my:?}");
+
+        // Without soft-delete columns a flagged row is still deleted.
+        let hard = build_native_upsert_sql(&spec(plan::UpsertFamily::Postgres, &[]), &set, &data, "\"app\".\"people\"", "public.stage");
+        assert!(hard[0].starts_with("DELETE FROM \"app\".\"people\""), "{}", hard[0]);
     }
 }
 

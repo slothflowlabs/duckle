@@ -1140,7 +1140,7 @@ async function openReplication(name, quiet){
   const s = r.status || {};
   const op = canOperate();
   const targets = (s.targets || []).map(g => `
-    <div style="margin-top:14px"><b>${esc(g.name)}</b> <span class="muted">${esc(g.component)} &middot; ${esc(g.mode)}${g.site ? ' &middot; site ' + esc(g.site) : ''}
+    <div style="margin-top:14px"><b>${esc(g.name)}</b> <span class="muted">${esc(g.component)} &middot; ${esc(g.mode)}${g.softDelete ? ' &middot; keeps deleted rows' : ''}${g.site ? ' &middot; site ' + esc(g.site) : ''}
       &middot; applied batch ${g.appliedSeq} &middot; ${g.backlog} waiting ${replLatency(g.latencySeconds) ? '&middot; ' + replLatency(g.latencySeconds) : ''}</span>
       ${g.error ? `<div style="color:var(--red);margin-top:4px">${esc(g.error)} <span class="muted">(${g.failures} in a row)</span></div>` : ''}
       <table style="margin-top:6px"><thead><tr><th>Table</th><th>Phase</th><th>Copied</th><th>Inserts</th><th>Updates</th><th>Deletes</th><th></th></tr></thead><tbody>

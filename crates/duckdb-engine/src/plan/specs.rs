@@ -2410,6 +2410,9 @@ pub struct SqlServerSinkSpec {
     /// Upsert delete propagation (see SnowflakeSinkSpec). None disables it.
     pub delete_column: Option<String>,
     pub delete_value: String,
+    /// With `delete_column`: a flagged row sets these columns on the row with
+    /// its key instead of deleting it (`softDeleteColumns`).
+    pub soft_delete_columns: Vec<String>,
 }
 
 /// src.sqlserver / src.synapse: TDS SELECT via tiberius.
@@ -3260,6 +3263,9 @@ pub struct UpsertSpec {
     /// the INSERT. None keeps the plain ON CONFLICT / ON DUPLICATE KEY path.
     pub delete_column: Option<String>,
     pub delete_value: String,
+    /// With `delete_column`: a flagged row sets these columns on the row with
+    /// its key instead of deleting it (`softDeleteColumns`).
+    pub soft_delete_columns: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy)]

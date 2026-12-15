@@ -968,8 +968,28 @@ impl Replicator {
     }
 
     /// Copy one table to a target and give it the key its upsert needs.
+    ///
+    /// A target that keeps deleted rows keeps them through every copy: where
+    /// it holds the table with its marks already, every row there is marked
+    /// deleted, then the copy written over them by key, so a row the source no
+    /// longer has stays, marked.
     fn load(&self, target: &TargetSpec, table: &TableName, key: &[String], columns: &[(String, String)]) -> Result<Option<u64>, String> {
-        let doc = apply::load_doc(&self.task, target, table, columns)?;
+        let over = if target.soft_delete {
+            match held_columns(&self.engine, target, table)? {
+                Some(has) if marks_missing(&has).is_empty() => true,
+                // Kept as the target made it, so it needs the marks first.
+                Some(has) if target.initial_load != InitialLoad::Overwrite => {
+                    return Err(needs_marks(target, table, &marks_missing(&has)));
+                }
+                _ => false,
+            }
+        } else {
+            false
+        };
+        if over {
+            self.mark_held(target, table, key, "now()")?;
+        }
+        let doc = apply::load_doc(&self.task, target, table, columns, over.then_some(key))?;
         let run = format!("replication-{}-{}-load", self.name, target.name);
         let result = self.engine.execute_pipeline_named(&doc, &run);
         if result.status != "ok" {
@@ -978,7 +998,7 @@ impl Replicator {
                 result.error.clone().unwrap_or_else(|| format!("the run ended {}", result.status))
             ));
         }
-        if target.initial_load == InitialLoad::Overwrite {
+        if target.initial_load == InitialLoad::Overwrite && !over {
             if let Some(sql) = apply::primary_key_sql(target, table, &apply::write_key(target.mode, key)) {
                 self.engine
                     .run(None, &sql, false)
@@ -1080,8 +1100,14 @@ impl Replicator {
             .filter(|b| st.tables.get(&b.table.to_string()).is_some_and(|p| p.phase == TablePhase::Ready))
             .collect();
         if !ready.is_empty() {
+            let tables: Vec<&TableName> = ready.iter().map(|b| &b.table).collect();
+            let explain = |e: String| self.explain_marks(target, &tables, e);
             for b in &ready {
-                self.add_new_columns(target, b, &mut st)?;
+                self.add_new_columns(target, b, &mut st).map_err(&explain)?;
+            }
+            for b in ready.iter().filter(|b| b.truncated && target.soft_delete) {
+                self.mark_held(target, &b.table, &b.key, &apply::truncated_at(b))
+                    .map_err(|e| explain(format!("marking the rows of {} the source truncated: {e}", b.table)))?;
             }
             self.beat("applying", Some(format!("applying batches {}-{} to {}", run[0], run[run.len() - 1], target.name)), None);
             let (doc, sinks) = apply::apply_doc(target, &ready)?;
@@ -1098,7 +1124,7 @@ impl Replicator {
                 if parts.is_empty() {
                     parts.push(result.error.clone().unwrap_or_else(|| format!("the apply ended {}", result.status)));
                 }
-                return Err(format!("applying batches {}-{}: {}", run[0], run[run.len() - 1], parts.join("; ")));
+                return Err(explain(format!("applying batches {}-{}: {}", run[0], run[run.len() - 1], parts.join("; "))));
             }
         }
         for m in &manifests {
@@ -1193,6 +1219,44 @@ impl Replicator {
         }
         p.columns.extend(new);
         Ok(())
+    }
+
+    /// Why a target that keeps deleted rows failed, where one of `tables` is
+    /// a table of its own without the columns marking them: what to add.
+    /// Anything else is left as it was.
+    fn explain_marks(&self, target: &TargetSpec, tables: &[&TableName], e: String) -> String {
+        if !target.soft_delete {
+            return e;
+        }
+        tables
+            .iter()
+            .find_map(|t| {
+                let missing = marks_missing(&held_columns(&self.engine, target, t).ok()??);
+                (!missing.is_empty()).then(|| needs_marks(target, t, &missing))
+            })
+            .unwrap_or(e)
+    }
+
+    /// Mark every live row of `table` on a target that keeps deleted rows as
+    /// deleted at `at` (SQL), by its key read from the target.
+    fn mark_held(&self, target: &TargetSpec, table: &TableName, key: &[String], at: &str) -> Result<(), String> {
+        let (attach, from) = target_relation(target, table)?.ok_or("the target cannot be read")?;
+        let file = state::ensure_runtime_dir(&self.workspace, &self.name)?.join(format!("marks-{}.parquet", target.name));
+        let path = file.display().to_string().replace('\\', "/");
+        let keys: Vec<String> = key.iter().map(|k| crate::plan::quote_ident(k)).collect();
+        let marked = (|| {
+            self.engine
+                .run(None, &format!("{attach}COPY (SELECT {} FROM {from}) TO '{}' (FORMAT parquet);", keys.join(", "), path.replace('\'', "''")), false)
+                .map_err(|e| format!("reading the rows it holds: {e}"))?;
+            let doc = apply::mark_doc(target, table, key, &apply::mark_sql(&path, key, at))?;
+            let result = self.engine.execute_pipeline_named(&doc, &format!("replication-{}-{}-mark", self.name, target.name));
+            if result.status != "ok" {
+                return Err(result.error.clone().unwrap_or_else(|| format!("marking ended {}", result.status)));
+            }
+            Ok(())
+        })();
+        let _ = std::fs::remove_file(&file);
+        marked
     }
 
     /// When a target that failed may try again: doubling, up to five minutes.
@@ -1655,8 +1719,18 @@ fn counted(rows: Option<u64>) -> String {
 }
 
 /// How DuckDB reaches a target's copy of `table`: what attaches the target,
-/// and the table's name there. None for a target it cannot read.
+/// and the table's name there; for one that keeps deleted rows, its live
+/// rows. None for a target it cannot read.
 pub(super) fn target_relation(target: &TargetSpec, table: &TableName) -> Result<Option<(String, String)>, String> {
+    let Some((attach, from)) = held_relation(target, table)? else { return Ok(None) };
+    if target.soft_delete {
+        return Ok(Some((attach, format!("(SELECT * FROM {from} WHERE {})", apply::live_sql()))));
+    }
+    Ok(Some((attach, from)))
+}
+
+/// A target's copy of `table` as it is, every row it holds.
+fn held_relation(target: &TargetSpec, table: &TableName) -> Result<Option<(String, String)>, String> {
     let (schema, name) = task::target_table(target, table);
     let qi = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
     let props = serde_json::Value::Object(target.properties.clone());
@@ -1692,10 +1766,48 @@ pub(super) fn target_relation(target: &TargetSpec, table: &TableName) -> Result<
     }))
 }
 
+/// Every column a target's copy of `table` has: None where it holds no such
+/// table yet, or one DuckDB cannot read. A table that is not there is told
+/// apart from a target that cannot be reached, which is an error.
+fn held_columns(engine: &DuckdbEngine, target: &TargetSpec, table: &TableName) -> Result<Option<Vec<String>>, String> {
+    // A database file not made yet holds nothing; SQLite will not say so.
+    let file = target.properties.get("database").and_then(|v| v.as_str());
+    if matches!(target.component_id.as_str(), "snk.duckdb" | "snk.sqlite") && file.is_some_and(|f| !Path::new(f).exists()) {
+        return Ok(None);
+    }
+    let Some((attach, from)) = held_relation(target, table)? else { return Ok(None) };
+    match engine.run_rows(None, &format!("{attach}DESCRIBE {from};")) {
+        Ok(rows) => Ok(Some(
+            rows.iter().filter_map(|r| r.get("column_name").and_then(|v| v.as_str()).map(str::to_string)).collect(),
+        )),
+        Err(e) if e.to_string().contains("does not exist") => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The columns marking a deleted row that a table with columns `has` lacks,
+/// each with what it holds.
+fn marks_missing(has: &[String]) -> Vec<String> {
+    [(apply::DELETED, "true or false"), (apply::DELETED_AT, "a timestamp")]
+        .iter()
+        .filter(|(c, _)| !has.iter().any(|h| h.eq_ignore_ascii_case(c)))
+        .map(|(c, holds)| format!("{c} ({holds})"))
+        .collect()
+}
+
+fn needs_marks(target: &TargetSpec, table: &TableName, missing: &[String]) -> String {
+    format!(
+        "{table} on {} keeps deleted rows, so its table needs column(s) {}; add them to the target table, \
+         and the task carries on by itself",
+        target.name,
+        missing.join(", ")
+    )
+}
+
 /// The columns a target's copy of `table` has now; None for a target that
 /// cannot be read from here.
 fn target_columns(engine: &DuckdbEngine, target: &TargetSpec, table: &TableName) -> Result<Option<Vec<String>>, String> {
-    let Some((attach, from)) = target_relation(target, table)? else { return Ok(None) };
+    let Some((attach, from)) = held_relation(target, table)? else { return Ok(None) };
     let rows = engine.run_rows(None, &format!("{attach}DESCRIBE {from};")).map_err(|e| e.to_string())?;
     Ok(Some(rows.iter().filter_map(|r| r.get("column_name").and_then(|v| v.as_str()).map(str::to_string)).collect()))
 }

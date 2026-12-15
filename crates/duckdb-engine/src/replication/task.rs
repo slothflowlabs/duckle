@@ -69,6 +69,10 @@ pub struct TargetSpec {
     /// task's store. None: where the source is read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<String>,
+    /// A mirror target that keeps a row the source deletes: marked deleted,
+    /// with when the delete was committed, instead of removed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub soft_delete: bool,
 }
 
 /// Where a task's batches are kept for its other sites: an object store, or
@@ -214,6 +218,11 @@ pub(crate) const TARGETS: &[TargetKind] = &[
 ];
 
 /// The sources with a change reader.
+/// The targets that can keep a deleted row, marked: those whose sink sets
+/// columns of a row by its key, and that can be read back to mark every row a
+/// truncate or a reload leaves behind.
+pub(crate) const SOFT_DELETE_TARGETS: &[&str] = &["snk.postgres", "snk.mysql", "snk.sqlserver", "snk.duckdb", "snk.sqlite"];
+
 pub const SOURCES: &[&str] = &["src.postgres", "src.mysql", "src.sqlserver", "src.oracle"];
 
 pub(crate) fn target_kind(component: &str) -> Option<&'static TargetKind> {
@@ -485,6 +494,21 @@ pub fn validate(task: &Task) -> Vec<Issue> {
                 );
             }
         }
+        if target.soft_delete && target.mode == Mode::History {
+            err(
+                &at("softDelete"),
+                "a history target keeps every change already, each delete among them; keeping deleted rows is for a mirror".into(),
+            );
+        } else if target.soft_delete && !SOFT_DELETE_TARGETS.contains(&target.component_id.as_str()) {
+            err(
+                &at("softDelete"),
+                format!(
+                    "keeping deleted rows is not available on {} yet; it is on {}",
+                    target.component_id,
+                    SOFT_DELETE_TARGETS.join(", ")
+                ),
+            );
+        }
         if target.mode == Mode::History && target.initial_load == InitialLoad::Truncate {
             err(
                 &at("initialLoad"),
@@ -709,6 +733,26 @@ mod tests {
                 TableName { schema: "public".into(), table: "customers".into() }
             ]
         );
+    }
+
+    /// Keeping deleted rows is a mirror's choice, on a sink that can mark a
+    /// row by its key; it is refused where it would do nothing.
+    #[test]
+    fn soft_delete_is_refused_on_a_history_target_and_a_sink_that_cannot_mark() {
+        let mut t = task();
+        t.targets[0].soft_delete = true;
+        assert!(errors(&validate(&t)).is_empty(), "{:?}", validate(&t));
+        assert_eq!(serde_json::to_value(&t).unwrap()["targets"][0]["softDelete"], json!(true));
+        assert!(serde_json::to_value(task()).unwrap()["targets"][0].get("softDelete").is_none());
+
+        t.targets[0].mode = Mode::History;
+        let issues = validate(&t);
+        assert!(issues.iter().any(|i| i.field == "targets[0].softDelete" && i.message.contains("history")), "{issues:?}");
+
+        t.targets[0].mode = Mode::Mirror;
+        t.targets[0].component_id = "snk.snowflake".into();
+        let issues = validate(&t);
+        assert!(issues.iter().any(|i| i.field == "targets[0].softDelete" && i.message.contains("snk.snowflake")), "{issues:?}");
     }
 
     #[test]

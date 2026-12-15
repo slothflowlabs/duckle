@@ -13,6 +13,29 @@ use std::path::Path;
 /// The change id a history target is keyed on: which batch, which change.
 pub(crate) const CHANGE_ID: &str = "_duckle_change_id";
 
+/// What a target that keeps deleted rows adds to each table: whether the
+/// source deleted the row, and when that delete was committed.
+pub(crate) const DELETED: &str = "_duckle_deleted";
+pub(crate) const DELETED_AT: &str = "_duckle_deleted_at";
+
+/// Which rows of a target that keeps deleted rows are live. Holds where the
+/// flag is stored as a number or as text, as SQLite keeps it.
+pub(crate) fn live_sql() -> String {
+    format!("NOT coalesce(CAST({} AS BOOLEAN), false)", q(DELETED))
+}
+
+/// Tell a sink to write a table by its key: a row flagged for delete is
+/// deleted, or on a target that keeps deleted rows, marked.
+fn by_key(props: &mut Map<String, JsonValue>, key: &[String], soft: bool) {
+    props.insert("mode".into(), json!("upsert"));
+    props.insert("conflictColumns".into(), json!(key));
+    props.insert("deleteColumn".into(), json!("_duckle_op"));
+    props.insert("deleteValue".into(), json!("delete"));
+    if soft {
+        props.insert("softDeleteColumns".into(), json!([DELETED, DELETED_AT]));
+    }
+}
+
 fn q(s: &str) -> String {
     crate::plan::quote_ident(s)
 }
@@ -58,17 +81,31 @@ fn doc(nodes: Vec<JsonValue>, edges: Vec<JsonValue>) -> Result<PipelineDoc, Stri
 
 /// A pipeline that copies one source table to a target: the first copy, and
 /// every reload. A history target gets the rows marked as a snapshot, each
-/// with an id of its own. `columns` are the ones replication keeps.
-pub(crate) fn load_doc(task: &Task, target: &TargetSpec, table: &TableName, columns: &[(String, String)]) -> Result<PipelineDoc, String> {
+/// with an id of its own; one that keeps deleted rows gets each row live.
+/// `columns` are the ones replication keeps. `over`: the copy is written by
+/// this key over the rows the target holds, so one the source no longer has
+/// stays as a step before marked it.
+pub(crate) fn load_doc(
+    task: &Task,
+    target: &TargetSpec,
+    table: &TableName,
+    columns: &[(String, String)],
+    over: Option<&[String]>,
+) -> Result<PipelineDoc, String> {
     let (mut nodes, mut edges, upstream) = source_part(task, table, columns);
     let mut sink = sink_props(target, table);
-    sink.insert(
-        "mode".into(),
-        json!(match target.initial_load {
-            super::task::InitialLoad::Truncate => "truncate",
-            _ => "overwrite",
-        }),
-    );
+    match over {
+        Some(key) => by_key(&mut sink, key, true),
+        None => {
+            sink.insert(
+                "mode".into(),
+                json!(match target.initial_load {
+                    super::task::InitialLoad::Truncate => "truncate",
+                    _ => "overwrite",
+                }),
+            );
+        }
+    }
     let into_sink = if target.mode == Mode::History {
         let sql = format!(
             "SELECT *, 'snapshot' AS _duckle_op, CAST(NULL AS VARCHAR) AS _duckle_lsn, \
@@ -82,6 +119,21 @@ pub(crate) fn load_doc(task: &Task, target: &TargetSpec, table: &TableName, colu
         nodes.push(node("mark", "transform", "mark as snapshot", "code.sql", p, 250.0, 0.0));
         edges.push(edge("e0", upstream, "mark"));
         "mark"
+    } else if target.soft_delete {
+        let op = if over.is_some() { ", 'upsert' AS _duckle_op" } else { "" };
+        let mut p = Map::new();
+        p.insert(
+            "sql".into(),
+            json!(format!(
+                "SELECT *, false AS {}, CAST(NULL AS TIMESTAMPTZ) AS {}{op} FROM \"{upstream}\"",
+                q(DELETED),
+                q(DELETED_AT)
+            )),
+        );
+        p.insert("rawSql".into(), json!(true));
+        nodes.push(node("live", "transform", "mark as live", "code.sql", p, 250.0, 0.0));
+        edges.push(edge("e0", upstream, "live"));
+        "live"
     } else {
         upstream
     };
@@ -158,15 +210,12 @@ pub(crate) fn repair_doc(
     let names: Vec<String> = columns.iter().map(|(c, _)| c.clone()).collect();
     let file = differences.display().to_string().replace('\\', "/");
     let mut p = Map::new();
-    p.insert("sql".into(), json!(repair_sql(upstream, &file, key, &names)));
+    p.insert("sql".into(), json!(repair_sql(upstream, &file, key, &names, target.soft_delete)));
     p.insert("rawSql".into(), json!(true));
     nodes.push(node("fix", "transform", "rows to repair", "code.sql", p, 250.0, 0.0));
     edges.push(edge("ef", upstream, "fix"));
     let mut props = sink_props(target, table);
-    props.insert("mode".into(), json!("upsert"));
-    props.insert("conflictColumns".into(), json!(key));
-    props.insert("deleteColumn".into(), json!("_duckle_op"));
-    props.insert("deleteValue".into(), json!("delete"));
+    by_key(&mut props, key, target.soft_delete);
     props.remove("validateBeforeInsert");
     nodes.push(node("dst", "sink", &table.to_string(), &target.component_id, props, 500.0, 0.0));
     edges.push(edge("e1", "fix", "dst"));
@@ -176,17 +225,26 @@ pub(crate) fn repair_doc(
 /// The rows a repair writes, from the step `upstream` that reads the source
 /// table and the `differences` a verify found: each key's row as the source
 /// holds it now, marked to be written, and each key the source no longer has,
-/// marked to be deleted. Nothing else is touched.
-pub(crate) fn repair_sql(upstream: &str, differences: &str, key: &[String], columns: &[String]) -> String {
+/// marked to be deleted. Nothing else is touched. On a target that keeps
+/// deleted rows (`soft`), a row written is live and one gone is marked now.
+pub(crate) fn repair_sql(upstream: &str, differences: &str, key: &[String], columns: &[String], soft: bool) -> String {
     let keys: Vec<String> = key.iter().map(|k| q(k)).collect();
     let on: Vec<String> = key.iter().map(|k| format!("s.{0} = d.{0}", q(k))).collect();
     let cols: Vec<String> = columns.iter().map(|c| format!("s.{}", q(c))).collect();
     let d_keys: Vec<String> = key.iter().map(|k| format!("d.{}", q(k))).collect();
+    let (live, gone) = if soft {
+        (
+            format!(", false AS {}, CAST(NULL AS TIMESTAMPTZ) AS {}", q(DELETED), q(DELETED_AT)),
+            format!(", true AS {}, now() AS {}", q(DELETED), q(DELETED_AT)),
+        )
+    } else {
+        (String::new(), String::new())
+    };
     format!(
         "WITH d AS (SELECT DISTINCT {} FROM read_parquet({})), s AS (SELECT * FROM {}) \
-         SELECT {}, 'upsert' AS _duckle_op FROM s SEMI JOIN d ON {} \
+         SELECT {}{live}, 'upsert' AS _duckle_op FROM s SEMI JOIN d ON {} \
          UNION ALL BY NAME \
-         SELECT {}, 'delete' AS _duckle_op FROM d ANTI JOIN s ON {}",
+         SELECT {}{gone}, 'delete' AS _duckle_op FROM d ANTI JOIN s ON {}",
         keys.join(", "),
         sql_text(differences),
         q(upstream),
@@ -241,7 +299,9 @@ pub(crate) fn by_table(workspace: &Path, task: &str, manifests: &[Manifest]) -> 
 ///
 /// A truncate in the run empties the table, so only what came after the last
 /// one is kept, and the target is emptied before it is written.
-pub(crate) fn mirror_sql(t: &TableBatches) -> String {
+///
+/// A target that keeps deleted rows (`soft`) is written as soft_mirror_sql.
+pub(crate) fn mirror_sql(t: &TableBatches, soft: bool) -> String {
     let files: Vec<String> = t.files.iter().map(|f| sql_text(f)).collect();
     let read = format!("read_parquet([{}], union_by_name = true)", files.join(", "));
     let cols: Vec<String> = t.columns.iter().map(|c| q(c)).collect();
@@ -250,6 +310,9 @@ pub(crate) fn mirror_sql(t: &TableBatches) -> String {
         "QUALIFY row_number() OVER (PARTITION BY {} ORDER BY _duckle_batch DESC, _duckle_seq DESC) = 1",
         keys.join(", ")
     );
+    if soft {
+        return soft_mirror_sql(t, &read, &latest);
+    }
     if t.truncated {
         format!(
             "WITH c AS (SELECT * FROM {read}), \
@@ -267,6 +330,98 @@ pub(crate) fn mirror_sql(t: &TableBatches) -> String {
             cols.join(", ")
         )
     }
+}
+
+/// On a target that keeps deleted rows, each key the run names ends as its
+/// last write left it: live, or deleted at the first removal after that write
+/// (its own delete, or a truncate), keeping the values the write gave it. So
+/// a row written and deleted before the target applies them is kept all the
+/// same, however the changes were batched. A key the run only deletes is
+/// marked where the target holds it, the values there left as they are. The
+/// rows a truncate removes that the run never names are marked by a step of
+/// their own (truncated_at).
+fn soft_mirror_sql(t: &TableBatches, read: &str, latest: &str) -> String {
+    let keys: Vec<String> = t.key.iter().map(|c| q(c)).collect();
+    let on = |a: &str, b: &str| keys.iter().map(|k| format!("{a}.{k} = {b}.{k}")).collect::<Vec<_>>().join(" AND ");
+    let of = |a: &str| keys.iter().map(|k| format!("{a}.{k}")).collect::<Vec<_>>().join(", ");
+    let out: Vec<String> = t
+        .columns
+        .iter()
+        .map(|c| {
+            let c = q(c);
+            if keys.contains(&c) {
+                format!("coalesce(w.{c}, r.{c}) AS {c}")
+            } else {
+                format!("w.{c}")
+            }
+        })
+        .collect();
+    format!(
+        "WITH c AS (SELECT * FROM {read}), \
+         w AS (SELECT * FROM c WHERE _duckle_op NOT IN ('delete', 'truncate') {latest}), \
+         x AS (SELECT {k}, _duckle_batch AS _duckle_xb, _duckle_seq AS _duckle_xs, _duckle_commit_ts AS _duckle_xt \
+                 FROM c WHERE _duckle_op = 'delete' \
+               UNION ALL \
+               SELECT {ks}, t._duckle_batch, t._duckle_seq, t._duckle_commit_ts \
+                 FROM (SELECT DISTINCT {k} FROM c WHERE _duckle_op <> 'truncate') AS ks, c AS t \
+                WHERE t._duckle_op = 'truncate'), \
+         r AS (SELECT x.* FROM x LEFT JOIN w ON {xw} \
+                WHERE w._duckle_batch IS NULL OR x._duckle_xb > w._duckle_batch \
+                   OR (x._duckle_xb = w._duckle_batch AND x._duckle_xs > w._duckle_seq) \
+               QUALIFY row_number() OVER (PARTITION BY {xk} ORDER BY x._duckle_xb, x._duckle_xs) = 1) \
+         SELECT {out}, r._duckle_xb IS NOT NULL AS {del}, r._duckle_xt AS {at}, \
+                CASE WHEN w._duckle_batch IS NULL THEN 'delete' ELSE 'upsert' END AS _duckle_op \
+           FROM w FULL JOIN r ON {wr}",
+        k = keys.join(", "),
+        ks = of("ks"),
+        xw = on("x", "w"),
+        xk = of("x"),
+        wr = on("w", "r"),
+        out = out.join(", "),
+        del = q(DELETED),
+        at = q(DELETED_AT),
+    )
+}
+
+/// When the first truncate in a run of batches was committed, as SQL: the
+/// time a target that keeps deleted rows marks every row it held before the
+/// run, the truncate that removed them.
+pub(crate) fn truncated_at(t: &TableBatches) -> String {
+    let files: Vec<String> = t.files.iter().map(|f| sql_text(f)).collect();
+    format!(
+        "(SELECT _duckle_commit_ts FROM read_parquet([{}], union_by_name = true) WHERE _duckle_op = 'truncate' \
+         ORDER BY _duckle_batch, _duckle_seq LIMIT 1)",
+        files.join(", ")
+    )
+}
+
+/// Every row a target that keeps deleted rows held, by the key read from it
+/// into the Parquet file `keys`, marked deleted at `at` (SQL).
+pub(crate) fn mark_sql(keys: &str, key: &[String], at: &str) -> String {
+    let cols: Vec<String> = key.iter().map(|k| q(k)).collect();
+    format!(
+        "SELECT {}, true AS {}, CAST({at} AS TIMESTAMPTZ) AS {}, 'delete' AS _duckle_op FROM read_parquet({})",
+        cols.join(", "),
+        q(DELETED),
+        q(DELETED_AT),
+        sql_text(keys)
+    )
+}
+
+/// A pipeline that marks deleted the rows `sql` names (mark_sql) on a target
+/// that keeps deleted rows, through the target's own sink.
+pub(crate) fn mark_doc(target: &TargetSpec, table: &TableName, key: &[String], sql: &str) -> Result<PipelineDoc, String> {
+    let mut p = Map::new();
+    p.insert("sql".into(), json!(sql));
+    p.insert("rawSql".into(), json!(true));
+    let mut props = sink_props(target, table);
+    by_key(&mut props, key, true);
+    props.remove("validateBeforeInsert");
+    let nodes = vec![
+        node("marks", "source", "rows to mark deleted", "code.sql", p, 0.0, 0.0),
+        node("dst", "sink", &table.to_string(), &target.component_id, props, 400.0, 0.0),
+    ];
+    doc(nodes, vec![edge("e1", "marks", "dst")])
 }
 
 /// Every change as a row of its own, keyed by an id that is the same every
@@ -300,15 +455,12 @@ pub(crate) fn apply_doc(
                     return Err(format!("{} has no key to match rows on", t.table));
                 }
                 let mut p = sink_props(target, &t.table);
-                if t.truncated {
+                if t.truncated && !target.soft_delete {
                     p.insert("mode".into(), json!("truncate"));
                 } else {
-                    p.insert("mode".into(), json!("upsert"));
-                    p.insert("conflictColumns".into(), json!(t.key));
-                    p.insert("deleteColumn".into(), json!("_duckle_op"));
-                    p.insert("deleteValue".into(), json!("delete"));
+                    by_key(&mut p, &t.key, target.soft_delete);
                 }
-                (mirror_sql(t), p)
+                (mirror_sql(t, target.soft_delete), p)
             }
             Mode::History => {
                 let mut p = sink_props(target, &t.table);
@@ -425,10 +577,10 @@ mod tests {
             vec![a.display().to_string().replace('\\', "/"), b.display().to_string().replace('\\', "/")],
             false,
         );
-        let got = rows(&bin, &format!("{} ORDER BY id", mirror_sql(&t)));
+        let got = rows(&bin, &format!("{} ORDER BY id", mirror_sql(&t, false)));
         assert_eq!(got, vec!["1|uno|upsert", "2|NULL|delete", "3|three again|upsert", "7|two moved|upsert"]);
         // The same batches applied again give the same rows.
-        assert_eq!(rows(&bin, &format!("{} ORDER BY id", mirror_sql(&t))), got);
+        assert_eq!(rows(&bin, &format!("{} ORDER BY id", mirror_sql(&t, false))), got);
     }
 
     #[test]
@@ -443,7 +595,7 @@ mod tests {
             "(1,'insert',1,'before'), (2,'truncate',NULL,NULL), (3,'insert',2,'after'), (4,'insert',4,'gone'), (5,'delete',4,NULL)",
         );
         let t = batches(vec![a.display().to_string().replace('\\', "/")], true);
-        assert_eq!(rows(&bin, &mirror_sql(&t)), vec!["2|after"]);
+        assert_eq!(rows(&bin, &mirror_sql(&t, false)), vec!["2|after"]);
     }
 
     #[test]
@@ -469,12 +621,131 @@ mod tests {
             &bin,
             &format!("COPY (SELECT * FROM (VALUES (2::BIGINT, 'different'), (3::BIGINT, 'extra')) v(id, _duckle_diff)) TO '{diff}' (FORMAT parquet)"),
         );
-        let sql = repair_sql("src", &diff, &["id".into()], &["id".into(), "note".into()]);
+        let sql = repair_sql("src", &diff, &["id".into()], &["id".into(), "note".into()], false);
         let got = rows(
             &bin,
             &format!("CREATE TABLE src AS SELECT * FROM (VALUES (1, 'one'), (2, 'two')) v(id, note); SELECT id, note, _duckle_op FROM ({sql}) ORDER BY id"),
         );
         assert_eq!(got, vec!["2|two|upsert", "3|NULL|delete"]);
+    }
+
+    /// Write a change file whose changes each carry when they were committed.
+    fn timed(bin: &str, path: &Path, batch: u64, rows_sql: &str) {
+        let sql = format!(
+            "COPY (SELECT CAST({batch} AS BIGINT) AS _duckle_batch, CAST(s AS BIGINT) AS _duckle_seq, op AS _duckle_op, \
+             '0/1' AS _duckle_lsn, CAST(1 AS BIGINT) AS _duckle_xid, CAST(ts AS TIMESTAMPTZ) AS _duckle_commit_ts, \
+             CAST(id AS INTEGER) AS id, note FROM (VALUES {rows_sql}) v(s, op, id, note, ts)) TO '{}' (FORMAT parquet)",
+            path.display().to_string().replace('\\', "/")
+        );
+        rows(bin, &sql);
+    }
+
+    /// A time read back in UTC, whatever zone this machine is in.
+    fn utc(sql: &str) -> String {
+        format!("SET TimeZone = 'UTC'; {sql}")
+    }
+
+    /// On a target that keeps deleted rows, a delete marks its key with when
+    /// it was committed, keeping the values its last write gave it, even one
+    /// in the same run; a key written again comes back live; a key the run
+    /// only deletes is marked where the target holds it.
+    #[test]
+    fn a_soft_mirror_marks_a_delete_with_when_it_was_committed() {
+        let Some(bin) = duckdb() else { return eprintln!("skipping: DUCKLE_DUCKDB_BIN") };
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.parquet");
+        timed(
+            &bin,
+            &a,
+            1,
+            "(1,'insert',1,'one','2026-12-15 10:00:00+00'), (2,'insert',2,'two','2026-12-15 10:01:00+00'), \
+             (3,'delete',2,NULL,'2026-12-15 10:05:00+00'), (4,'delete',3,NULL,'2026-12-15 10:06:00+00'), \
+             (5,'insert',3,'three again','2026-12-15 10:07:00+00'), (6,'delete',5,NULL,'2026-12-15 10:08:00+00'), \
+             (7,'insert',6,'first','2026-12-15 10:09:00+00'), (8,'delete',6,NULL,'2026-12-15 10:10:00+00'), \
+             (9,'insert',6,'second','2026-12-15 10:11:00+00'), (10,'update',6,'second b','2026-12-15 10:11:30+00'), \
+             (11,'delete',6,NULL,'2026-12-15 10:12:00+00')",
+        );
+        let t = batches(vec![a.display().to_string().replace('\\', "/")], false);
+        let got = rows(&bin, &utc(&format!("{} ORDER BY id", mirror_sql(&t, true))));
+        assert_eq!(
+            got,
+            vec![
+                "1|one|false|NULL|upsert",
+                "2|two|true|2026-12-15 10:05:00+00|upsert",
+                "3|three again|false|NULL|upsert",
+                "5|NULL|true|2026-12-15 10:08:00+00|delete",
+                "6|second b|true|2026-12-15 10:12:00+00|upsert"
+            ]
+        );
+    }
+
+    /// A truncate empties nothing on a target that keeps deleted rows: a row
+    /// written in the run is marked at the first truncate or delete after its
+    /// last write, and the rows held before the run at the first truncate, by
+    /// a step of their own.
+    #[test]
+    fn a_soft_mirror_after_a_truncate_keeps_the_deletes_and_its_time() {
+        let Some(bin) = duckdb() else { return eprintln!("skipping: DUCKLE_DUCKDB_BIN") };
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.parquet");
+        timed(
+            &bin,
+            &a,
+            1,
+            "(1,'insert',1,'before','2026-12-15 10:00:00+00'), (2,'delete',7,NULL,'2026-12-15 10:00:30+00'), \
+             (3,'truncate',NULL,NULL,'2026-12-15 10:01:00+00'), (4,'insert',2,'after','2026-12-15 10:02:00+00'), \
+             (5,'insert',4,'gone','2026-12-15 10:03:00+00'), (6,'delete',4,NULL,'2026-12-15 10:09:00+00'), \
+             (7,'truncate',NULL,NULL,'2026-12-15 10:10:00+00'), (8,'insert',5,'last','2026-12-15 10:11:00+00')",
+        );
+        let t = batches(vec![a.display().to_string().replace('\\', "/")], true);
+        assert_eq!(
+            rows(&bin, &utc(&format!("{} ORDER BY id", mirror_sql(&t, true)))),
+            vec![
+                "1|before|true|2026-12-15 10:01:00+00|upsert",
+                "2|after|true|2026-12-15 10:10:00+00|upsert",
+                "4|gone|true|2026-12-15 10:09:00+00|upsert",
+                "5|last|false|NULL|upsert",
+                "7|NULL|true|2026-12-15 10:00:30+00|delete"
+            ]
+        );
+        assert_eq!(rows(&bin, &utc(&format!("SELECT {}", truncated_at(&t)))), vec!["2026-12-15 10:01:00+00"]);
+    }
+
+    /// The rows a truncate or a reload leaves behind are marked deleted, by
+    /// the key the target holds them under, at the time given.
+    #[test]
+    fn the_rows_held_are_marked_deleted_at_the_time_given() {
+        let Some(bin) = duckdb() else { return eprintln!("skipping: DUCKLE_DUCKDB_BIN") };
+        let dir = tempfile::tempdir().unwrap();
+        let keys = dir.path().join("k.parquet").display().to_string().replace('\\', "/");
+        rows(&bin, &format!("COPY (SELECT * FROM (VALUES (1), (5)) v(id)) TO '{keys}' (FORMAT parquet)"));
+        let sql = mark_sql(&keys, &["id".into()], "TIMESTAMPTZ '2026-12-15 10:01:00+00'");
+        assert_eq!(
+            rows(&bin, &utc(&format!("{sql} ORDER BY id"))),
+            vec!["1|true|2026-12-15 10:01:00+00|delete", "5|true|2026-12-15 10:01:00+00|delete"]
+        );
+    }
+
+    /// On a target that keeps deleted rows a repair writes each row live, and
+    /// marks a key the source no longer has rather than delete it.
+    #[test]
+    fn a_soft_repair_marks_the_keys_gone() {
+        let Some(bin) = duckdb() else { return eprintln!("skipping: DUCKLE_DUCKDB_BIN") };
+        let dir = tempfile::tempdir().unwrap();
+        let diff = dir.path().join("d.parquet").display().to_string().replace('\\', "/");
+        rows(
+            &bin,
+            &format!("COPY (SELECT * FROM (VALUES (2::BIGINT, 'different'), (3::BIGINT, 'extra')) v(id, _duckle_diff)) TO '{diff}' (FORMAT parquet)"),
+        );
+        let sql = repair_sql("src", &diff, &["id".into()], &["id".into(), "note".into()], true);
+        let got = rows(
+            &bin,
+            &format!(
+                "CREATE TABLE src AS SELECT * FROM (VALUES (1, 'one'), (2, 'two')) v(id, note); \
+                 SELECT id, note, {DELETED}, {DELETED_AT} IS NOT NULL, _duckle_op FROM ({sql}) ORDER BY id"
+            ),
+        );
+        assert_eq!(got, vec!["2|two|false|false|upsert", "3|NULL|true|true|delete"]);
     }
 
     fn target(component: &str, schema: Option<&str>) -> TargetSpec {
@@ -507,6 +778,42 @@ mod tests {
         assert_eq!(p["conflictColumns"], json!(["id"]));
         assert_eq!((p["deleteColumn"].as_str(), p["deleteValue"].as_str()), (Some("_duckle_op"), Some("delete")));
         assert_eq!(d.edges.len(), 1);
+    }
+
+    /// A target that keeps deleted rows is written by key, a truncated table
+    /// too, and its sink is told which columns mark a row. Its first copy
+    /// starts every row live; a copy over the rows held is written by key.
+    #[test]
+    fn a_soft_target_is_written_by_key_and_never_emptied() {
+        let props = |d: &PipelineDoc, id: &str| d.nodes.iter().find(|n| n.id == id).unwrap().data.properties.clone().unwrap();
+        let mut soft = target("snk.postgres", None);
+        soft.soft_delete = true;
+        let (d, sinks) = apply_doc(&soft, &[batches(vec!["x.parquet".into()], true)]).unwrap();
+        let p = props(&d, &sinks[0].0);
+        assert_eq!(p["mode"], json!("upsert"));
+        assert_eq!(p["softDeleteColumns"], json!([DELETED, DELETED_AT]));
+        let (d, sinks) = apply_doc(&target("snk.postgres", None), &[batches(vec!["x.parquet".into()], true)]).unwrap();
+        let p = props(&d, &sinks[0].0);
+        assert_eq!(p["mode"], json!("truncate"));
+        assert!(p.get("softDeleteColumns").is_none(), "{p:?}");
+
+        let task: Task = serde_json::from_value(json!({
+            "name": "t1",
+            "source": {"componentId": "src.postgres", "properties": {}, "tables": ["public.orders"]},
+            "targets": []
+        }))
+        .unwrap();
+        let orders = TableName { schema: "public".into(), table: "orders".into() };
+        let cols = vec![("id".to_string(), "integer".to_string())];
+        let first = load_doc(&task, &soft, &orders, &cols, None).unwrap();
+        assert_eq!(props(&first, "dst")["mode"], json!("overwrite"));
+        let live = props(&first, "live")["sql"].as_str().unwrap().to_string();
+        assert!(live.contains(&format!("false AS {}", q(DELETED))) && !live.contains("_duckle_op"), "{live}");
+        let over = load_doc(&task, &soft, &orders, &cols, Some(&["id".to_string()])).unwrap();
+        let p = props(&over, "dst");
+        assert_eq!((p["mode"].as_str(), p["softDeleteColumns"].clone()), (Some("upsert"), json!([DELETED, DELETED_AT])));
+        assert!(props(&over, "live")["sql"].as_str().unwrap().contains("'upsert' AS _duckle_op"));
+        assert!(load_doc(&task, &target("snk.postgres", None), &orders, &cols, None).unwrap().nodes.iter().all(|n| n.id != "live"));
     }
 
     #[test]

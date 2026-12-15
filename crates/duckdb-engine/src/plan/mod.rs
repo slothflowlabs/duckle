@@ -2290,6 +2290,18 @@ fn delete_column_from(props: &JsonValue) -> Option<String> {
     }
 }
 
+/// The columns a row flagged for delete sets on the row with its key, instead
+/// of deleting it, which keeps every other value: how a replication target
+/// that keeps deleted rows is written (`softDeleteColumns`). Empty: the row
+/// is deleted.
+pub(crate) fn soft_delete_columns_from(props: &JsonValue) -> Vec<String> {
+    if delete_column_from(props).is_some() {
+        columns_list(props, "softDeleteColumns")
+    } else {
+        Vec::new()
+    }
+}
+
 /// The value in `deleteColumn` that marks a row for deletion: the node's own,
 /// or "delete", DuckLake CDC's change_type tag. `delete_flag_values` says what
 /// else that default matches.
@@ -3382,6 +3394,7 @@ fn build_stage(
             upsert_keys: upsert_keys_from(&props, component_id)?,
             delete_column: delete_column_from(&props),
             delete_value: delete_value_from(&props),
+            soft_delete_columns: soft_delete_columns_from(&props),
         });
         (String::new(), StageKind::Sink, Some(from_view.to_string()))
     } else if component_id == "snk.clickhouse" {
@@ -4815,6 +4828,7 @@ fn build_stage(
                 conflict_cols,
                 delete_column: delete_column_from(&props),
                 delete_value: delete_value_from(&props),
+                soft_delete_columns: soft_delete_columns_from(&props),
             });
             (String::new(), StageKind::Sink, Some(from_view.to_string()))
         } else {

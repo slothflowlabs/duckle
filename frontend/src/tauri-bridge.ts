@@ -1436,6 +1436,8 @@ export type ReplicationTargetStatus = {
     tables: ReplicationTableStatus[];
     /** The site it is applied at, when that is not where the source is read. */
     site?: string;
+    /** It keeps a row the source deletes, marked deleted. */
+    softDelete?: boolean;
 };
 
 export type ReplicationStatus = {
