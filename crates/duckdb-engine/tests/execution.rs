@@ -4697,6 +4697,53 @@ fn a_soft_delete_marks_the_row_and_keeps_its_values() {
     }
 }
 
+/// An upsert writes each column by name, as the other database sinks do: the
+/// table can hold its columns in another order than the changes, and a column
+/// added to it by hand. An upserted row is written whole, so that column is
+/// left empty on it; a row the changes do not touch keeps its value.
+#[test]
+fn an_upsert_writes_each_column_by_name() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let seed = write_file(tmp.path(), "seed.csv", "name,id,note\nalice,1,kept\nbob,2,kept\n");
+    let changes = write_file(tmp.path(), "changes.csv", "id,name\n2,BOB\n3,carol\n");
+    for (sink, reader) in [("snk.duckdb", "src.duckdb"), ("snk.sqlite", "src.sqlite")] {
+        let db = out_path(tmp.path(), &format!("{}.db", sink.replace('.', "_")));
+        let out = out_path(tmp.path(), &format!("{}.csv", sink.replace('.', "_")));
+        let seeded = engine.execute_pipeline(&doc(
+            json!([
+                node("s", "src.csv", json!({ "path": seed, "hasHeader": true })),
+                node("w", sink, json!({ "database": db, "tableName": "people", "mode": "overwrite" })),
+            ]),
+            json!([main_edge("e", "s", "w")]),
+        ));
+        assert_eq!(seeded.status, "ok", "{sink} seed: {:?}", seeded.error);
+        let applied = engine.execute_pipeline(&doc(
+            json!([
+                node("s", "src.csv", json!({ "path": changes, "hasHeader": true })),
+                node("w", sink, json!({
+                    "database": db, "tableName": "people", "mode": "upsert", "conflictColumns": ["id"]
+                })),
+            ]),
+            json!([main_edge("e", "s", "w")]),
+        ));
+        assert_eq!(applied.status, "ok", "{sink} apply: {:?}", applied.error);
+        let read = engine.execute_pipeline(&doc(
+            json!([
+                node("r", reader, json!({ "database": db, "tableName": "people" })),
+                node("k", "snk.csv", json!({ "path": out, "hasHeader": true })),
+            ]),
+            json!([main_edge("e", "r", "k")]),
+        ));
+        assert_eq!(read.status, "ok", "{sink} read: {:?}", read.error);
+        let rows = scalar_string(&format!(
+            "SELECT string_agg(id || ':' || name || ':' || coalesce(note, '-'), ' ' ORDER BY CAST(id AS INTEGER)) \
+             FROM read_csv_auto('{out}', all_varchar = true)"
+        ));
+        assert_eq!(rows, "1:alice:kept 2:BOB:- 3:carol:-", "{sink}");
+    }
+}
+
 /// Seed `sink` with ids 1..3, then send it xf.cdc.diff's changes on the sink's
 /// DEFAULT delete value: 2 renamed, 3 removed (which the diff tags "deleted"),
 /// 4 added. Returns the target read back as CSV.

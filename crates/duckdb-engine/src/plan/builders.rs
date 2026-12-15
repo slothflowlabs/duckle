@@ -7412,7 +7412,9 @@ pub(crate) fn build_db_sink(
     let keys = columns_list(props, "conflictColumns");
 
     // Upsert: set-based DELETE-by-key + re-INSERT (no PRIMARY KEY needed, and
-    // far faster than per-row writes). DuckDB runs the query, so `* EXCLUDE`
+    // far faster than per-row writes), by name as the other database sinks
+    // write, so the table can order its columns differently or hold one added
+    // by hand. DuckDB runs the query, so `* EXCLUDE`
     // and row-value IN work even when the target is an attached SQLite/DuckDB
     // file. An optional delete-flag column (deleteColumn = deleteValue) marks
     // rows to remove: their keys are deleted and they are not re-inserted -
@@ -7473,7 +7475,7 @@ pub(crate) fn build_db_sink(
         return Ok(format!(
             "CREATE TABLE IF NOT EXISTS duckle_dst.{t} AS SELECT {sel} FROM {up} LIMIT 0; \
              DELETE FROM duckle_dst.{t} WHERE ({keys}) IN (SELECT {keys} FROM {up}); \
-             INSERT INTO duckle_dst.{t} SELECT {sel} FROM {up}{insert_filter}",
+             INSERT INTO duckle_dst.{t} BY NAME SELECT {sel} FROM {up}{insert_filter}",
             t = t,
             sel = sel,
             up = up,
