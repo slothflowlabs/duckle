@@ -973,6 +973,10 @@ impl Replicator {
     /// it holds the table with its marks already, every row there is marked
     /// deleted, then the copy written over them by key, so a row the source no
     /// longer has stays, marked.
+    ///
+    /// Any other target copied into its own table (`initialLoad` `truncate`)
+    /// has every row it holds there deleted by key, then the copy written by
+    /// key, each column by name, where it can be read back.
     fn load(&self, target: &TargetSpec, table: &TableName, key: &[String], columns: &[(String, String)]) -> Result<Option<u64>, String> {
         let over = if target.soft_delete {
             match held_columns(&self.engine, target, table)? {
@@ -983,6 +987,8 @@ impl Replicator {
                 }
                 _ => false,
             }
+        } else if target.initial_load == InitialLoad::Truncate {
+            held_columns(&self.engine, target, table)?.is_some()
         } else {
             false
         };

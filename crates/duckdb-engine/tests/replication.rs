@@ -651,6 +651,117 @@ fn a_truncate_with_no_row_after_it_empties_every_target() {
     assert!(v.iter().all(|v| v.matches), "{v:?}");
 }
 
+/// A copy with `initialLoad` `truncate` keeps the target's own table and
+/// replaces every row it holds, writing each column by name whatever order the
+/// table keeps them in. A reload of a table the source has emptied empties it
+/// too. MySQL and SQL Server join when their servers are given.
+#[test]
+fn a_copy_into_the_targets_own_table_replaces_its_rows_by_name() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-own", &["public.rp_own"]);
+    // The target's own table: the key, its columns in another order, and a
+    // row of its own.
+    let own = "(id int PRIMARY KEY, b varchar(20), a varchar(20))";
+    let stale = "(9, 'stale b', 'stale a')";
+    l.exec(&[
+        "CREATE SCHEMA rp_replica",
+        "CREATE TABLE public.rp_own(id int PRIMARY KEY, a text, b text)",
+        "INSERT INTO public.rp_own VALUES (1, 'a1', 'b1'), (2, 'a2', 'b2')",
+        &format!("CREATE TABLE rp_replica.rp_own{own}"),
+        &format!("INSERT INTO rp_replica.rp_own VALUES {stale}"),
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    let duck = ws.path().join("copy.duckdb").to_string_lossy().replace('\\', "/");
+    let lite = ws.path().join("copy.sqlite").to_string_lossy().replace('\\', "/");
+    duckdb(
+        &l.bin,
+        &format!(
+            "ATTACH '{}' AS d; CREATE TABLE d.rp_own{own}; INSERT INTO d.rp_own VALUES {stale}; DETACH d; \
+             LOAD sqlite; ATTACH '{}' AS s (TYPE sqlite); CREATE TABLE s.rp_own{own}; INSERT INTO s.rp_own VALUES {stale}; SELECT 1 AS made",
+            q(&duck),
+            q(&lite)
+        ),
+    );
+    let mut targets = vec![
+        json!({ "name": "pg", "componentId": "snk.postgres", "schema": "rp_replica", "initialLoad": "truncate",
+                "properties": l.props.clone() }),
+        json!({ "name": "duck", "componentId": "snk.duckdb", "initialLoad": "truncate", "properties": { "database": duck } }),
+        json!({ "name": "lite", "componentId": "snk.sqlite", "initialLoad": "truncate", "properties": { "database": lite } }),
+    ];
+    let mysql = mysql_props();
+    if let Some(my) = &mysql {
+        mysql_exec(&l.bin, my, "DROP TABLE IF EXISTS rp_own");
+        mysql_exec(&l.bin, my, &format!("CREATE TABLE rp_own{own}"));
+        mysql_exec(&l.bin, my, &format!("INSERT INTO rp_own VALUES {stale}"));
+        let schema = my["database"].as_str().unwrap_or("duckle").to_string();
+        targets.push(json!({ "name": "my", "componentId": "snk.mysql", "schema": schema, "initialLoad": "truncate",
+                             "properties": my.clone() }));
+    }
+    let mssql = mssql_props();
+    if let Some(ms) = &mssql {
+        mssql_exec(ms, "DROP TABLE IF EXISTS dbo.rp_own");
+        mssql_exec(ms, &format!("CREATE TABLE dbo.rp_own{own}"));
+        mssql_exec(ms, &format!("INSERT INTO dbo.rp_own VALUES {stale}"));
+        targets.push(json!({ "name": "ms", "componentId": "snk.sqlserver", "schema": "dbo", "initialLoad": "truncate",
+                             "properties": ms.clone() }));
+    }
+    l.task(ws.path(), json!({ "name": "rp-own", "source": { "tables": ["public.rp_own"] }, "targets": targets }));
+    let mut r = l.replicator(ws.path(), "rp-own");
+    settle(&mut r);
+
+    // What each target holds, as id and "a/b".
+    let held = |name: &str| -> Vec<(i64, String)> {
+        let rows = match name {
+            "pg" => l.rows("SELECT id, a || '/' || b AS note FROM rp_replica.rp_own ORDER BY id"),
+            "duck" => duckdb(&l.bin, &format!("ATTACH '{}' AS d (READ_ONLY); SELECT id, a || '/' || b AS note FROM d.rp_own ORDER BY id", q(&duck))),
+            "lite" => duckdb(
+                &l.bin,
+                &format!("LOAD sqlite; ATTACH '{}' AS s (TYPE sqlite, READ_ONLY); SELECT id, a || '/' || b AS note FROM s.rp_own ORDER BY id", q(&lite)),
+            ),
+            "my" => mysql_rows(&l.bin, mysql.as_ref().unwrap(), "SELECT id, CONCAT(a, '/', b) AS note FROM rp_own ORDER BY id"),
+            // SQL Server's reader types a result from its rows, so an empty
+            // table is read with a row of no id that is then left out.
+            _ => mssql_rows(&l, mssql.as_ref().unwrap(), "SELECT id, CONCAT(a, '/', b) AS note FROM dbo.rp_own UNION ALL SELECT -1, NULL ORDER BY id")
+                .into_iter()
+                .filter(|r| r["id"] != json!(-1))
+                .collect(),
+        };
+        ids_and_notes(&rows)
+    };
+    let names: Vec<String> = r.task().targets.iter().map(|t| t.name.clone()).collect();
+    for n in &names {
+        assert_eq!(held(n), vec![(1, "a1/b1".to_string()), (2, "a2/b2".to_string())], "{n}: the copy");
+    }
+
+    // The source empties the table; then each target is given a row of its
+    // own again, and a reload must take it away.
+    l.exec(&["DELETE FROM public.rp_own"]);
+    settle(&mut r);
+    l.exec(&[&format!("INSERT INTO rp_replica.rp_own VALUES {stale}")]);
+    duckdb(
+        &l.bin,
+        &format!(
+            "ATTACH '{}' AS d; INSERT INTO d.rp_own VALUES {stale}; DETACH d; \
+             LOAD sqlite; ATTACH '{}' AS s (TYPE sqlite); INSERT INTO s.rp_own VALUES {stale}; SELECT 1 AS made",
+            q(&duck),
+            q(&lite)
+        ),
+    );
+    if let Some(my) = &mysql {
+        mysql_exec(&l.bin, my, &format!("INSERT INTO rp_own VALUES {stale}"));
+    }
+    if let Some(ms) = &mssql {
+        mssql_exec(ms, &format!("INSERT INTO dbo.rp_own VALUES {stale}"));
+    }
+    replication::request_reload(ws.path(), "rp-own", "public.rp_own", None, "test").unwrap();
+    settle(&mut r);
+    let none: Vec<(i64, String)> = Vec::new();
+    for n in &names {
+        assert_eq!(held(n), none, "{n}: a reload of an empty table");
+    }
+}
+
 /// A table PostgreSQL could not identify rows of would make every UPDATE and
 /// DELETE on it fail in the source application once published. It is refused
 /// before anything is published.

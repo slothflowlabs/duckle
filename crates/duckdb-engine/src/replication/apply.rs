@@ -83,8 +83,8 @@ fn doc(nodes: Vec<JsonValue>, edges: Vec<JsonValue>) -> Result<PipelineDoc, Stri
 /// every reload. A history target gets the rows marked as a snapshot, each
 /// with an id of its own; one that keeps deleted rows gets each row live.
 /// `columns` are the ones replication keeps. `over`: the copy is written by
-/// this key over the rows the target holds, so one the source no longer has
-/// stays as a step before marked it.
+/// this key over the rows the target holds, which a step before removed:
+/// marked deleted where the target keeps deleted rows, so they stay.
 pub(crate) fn load_doc(
     task: &Task,
     target: &TargetSpec,
@@ -95,7 +95,7 @@ pub(crate) fn load_doc(
     let (mut nodes, mut edges, upstream) = source_part(task, table, columns);
     let mut sink = sink_props(target, table);
     match over {
-        Some(key) => by_key(&mut sink, key, true),
+        Some(key) => by_key(&mut sink, key, target.soft_delete),
         None => {
             sink.insert(
                 "mode".into(),
@@ -134,6 +134,13 @@ pub(crate) fn load_doc(
         nodes.push(node("live", "transform", "mark as live", "code.sql", p, 250.0, 0.0));
         edges.push(edge("e0", upstream, "live"));
         "live"
+    } else if over.is_some() {
+        let mut p = Map::new();
+        p.insert("sql".into(), json!(format!("SELECT *, 'upsert' AS _duckle_op FROM \"{upstream}\"")));
+        p.insert("rawSql".into(), json!(true));
+        nodes.push(node("keyed", "transform", "write by key", "code.sql", p, 250.0, 0.0));
+        edges.push(edge("e0", upstream, "keyed"));
+        "keyed"
     } else {
         upstream
     };
@@ -834,6 +841,12 @@ mod tests {
         assert_eq!((p["mode"].as_str(), p["softDeleteColumns"].clone()), (Some("upsert"), json!([DELETED, DELETED_AT])));
         assert!(props(&over, "live")["sql"].as_str().unwrap().contains("'upsert' AS _duckle_op"));
         assert!(load_doc(&task, &target("snk.postgres", None), &orders, &cols, None).unwrap().nodes.iter().all(|n| n.id != "live"));
+        // Any other target copied over the rows it holds is written by key too,
+        // every row one to write.
+        let hard = load_doc(&task, &target("snk.postgres", None), &orders, &cols, Some(&["id".to_string()])).unwrap();
+        let p = props(&hard, "dst");
+        assert_eq!((p["mode"].as_str(), p.get("softDeleteColumns")), (Some("upsert"), None));
+        assert!(props(&hard, "keyed")["sql"].as_str().unwrap().contains("'upsert' AS _duckle_op"));
     }
 
     #[test]
