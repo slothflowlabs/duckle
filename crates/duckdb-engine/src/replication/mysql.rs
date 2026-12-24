@@ -495,11 +495,17 @@ pub(super) fn commit(
             }
             rows.push(JsonValue::Object(row).to_string());
         };
+        let known: Vec<String>;
         let mut columns: &[String] = &[];
         match &change {
             Change::Truncate(_) => {
                 counts.truncates += 1;
                 push("truncate", &[], &[]);
+                // No row image to name them: the table's columns as the task
+                // knows them, so a batch holding nothing else is still read
+                // with every column.
+                known = shapes.get(&table).map(|s| s.columns.iter().map(|(c, _)| c.clone()).collect()).unwrap_or_default();
+                columns = &known;
             }
             Change::Row { op, columns: cols, before, after, .. } => {
                 columns = cols;
@@ -1106,5 +1112,21 @@ mod tests {
         commit(&mut out, &mut seq, 1, vec![row(Op::Update, Some((1, "a")), Some((2, "a")))], &at, &shapes(&[]));
         let t = out.tables.values().next().unwrap();
         assert_eq!(t.rows.len(), 1, "a history target keeps it as one update");
+    }
+
+    /// A truncate has no row image to name the columns, so it is stored with
+    /// the table's as the task knows them: a batch holding nothing else is
+    /// still read with every column, as one from PostgreSQL is.
+    #[test]
+    fn a_truncate_alone_is_stored_with_the_tables_columns() {
+        let mut out = Decoded::default();
+        let mut seq = 0;
+        let orders = TableName { schema: "shop".into(), table: "orders".into() };
+        let shape = TableShape { columns: vec![("id".into(), "int".into()), ("note".into(), "text".into())], key: vec!["id".into()] };
+        let at = Commit { lsn: "b.1:9", xid: 0, micros: 0 };
+        commit(&mut out, &mut seq, 1, vec![Change::Truncate(orders.clone())], &at, &BTreeMap::from([(orders.clone(), shape)]));
+        let t = &out.tables[&orders];
+        assert_eq!((t.counts.truncates, t.rows.len()), (1, 1));
+        assert_eq!(t.columns, vec!["id".to_string(), "note".to_string()]);
     }
 }

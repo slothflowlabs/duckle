@@ -363,6 +363,11 @@ fn a_truncate_at_the_source_empties_the_target_in_its_place() {
     assert_eq!(ids_and_notes(&rows), vec![(9, "nine".into())]);
     let status = replication::status(ws.path(), "rm-trunc").unwrap();
     assert_eq!(status.targets[0].tables[0].truncates, 1, "{status:?}");
+
+    // One with no row after it, alone in its batch.
+    l.sql(&["TRUNCATE TABLE rm_trunc"]);
+    settle(&mut r);
+    assert_eq!(ids_and_notes(&target(&l.bin, &db, "SELECT id, note FROM rm_trunc ORDER BY id")), vec![], "a truncate alone");
 }
 
 /// A transaction is stored whole, even one with more changes than a batch
