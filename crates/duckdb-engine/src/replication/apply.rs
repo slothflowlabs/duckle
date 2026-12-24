@@ -536,7 +536,15 @@ pub(crate) fn primary_key_sql(target: &TargetSpec, table: &TableName, key: &[Str
         None => quote(&name),
     };
     let cols: Vec<String> = key.iter().map(|k| quote(k)).collect();
-    let statement = format!("ALTER TABLE {qualified} ADD PRIMARY KEY ({})", cols.join(", "));
+    // MySQL keys a TEXT column only by a prefix, and a copy makes one of the
+    // change id a history target is keyed on: Duckle's own, and short, so it is
+    // given a length to be keyed whole.
+    let sized = if ext == "mysql" && target.mode == Mode::History {
+        format!("MODIFY {} VARCHAR(255) NOT NULL, ", quote(CHANGE_ID))
+    } else {
+        String::new()
+    };
+    let statement = format!("ALTER TABLE {qualified} {sized}ADD PRIMARY KEY ({})", cols.join(", "));
     Some(format!("{attach}CALL {call}('duckle_dst', {});", sql_text(&statement)))
 }
 

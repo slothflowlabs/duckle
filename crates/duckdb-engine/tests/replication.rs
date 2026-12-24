@@ -1042,6 +1042,43 @@ fn a_history_target_keeps_every_change() {
     assert_eq!(target(&l.bin, &db, sql).len(), 4, "a repeated batch adds no rows");
 }
 
+/// A MySQL history target is keyed on its change ids, which MySQL keys only
+/// as a column of known length and a copy makes as TEXT: every change lands
+/// once, and a batch applied again adds no row.
+#[test]
+fn a_mysql_history_target_is_keyed_on_its_change_ids() {
+    let l = live_or_skip!();
+    let Some(my) = mysql_props() else { return eprintln!("skipping: DUCKLE_MYSQL_HOST") };
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-myhist", &["public.rp_myhist"]);
+    l.exec(&["CREATE TABLE public.rp_myhist(id int PRIMARY KEY, note text)", "INSERT INTO public.rp_myhist VALUES (1, 'a')"]);
+    mysql_exec(&l.bin, &my, "DROP TABLE IF EXISTS rp_myhist");
+    let ws = tempfile::tempdir().unwrap();
+    let schema = my["database"].as_str().unwrap_or("duckle").to_string();
+    l.task(
+        ws.path(),
+        json!({
+            "name": "rp-myhist",
+            "source": { "tables": ["public.rp_myhist"] },
+            "targets": [{ "name": "my", "componentId": "snk.mysql", "schema": schema, "mode": "history", "properties": my.clone() }]
+        }),
+    );
+    let mut r = l.replicator(ws.path(), "rp-myhist");
+    settle(&mut r);
+    l.exec(&["UPDATE public.rp_myhist SET note = 'b' WHERE id = 1"]);
+    settle(&mut r);
+    let sql = "SELECT id, _duckle_op AS op FROM rp_myhist ORDER BY _duckle_batch, _duckle_seq";
+    let ops = || -> Vec<(i64, String)> {
+        mysql_rows(&l.bin, &my, sql).iter().map(|r| (r["id"].as_i64().unwrap_or(-1), r["op"].as_str().unwrap_or("?").to_string())).collect()
+    };
+    assert_eq!(ops(), vec![(1, "snapshot".to_string()), (1, "update".to_string())]);
+    let mut st = state::read_target(ws.path(), "rp-myhist", "my");
+    st.applied_seq = 0;
+    state::write_target(ws.path(), "rp-myhist", "my", &st).unwrap();
+    settle(&mut l.replicator(ws.path(), "rp-myhist"));
+    assert_eq!(ops().len(), 2, "a batch applied again adds no row");
+}
+
 /// Into PostgreSQL (here a second schema of the same server): the copy gets
 /// the source's primary key, so upserts work, and a column added at the
 /// source is added to the target before the rows that carry it.
