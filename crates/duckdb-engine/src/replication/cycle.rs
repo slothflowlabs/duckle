@@ -880,17 +880,32 @@ impl Replicator {
             return Ok(());
         }
         for r in &control.reload {
+            let mut queued = false;
             for target in self.task.targets.iter().filter(|t| self.applies(t)) {
                 if r.target.as_deref().is_some_and(|t| t != target.name) {
+                    continue;
+                }
+                if target.mode == Mode::History && target.initial_load == InitialLoad::None {
+                    self.event(
+                        "reload",
+                        &format!(
+                            "{} is not copied again to {} (asked by {}): a history target that started from the changes keeps every change",
+                            r.table, target.name, r.requested_by
+                        ),
+                    );
                     continue;
                 }
                 let mut st = state::read_target(&self.workspace, &self.name, &target.name);
                 let p = st.tables.entry(r.table.clone()).or_default();
                 p.phase = TablePhase::Pending;
                 p.loaded_at = None;
+                p.reload = true;
                 state::write_target(&self.workspace, &self.name, &target.name, &st)?;
+                queued = true;
             }
-            self.event("reload", &format!("{} queued for a fresh copy (asked by {})", r.table, r.requested_by));
+            if queued {
+                self.event("reload", &format!("{} queued for a fresh copy (asked by {})", r.table, r.requested_by));
+            }
         }
         let taken = control.reload.clone();
         state::update_control(&self.workspace, &self.name, &self.actor, |c| c.reload.retain(|r| !taken.contains(r)))?;
@@ -974,9 +989,9 @@ impl Replicator {
     /// deleted, then the copy written over them by key, so a row the source no
     /// longer has stays, marked.
     ///
-    /// Any other target copied into its own table (`initialLoad` `truncate`)
-    /// has every row it holds there deleted by key, then the copy written by
-    /// key, each column by name, where it can be read back.
+    /// Any other target copied into its own table (`initialLoad` `truncate`,
+    /// or `none` on a reload) has every row it holds there deleted by key, then
+    /// the copy written by key, each column by name, where it can be read back.
     fn load(&self, target: &TargetSpec, table: &TableName, key: &[String], columns: &[(String, String)]) -> Result<Option<u64>, String> {
         let over = if target.soft_delete {
             match held_columns(&self.engine, target, table)? {
@@ -987,7 +1002,7 @@ impl Replicator {
                 }
                 _ => false,
             }
-        } else if target.initial_load == InitialLoad::Truncate {
+        } else if target.initial_load != InitialLoad::Overwrite {
             held_columns(&self.engine, target, table)?.is_some()
         } else {
             false
@@ -1061,7 +1076,7 @@ impl Replicator {
             let name = TableName::parse(&t).ok_or_else(|| format!("'{t}' is not a table name"))?;
             let shape = self.shapes.get(&name).cloned().unwrap_or_default();
             let p = st.tables.get_mut(&t).expect("listed above");
-            if target.initial_load == InitialLoad::None && p.loaded_at.is_none() {
+            if target.initial_load == InitialLoad::None && p.loaded_at.is_none() && !p.reload {
                 let key = apply::write_key(target.mode, &shape.key);
                 if unique_key_missing(&self.engine, target, &name, &key)? {
                     return Err(needs_unique_key(target, &name, &key));
@@ -1078,6 +1093,7 @@ impl Replicator {
                 loaded_at: Some(now_rfc3339()),
                 loaded_rows: rows,
                 columns: shape.columns.iter().map(|c| c.0.clone()).collect(),
+                reload: false,
                 ..p.clone()
             };
             state::write_target(ws, &self.name, &target.name, &st)?;
@@ -1930,5 +1946,34 @@ mod tests {
         assert!(!lacks_unique_key(&[index("u_note", &["note"]), index("pk", &["b", "a"])].concat(), &key(&["a", "b"])));
         assert!(lacks_unique_key(&index("u_a", &["a"]), &key(&["a", "b"])), "part of the key");
         assert!(lacks_unique_key(&index("u_abc", &["a", "b", "c"]), &key(&["a", "b"])), "more than the key");
+    }
+
+    /// A reload asks every target it reaches for a copy, one that started from
+    /// the changes too. A history target that did keeps every change, so it is
+    /// left as it is, and the events say so rather than that it was queued.
+    #[test]
+    fn a_reload_asks_for_a_copy_except_of_a_history_target_that_started_from_the_changes() {
+        let ws = tempfile::tempdir().unwrap();
+        let def: Task = serde_json::from_value(json!({
+            "name": "t1",
+            "source": {"componentId": "src.postgres", "properties": {"connectionRef": "pg"}, "tables": ["public.orders"]},
+            "targets": [
+                {"name": "held", "componentId": "snk.duckdb", "initialLoad": "none", "properties": {"database": "a.duckdb"}},
+                {"name": "log", "componentId": "snk.duckdb", "mode": "history", "initialLoad": "none", "properties": {"database": "b.duckdb"}}
+            ]
+        }))
+        .unwrap();
+        task::save(ws.path(), &def).unwrap();
+        request_reload(ws.path(), "t1", "public.orders", None, "test").unwrap();
+        let r = Replicator::new(DuckdbEngine::new("duckdb".into()), ws.path(), "t1", "test", Box::new(|_: &mut Task| Ok(()))).unwrap();
+        r.take_reloads().unwrap();
+        let held = state::read_target(ws.path(), "t1", "held");
+        let p = &held.tables["public.orders"];
+        assert!(p.reload && p.phase == TablePhase::Pending, "{p:?}");
+        let log = state::read_target(ws.path(), "t1", "log");
+        assert!(log.tables.get("public.orders").is_none_or(|p| !p.reload), "{log:?}");
+        let said: Vec<String> = state::read_events(ws.path(), "t1", 10).into_iter().filter(|e| e.kind == "reload").map(|e| e.message).collect();
+        assert!(said.iter().any(|m| m.contains("not copied again to log")), "{said:?}");
+        assert!(said.iter().any(|m| m.contains("queued for a fresh copy")), "{said:?}");
     }
 }

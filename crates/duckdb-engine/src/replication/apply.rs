@@ -103,9 +103,10 @@ pub(crate) fn load_doc(
             // keeps what it holds.
             let empties = target.mode == Mode::Mirror && !replaces(target);
             let mode = match target.initial_load {
-                super::task::InitialLoad::Truncate => "truncate",
-                _ if empties => "truncate",
-                _ => "overwrite",
+                super::task::InitialLoad::Overwrite if !empties => "overwrite",
+                // Into the target's own table: `truncate`, or a reload where
+                // the target held the rows when it started.
+                _ => "truncate",
             };
             sink.insert("mode".into(), json!(mode));
             if empties {
@@ -893,6 +894,28 @@ mod tests {
         let (d, sinks) = apply_doc(&target("snk.oracle", None), &[batches(vec!["x.parquet".into()], true)]).unwrap();
         let p = props(&d, &sinks[0].0);
         assert_eq!((p["mode"].as_str(), p["truncateWhenEmpty"].as_bool()), (Some("truncate"), Some(true)));
+    }
+
+    /// A reload into a target that held the rows when it started (`initialLoad`
+    /// `none`) copies into the target's own table, as `truncate` does: never
+    /// made again from the rows.
+    #[test]
+    fn a_reload_into_a_table_the_target_started_with_keeps_its_definition() {
+        let props = |d: &PipelineDoc, id: &str| d.nodes.iter().find(|n| n.id == id).unwrap().data.properties.clone().unwrap();
+        let task: Task = serde_json::from_value(json!({
+            "name": "t1",
+            "source": {"componentId": "src.postgres", "properties": {}, "tables": ["public.orders"]},
+            "targets": []
+        }))
+        .unwrap();
+        let orders = TableName { schema: "public".into(), table: "orders".into() };
+        let cols = vec![("id".to_string(), "integer".to_string())];
+        for (component, flag) in [("snk.postgres", None), ("snk.oracle", Some(json!(true)))] {
+            let mut held = target(component, None);
+            held.initial_load = super::super::task::InitialLoad::None;
+            let p = props(&load_doc(&task, &held, &orders, &cols, None).unwrap(), "dst");
+            assert_eq!((p["mode"].as_str(), p.get("truncateWhenEmpty").cloned()), (Some("truncate"), flag), "{component}");
+        }
     }
 
     #[test]

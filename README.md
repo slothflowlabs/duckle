@@ -2487,7 +2487,9 @@ others, and a source that cannot be reached does not stop the targets catching
 up on what is already stored. Applied batches are kept for `retainHours` (24).
 A target added later starts from a copy of every table, so it needs none of
 the batches already pruned; one with `initialLoad` `none` copies nothing and is
-given every batch still kept.
+given every batch still kept. A reload copies a table into such a target all
+the same, into its own table as `truncate` does, except into a history target,
+which keeps every change it holds.
 
 **Verify and repair, row by row.** `verify` reads each table at the source as
 its first copy does, and the target's copy through DuckDB, joins the two on

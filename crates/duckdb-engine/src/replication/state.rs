@@ -172,6 +172,10 @@ pub struct TableProgress {
     /// source is noticed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub columns: Vec<String>,
+    /// A reload asked for this copy, which a target that held the rows when it
+    /// started (`initialLoad` `none`) is given too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reload: bool,
 }
 
 /// What one target has applied.

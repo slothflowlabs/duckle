@@ -809,6 +809,84 @@ fn a_reload_into_a_sink_that_adds_rows_leaves_one_copy() {
     assert_eq!(held(), Vec::<(i64, String)>::new(), "a reload of an empty table");
 }
 
+/// A target that held the rows when it started (`initialLoad` `none`) copies
+/// nothing then; a reload copies the table into its own table all the same,
+/// each column by name, so a row the source never had is gone after one.
+/// MySQL and SQL Server join when their servers are given.
+#[test]
+fn a_reload_copies_into_a_target_that_started_from_the_changes() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-none", &["public.rp_none"]);
+    // The target's own table, its columns in another order.
+    let own = "(note varchar(20), id int PRIMARY KEY)";
+    let rows = "('one', 1), ('two', 2), ('stale', 9)";
+    l.exec(&[
+        "CREATE SCHEMA rp_replica",
+        "CREATE TABLE public.rp_none(id int PRIMARY KEY, note text)",
+        "INSERT INTO public.rp_none VALUES (1, 'one'), (2, 'two')",
+        &format!("CREATE TABLE rp_replica.rp_none{own}"),
+        &format!("INSERT INTO rp_replica.rp_none VALUES {rows}"),
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    let duck = ws.path().join("held.duckdb").to_string_lossy().replace('\\', "/");
+    let lite = ws.path().join("held.sqlite").to_string_lossy().replace('\\', "/");
+    duckdb(
+        &l.bin,
+        &format!(
+            "ATTACH '{}' AS d; CREATE TABLE d.rp_none{own}; INSERT INTO d.rp_none VALUES {rows}; DETACH d; \
+             LOAD sqlite; ATTACH '{}' AS s (TYPE sqlite); CREATE TABLE s.rp_none{own}; INSERT INTO s.rp_none VALUES {rows}; SELECT 1 AS made",
+            q(&duck),
+            q(&lite)
+        ),
+    );
+    let mut targets = vec![
+        json!({ "name": "pg", "componentId": "snk.postgres", "schema": "rp_replica", "initialLoad": "none", "properties": l.props.clone() }),
+        json!({ "name": "duck", "componentId": "snk.duckdb", "initialLoad": "none", "properties": { "database": duck } }),
+        json!({ "name": "lite", "componentId": "snk.sqlite", "initialLoad": "none", "properties": { "database": lite } }),
+    ];
+    let mysql = mysql_props();
+    if let Some(my) = &mysql {
+        mysql_exec(&l.bin, my, "DROP TABLE IF EXISTS rp_none");
+        mysql_exec(&l.bin, my, &format!("CREATE TABLE rp_none{own}"));
+        mysql_exec(&l.bin, my, &format!("INSERT INTO rp_none VALUES {rows}"));
+        let schema = my["database"].as_str().unwrap_or("duckle").to_string();
+        targets.push(json!({ "name": "my", "componentId": "snk.mysql", "schema": schema, "initialLoad": "none", "properties": my.clone() }));
+    }
+    let mssql = mssql_props();
+    if let Some(ms) = &mssql {
+        mssql_exec(ms, "DROP TABLE IF EXISTS dbo.rp_none");
+        mssql_exec(ms, &format!("CREATE TABLE dbo.rp_none{own}"));
+        mssql_exec(ms, &format!("INSERT INTO dbo.rp_none VALUES {rows}"));
+        targets.push(json!({ "name": "ms", "componentId": "snk.sqlserver", "schema": "dbo", "initialLoad": "none", "properties": ms.clone() }));
+    }
+    l.task(ws.path(), json!({ "name": "rp-none", "source": { "tables": ["public.rp_none"] }, "targets": targets }));
+    let mut r = l.replicator(ws.path(), "rp-none");
+    settle(&mut r);
+
+    let held = |name: &str| -> Vec<(i64, String)> {
+        let sql = "SELECT id, note FROM rp_none ORDER BY id";
+        let rows = match name {
+            "pg" => l.rows("SELECT id, note FROM rp_replica.rp_none ORDER BY id"),
+            "duck" => duckdb(&l.bin, &format!("ATTACH '{}' AS d (READ_ONLY); USE d; {sql}", q(&duck))),
+            "lite" => duckdb(&l.bin, &format!("LOAD sqlite; ATTACH '{}' AS s (TYPE sqlite, READ_ONLY); USE s; {sql}", q(&lite))),
+            "my" => mysql_rows(&l.bin, mysql.as_ref().unwrap(), sql),
+            _ => mssql_rows(&l, mssql.as_ref().unwrap(), "SELECT id, note FROM dbo.rp_none ORDER BY id"),
+        };
+        ids_and_notes(&rows)
+    };
+    let names: Vec<String> = r.task().targets.iter().map(|t| t.name.clone()).collect();
+    let pair = |id: i64, note: &str| (id, note.to_string());
+    for n in &names {
+        assert_eq!(held(n), vec![pair(1, "one"), pair(2, "two"), pair(9, "stale")], "{n}: nothing copied at the start");
+    }
+    replication::request_reload(ws.path(), "rp-none", "public.rp_none", None, "test").unwrap();
+    settle(&mut r);
+    for n in &names {
+        assert_eq!(held(n), vec![pair(1, "one"), pair(2, "two")], "{n}: a reload");
+    }
+}
+
 /// A PostgreSQL or MySQL target writes each row by a unique key of its table.
 /// A table of its own with none on the key, not copied or copied into by a
 /// truncate, is told to add one before anything is written to it: PostgreSQL
