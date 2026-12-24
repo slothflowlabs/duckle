@@ -1163,9 +1163,16 @@ impl Replicator {
             store::verify(ws, &self.name, &m)?;
             manifests.push(m);
         }
+        // A table waiting for a copy to be added after its history takes its
+        // changes all the same: they are that history, and the copy goes
+        // after them. Any other table waiting for a copy gets them in it.
+        let takes = |t: &str, p: &TableProgress| p.phase == TablePhase::Ready || adds.contains_key(t);
         let ready: Vec<apply::TableBatches> = apply::by_table(ws, &self.name, &manifests)
             .into_iter()
-            .filter(|b| st.tables.get(&b.table.to_string()).is_some_and(|p| p.phase == TablePhase::Ready))
+            .filter(|b| {
+                let t = b.table.to_string();
+                st.tables.get(&t).is_some_and(|p| takes(&t, p))
+            })
             .collect();
         if !ready.is_empty() {
             let tables: Vec<&TableName> = ready.iter().map(|b| &b.table).collect();
@@ -1198,7 +1205,7 @@ impl Replicator {
         }
         for m in &manifests {
             for t in &m.tables {
-                if let Some(p) = st.tables.get_mut(&t.table).filter(|p| p.phase == TablePhase::Ready) {
+                if let Some(p) = st.tables.get_mut(&t.table).filter(|p| takes(&t.table, p)) {
                     p.inserts += t.counts.inserts;
                     p.updates += t.counts.updates;
                     p.deletes += t.counts.deletes;
