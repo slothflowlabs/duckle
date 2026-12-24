@@ -8282,20 +8282,22 @@ fn snk_snowflake_truncate_mode_empties_the_table_first() {
     // CREATE TABLE IF NOT EXISTS, the TRUNCATE, then the INSERT.
     let (port, rx, handle) = statement_stub(3, br#"{"status":"ok"}"#);
     let tmp = tempfile::tempdir().unwrap();
-    let csv = write_file(tmp.path(), "in.csv", "id,name\n1,alice\n2,bob\n");
-    let r = engine.execute_pipeline(&doc(
-        json!([
-            node("s", "src.csv", json!({ "path": csv, "hasHeader": true })),
-            node("sf", "snk.snowflake", json!({
-                "account": "test-account",
-                "endpoint": format!("http://127.0.0.1:{port}/api/v2/statements"),
-                "authType": "pat", "pat": "test",
-                "database": "MYDB", "schema": "PUBLIC", "tableName": "USERS",
-                "mode": "truncate"
-            })),
-        ]),
-        json!([main_edge("e1", "s", "sf")]),
-    ));
+    let run = |csv: &str, port: u16| {
+        engine.execute_pipeline(&doc(
+            json!([
+                node("s", "src.csv", json!({ "path": csv, "hasHeader": true })),
+                node("sf", "snk.snowflake", json!({
+                    "account": "test-account",
+                    "endpoint": format!("http://127.0.0.1:{port}/api/v2/statements"),
+                    "authType": "pat", "pat": "test",
+                    "database": "MYDB", "schema": "PUBLIC", "tableName": "USERS",
+                    "mode": "truncate"
+                })),
+            ]),
+            json!([main_edge("e1", "s", "sf")]),
+        ))
+    };
+    let r = run(&write_file(tmp.path(), "in.csv", "id,name\n1,alice\n2,bob\n"), port);
     assert_eq!(r.status, "ok", "snowflake truncate failed: {:?}", r.error);
     let wait = std::time::Duration::from_secs(5);
     let create = rx.recv_timeout(wait).expect("the CREATE TABLE");
@@ -8304,6 +8306,66 @@ fn snk_snowflake_truncate_mode_empties_the_table_first() {
     let insert = rx.recv_timeout(wait).expect("the INSERT");
     let _ = handle.join();
     assert!(insert.starts_with(r#"INSERT INTO "MYDB"."PUBLIC"."USERS""#), "got: {insert}");
+
+    // Nothing upstream: no statement at all, so a port nothing listens on will do.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let r = run(&write_file(tmp.path(), "empty.csv", "id,name\n"), closed);
+    assert_eq!(r.status, "ok", "an empty run must leave the table alone: {:?}", r.error);
+}
+
+/// Asked to, as replication asks, a truncate empties the table for a run with
+/// no rows: a copy of a table the source has emptied leaves it empty. A table
+/// not there yet has nothing to empty and nothing to be made from.
+#[test]
+fn snk_snowflake_empties_the_table_for_no_rows_when_asked() {
+    let engine = engine_or_skip!();
+    let (port, rx, handle) = statement_stub(1, br#"{"status":"ok"}"#);
+    let tmp = tempfile::tempdir().unwrap();
+    let csv = write_file(tmp.path(), "empty.csv", "id,name\n");
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("s", "src.csv", json!({ "path": csv, "hasHeader": true })),
+            node("sf", "snk.snowflake", json!({
+                "account": "test-account",
+                "endpoint": format!("http://127.0.0.1:{port}/api/v2/statements"),
+                "authType": "pat", "pat": "test",
+                "database": "MYDB", "schema": "PUBLIC", "tableName": "USERS",
+                "mode": "truncate", "truncateWhenEmpty": true
+            })),
+        ]),
+        json!([main_edge("e1", "s", "sf")]),
+    ));
+    assert_eq!(r.status, "ok", "snowflake failed: {:?}", r.error);
+    let stmt = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the TRUNCATE");
+    let _ = handle.join();
+    assert_eq!(stmt, r#"TRUNCATE TABLE IF EXISTS "MYDB"."PUBLIC"."USERS""#);
+}
+
+/// The same for Databricks, whose tables a pipeline never creates.
+#[test]
+fn snk_databricks_empties_the_table_for_no_rows_when_asked() {
+    let engine = engine_or_skip!();
+    let (port, rx, handle) =
+        statement_stub(1, br#"{"statement_id":"t-2","status":{"state":"SUCCEEDED"}}"#);
+    let tmp = tempfile::tempdir().unwrap();
+    let csv = write_file(tmp.path(), "empty.csv", "id,name\n");
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("s", "src.csv", json!({ "path": csv, "hasHeader": true })),
+            node("db", "snk.databricks", json!({
+                "workspace": "dbc-test.cloud.databricks.com",
+                "endpoint": format!("http://127.0.0.1:{port}/api/2.0/sql/statements/"),
+                "pat": "dapi-secret-pat", "warehouseId": "wh-abc123",
+                "catalog": "main", "schema": "default", "tableName": "users",
+                "mode": "truncate", "truncateWhenEmpty": true
+            })),
+        ]),
+        json!([main_edge("e1", "s", "db")]),
+    ));
+    assert_eq!(r.status, "ok", "databricks failed: {:?}", r.error);
+    let stmt = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the TRUNCATE");
+    let _ = handle.join();
+    assert_eq!(stmt, "TRUNCATE TABLE `main`.`default`.`users`");
 }
 
 #[test]

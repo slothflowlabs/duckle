@@ -3264,6 +3264,7 @@ fn build_stage(
             delete_column: delete_column_from(&props),
             delete_value: delete_value_from(&props),
             truncate_first: string_prop(&props, "mode").as_deref() == Some("truncate"),
+            truncate_when_empty: props.get("truncateWhenEmpty").and_then(|v| v.as_bool()).unwrap_or(false),
         });
         (String::new(), StageKind::Sink, Some(from_view.to_string()))
     } else if component_id == "snk.oracle" {
@@ -3292,6 +3293,7 @@ fn build_stage(
             upsert_keys: upsert_keys_from(&props, component_id)?,
             delete_column: delete_column_from(&props),
             delete_value: delete_value_from(&props),
+            truncate_when_empty: props.get("truncateWhenEmpty").and_then(|v| v.as_bool()).unwrap_or(false),
         });
         (String::new(), StageKind::Sink, Some(from_view.to_string()))
     } else if component_id == "snk.redis" {
@@ -3397,6 +3399,7 @@ fn build_stage(
             delete_column: delete_column_from(&props),
             delete_value: delete_value_from(&props),
             soft_delete_columns: soft_delete_columns_from(&props),
+            truncate_when_empty: props.get("truncateWhenEmpty").and_then(|v| v.as_bool()).unwrap_or(false),
         });
         (String::new(), StageKind::Sink, Some(from_view.to_string()))
     } else if component_id == "snk.clickhouse" {
@@ -3644,6 +3647,7 @@ fn build_stage(
             delete_column: delete_column_from(&props),
             delete_value: delete_value_from(&props),
             truncate_first: snowflake_truncate_first(&props, component_id)?,
+            truncate_when_empty: props.get("truncateWhenEmpty").and_then(|v| v.as_bool()).unwrap_or(false),
         });
         (String::new(), StageKind::Sink, Some(from_view.to_string()))
     } else if component_id == "snk.salesforce" {

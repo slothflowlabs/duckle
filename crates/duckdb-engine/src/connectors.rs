@@ -1796,14 +1796,16 @@ impl DuckdbEngine {
             plan::quote_ident(&spec.from_view)
         );
         let rows = self.run_rows(Some(db), &select)?;
-        if rows.is_empty() {
+        if rows.is_empty() && !(spec.truncate_first && spec.truncate_when_empty) {
             return Ok(format!("snowflake: 0 rows to insert into {}", spec.table));
         }
         // Take column order from the first row (DuckDB CLI -json output
         // preserves the SELECT order, which is the upstream view's order).
-        let cols: Vec<String> = match rows[0].as_object() {
-            Some(o) => o.keys().cloned().collect(),
-            None => return Err(EngineError::Query("snowflake: upstream rows aren't JSON objects".into())),
+        let cols: Vec<String> = match rows.first().map(JsonValue::as_object) {
+            Some(Some(o)) => o.keys().cloned().collect(),
+            Some(None) => return Err(EngineError::Query("snowflake: upstream rows aren't JSON objects".into())),
+            // No rows: here only to empty the table, below.
+            None => Vec::new(),
         };
         let schema_name = spec.schema.as_deref().unwrap_or("PUBLIC");
         let qualified = format!(
@@ -1932,6 +1934,13 @@ impl DuckdbEngine {
                 ))),
             }
         };
+
+        // No rows, and asked to empty the table for that. No table is made from
+        // no rows, so one that is not there stays so.
+        if rows.is_empty() {
+            post_stmt(format!("TRUNCATE TABLE IF EXISTS {}", qualified))?;
+            return Ok(format!("snowflake: no rows; emptied {}", spec.table));
+        }
 
         // Auto-create the target if absent (consistent with the SQL Server /
         // Oracle sinks), inferring types from the upstream view. A no-op when
@@ -2177,7 +2186,7 @@ impl DuckdbEngine {
                 plan::quote_ident(&spec.from_view)
             );
             let rows = self.run_rows(Some(db), &probe)?;
-            if rows.is_empty() {
+            if rows.is_empty() && !spec.truncate_when_empty {
                 return Ok(format!(
                     "oracle: 0 rows upstream, left {} as it was",
                     qualified
@@ -15305,19 +15314,21 @@ impl DuckdbEngine {
     ) -> Result<String, EngineError> {
         let select = format!("SELECT * FROM {}", plan::quote_ident(&spec.from_view));
         let rows = self.run_rows(Some(db), &select)?;
-        if rows.is_empty() {
+        if rows.is_empty() && !(spec.mode == "truncate" && spec.truncate_when_empty) {
             return Ok(format!(
                 "sqlserver: 0 rows to insert into [{}].[{}]",
                 spec.schema, spec.table
             ));
         }
-        let cols: Vec<String> = match rows[0].as_object() {
-            Some(o) => o.keys().cloned().collect(),
-            None => {
+        let cols: Vec<String> = match rows.first().map(JsonValue::as_object) {
+            Some(Some(o)) => o.keys().cloned().collect(),
+            Some(None) => {
                 return Err(EngineError::Query(
                     "sqlserver: upstream rows aren't JSON objects".into(),
                 ));
             }
+            // No rows: here only to empty the table, below.
+            None => Vec::new(),
         };
         let qualified = format!(
             "{}.{}.{}",
@@ -15417,6 +15428,23 @@ impl DuckdbEngine {
                     config.encryption(tiberius::EncryptionLevel::NotSupported);
                 }
                 let mut client = tds_connect(config, CONNECT_TIMEOUT).await?;
+                // No rows, and asked to empty the table for that. No table is
+                // made from no rows, so one that is not there stays so.
+                if rows.is_empty() {
+                    client
+                        .execute(
+                            format!(
+                                "IF OBJECT_ID('{}', 'U') IS NOT NULL TRUNCATE TABLE {}",
+                                qualified.replace('\'', "''"),
+                                qualified
+                            )
+                            .as_str(),
+                            &[],
+                        )
+                        .await
+                        .map_err(|e| format!("truncate table: {}", e))?;
+                    return Ok(0);
+                }
                 // Create the table if it isn't there yet (no-op otherwise).
                 client
                     .execute(create_sql.as_str(), &[])
@@ -19310,12 +19338,14 @@ impl DuckdbEngine {
             plan::quote_ident(&spec.from_view)
         );
         let rows = self.run_rows(Some(db), &select)?;
-        if rows.is_empty() {
+        if rows.is_empty() && !(spec.truncate_first && spec.truncate_when_empty) {
             return Ok(format!("databricks: 0 rows to insert into {}", spec.table));
         }
-        let cols: Vec<String> = match rows[0].as_object() {
-            Some(o) => o.keys().cloned().collect(),
-            None => return Err(EngineError::Query("databricks: upstream rows aren't JSON objects".into())),
+        let cols: Vec<String> = match rows.first().map(JsonValue::as_object) {
+            Some(Some(o)) => o.keys().cloned().collect(),
+            Some(None) => return Err(EngineError::Query("databricks: upstream rows aren't JSON objects".into())),
+            // No rows: here only to empty the table, below.
+            None => Vec::new(),
         };
         // Build the qualified target. Catalog/schema both optional;
         // Databricks accepts 2-part (schema.table) or 3-part naming
@@ -19474,7 +19504,7 @@ impl DuckdbEngine {
         };
         // "truncate": empty the table first, so it holds this run's rows and
         // nothing older. Past the check for rows above, so a run that produced
-        // nothing leaves it as it was.
+        // nothing leaves it as it was, unless asked to empty it for that.
         if spec.truncate_first {
             post(format!("TRUNCATE TABLE {}", qualified))?;
         }
