@@ -1031,7 +1031,10 @@ impl Replicator {
             Mode::Mirror => target.initial_load == InitialLoad::Overwrite && !over,
         };
         if made {
-            if let Some(sql) = apply::primary_key_sql(target, table, &apply::write_key(target.mode, key)) {
+            let key = apply::write_key(target.mode, key);
+            let sized = prefix_keyed(&self.engine, target, table, &key)
+                .map_err(|e| format!("copied {table}, but could not read how its key is typed: {e}"))?;
+            if let Some(sql) = apply::primary_key_sql(target, table, &key, &sized) {
                 self.engine
                     .run(None, &sql, false)
                     .map_err(|e| format!("copied {table}, but could not give it a primary key: {e}"))?;
@@ -1942,6 +1945,40 @@ fn needs_unique_key(target: &TargetSpec, table: &TableName, key: &[String]) -> S
         target.name,
         key.join(", ")
     )
+}
+
+/// The columns of `key` a MySQL target's copy of `table` holds as TEXT or
+/// BLOB, each with a type MySQL keys whole: it keys those only by a prefix,
+/// and a copy makes every string and uuid column TEXT, every binary one
+/// BLOB. Nothing on any other target.
+fn prefix_keyed(engine: &DuckdbEngine, target: &TargetSpec, table: &TableName, key: &[String]) -> Result<Vec<(String, &'static str)>, String> {
+    if target.component_id != "snk.mysql" {
+        return Ok(Vec::new());
+    }
+    let Some((attach, _)) = held_relation(target, table)? else { return Ok(Vec::new()) };
+    let (schema, name) = task::target_table(target, table);
+    let lit = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    let inner = format!(
+        "SELECT column_name AS col, data_type AS ty FROM information_schema.columns \
+         WHERE table_schema = {} AND table_name = {}",
+        schema.as_deref().map(lit).unwrap_or_else(|| "DATABASE()".into()),
+        lit(&name)
+    );
+    let rows = engine
+        .run_rows(None, &format!("{attach}SELECT * FROM mysql_query('duckle_src', {});", lit(&inner)))
+        .map_err(|e| e.to_string())?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| {
+            let col = r["col"].as_str()?;
+            let ty = match r["ty"].as_str()?.to_ascii_lowercase().as_str() {
+                "tinytext" | "text" | "mediumtext" | "longtext" => "VARCHAR(255)",
+                "tinyblob" | "blob" | "mediumblob" | "longblob" => "VARBINARY(255)",
+                _ => return None,
+            };
+            key.iter().find(|k| k.eq_ignore_ascii_case(col)).map(|k| (k.clone(), ty))
+        })
+        .collect())
 }
 
 /// The columns a target's copy of `table` has now; None for a target that

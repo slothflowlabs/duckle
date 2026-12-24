@@ -1079,6 +1079,58 @@ fn a_mysql_history_target_is_keyed_on_its_change_ids() {
     assert_eq!(ops().len(), 2, "a batch applied again adds no row");
 }
 
+/// A MySQL target of tables keyed by text, by a uuid and by bytes, columns a
+/// copy makes TEXT or BLOB, which MySQL keys only by a prefix, is keyed on
+/// them whole, and only them: every change after the copy lands on its own
+/// row, and a column outside the key keeps what the copy gave it, NULL too.
+#[test]
+fn a_mysql_target_of_a_table_keyed_by_text_is_keyed_whole() {
+    let l = live_or_skip!();
+    let Some(my) = mysql_props() else { return eprintln!("skipping: DUCKLE_MYSQL_HOST") };
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let tables = ["rp_mytext", "rp_myuuid", "rp_mybytes"];
+    l.reset("rp-mytext", &tables.map(|t| format!("public.{t}")).iter().map(String::as_str).collect::<Vec<_>>());
+    l.exec(&[
+        "CREATE TABLE public.rp_mytext(code text PRIMARY KEY, note text)",
+        "CREATE TABLE public.rp_myuuid(id uuid PRIMARY KEY, note text)",
+        "CREATE TABLE public.rp_mybytes(k bytea PRIMARY KEY, note text)",
+        "INSERT INTO public.rp_mytext VALUES ('a', 'one'), ('b', NULL)",
+        "INSERT INTO public.rp_myuuid VALUES ('00000000-0000-0000-0000-000000000001', 'one')",
+        "INSERT INTO public.rp_mybytes VALUES ('\\x01', 'one')",
+    ]);
+    for t in tables {
+        mysql_exec(&l.bin, &my, &format!("DROP TABLE IF EXISTS {t}"));
+    }
+    let ws = tempfile::tempdir().unwrap();
+    let schema = my["database"].as_str().unwrap_or("duckle").to_string();
+    l.task(
+        ws.path(),
+        json!({
+            "name": "rp-mytext",
+            "source": { "tables": tables.map(|t| format!("public.{t}")) },
+            "targets": [{ "name": "my", "componentId": "snk.mysql", "schema": schema, "properties": my.clone() }]
+        }),
+    );
+    let mut r = l.replicator(ws.path(), "rp-mytext");
+    settle(&mut r);
+    l.exec(&[
+        "UPDATE public.rp_mytext SET note = 'uno' WHERE code = 'a'",
+        "DELETE FROM public.rp_mytext WHERE code = 'b'",
+        "INSERT INTO public.rp_mytext VALUES ('c', 'three')",
+        "UPDATE public.rp_myuuid SET note = 'uno'",
+        "UPDATE public.rp_mybytes SET note = 'uno'",
+    ]);
+    settle(&mut r);
+    let held = |sql: &str| -> Vec<(String, String)> {
+        let rows = mysql_rows(&l.bin, &my, sql);
+        rows.iter().map(|r| (r["k"].as_str().unwrap_or("?").to_string(), r["note"].as_str().unwrap_or("?").to_string())).collect()
+    };
+    let pairs = |p: &[(&str, &str)]| -> Vec<(String, String)> { p.iter().map(|(k, n)| (k.to_string(), n.to_string())).collect() };
+    assert_eq!(held("SELECT code AS k, note FROM rp_mytext ORDER BY code"), pairs(&[("a", "uno"), ("c", "three")]));
+    assert_eq!(held("SELECT id AS k, note FROM rp_myuuid"), pairs(&[("00000000-0000-0000-0000-000000000001", "uno")]));
+    assert_eq!(held("SELECT HEX(k) AS k, note FROM rp_mybytes"), pairs(&[("01", "uno")]));
+}
+
 /// A reload into a history target keeps every change it holds and adds a
 /// fresh copy after them, on every database, a target that started from the
 /// changes (`initialLoad` `none`) too: the copy reads after every change

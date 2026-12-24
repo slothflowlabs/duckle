@@ -2467,7 +2467,10 @@ a reload never leaves a second copy, and a copy of an empty table leaves it
 empty, as does a truncate with no row after it. A PostgreSQL or
 MySQL target writes each row by its key, so a table of its own (`truncate` or
 `none`) needs a primary key or a unique index on exactly the key, and the
-target says so until it has one.
+target says so until it has one. A copy into MySQL makes a text or uuid
+column TEXT and a bytes one BLOB, which MySQL keys only by a prefix, so a key
+column of either is made `VARCHAR(255)` or `VARBINARY(255)`, which holds at
+most 255 characters or bytes.
 
 **Keeping deleted rows.** A mirror target with `"softDelete": true` keeps a row
 the source deletes, marked instead of removed: `_duckle_deleted` is true and

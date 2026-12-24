@@ -540,8 +540,11 @@ pub(crate) fn apply_doc(
 /// The statement that gives a freshly copied table the primary key the
 /// target's upsert needs (PostgreSQL's ON CONFLICT and MySQL's ON DUPLICATE KEY
 /// match on one). None for a sink that matches by MERGE or by its own delete,
-/// which need no key on the table.
-pub(crate) fn primary_key_sql(target: &TargetSpec, table: &TableName, key: &[String]) -> Option<String> {
+/// which need no key on the table. Each column of `sized` is given its type
+/// first: MySQL keys a TEXT or BLOB column only by a prefix, and a copy makes
+/// one of every string column, so those in the key are given a length to be
+/// keyed whole.
+pub(crate) fn primary_key_sql(target: &TargetSpec, table: &TableName, key: &[String], sized: &[(String, &str)]) -> Option<String> {
     let kind = target_kind(&target.component_id)?;
     let (ext, port) = kind.attach?;
     let (schema, name) = target_table(target, table);
@@ -559,14 +562,7 @@ pub(crate) fn primary_key_sql(target: &TargetSpec, table: &TableName, key: &[Str
         None => quote(&name),
     };
     let cols: Vec<String> = key.iter().map(|k| quote(k)).collect();
-    // MySQL keys a TEXT column only by a prefix, and a copy makes one of the
-    // change id a history target is keyed on: Duckle's own, and short, so it is
-    // given a length to be keyed whole.
-    let sized = if ext == "mysql" && target.mode == Mode::History {
-        format!("MODIFY {} VARCHAR(255) NOT NULL, ", quote(CHANGE_ID))
-    } else {
-        String::new()
-    };
+    let sized: String = sized.iter().map(|(c, ty)| format!("MODIFY {} {ty} NOT NULL, ", quote(c))).collect();
     let statement = format!("ALTER TABLE {qualified} {sized}ADD PRIMARY KEY ({})", cols.join(", "));
     Some(format!("{attach}CALL {call}('duckle_dst', {});", sql_text(&statement)))
 }
@@ -1008,10 +1004,14 @@ mod tests {
     #[test]
     fn a_primary_key_is_added_only_where_the_upsert_needs_one() {
         let orders = TableName { schema: "public".into(), table: "orders".into() };
-        let pg = primary_key_sql(&target("snk.postgres", None), &orders, &["id".into()]).unwrap();
+        let pg = primary_key_sql(&target("snk.postgres", None), &orders, &["id".into()], &[]).unwrap();
         assert!(pg.contains("postgres_execute") && pg.contains(r#"ALTER TABLE "public"."orders" ADD PRIMARY KEY ("id")"#), "{pg}");
-        let my = primary_key_sql(&target("snk.mysql", None), &orders, &["id".into()]).unwrap();
+        let my = primary_key_sql(&target("snk.mysql", None), &orders, &["id".into()], &[]).unwrap();
         assert!(my.contains("mysql_execute") && my.contains("ALTER TABLE `orders` ADD PRIMARY KEY (`id`)"), "{my}");
-        assert!(primary_key_sql(&target("snk.sqlserver", None), &orders, &["id".into()]).is_none());
+        // A key column made TEXT is given its length in the same statement.
+        let key = ["code".to_string(), "n".to_string()];
+        let sized = primary_key_sql(&target("snk.mysql", None), &orders, &key, &[("code".into(), "VARCHAR(255)")]).unwrap();
+        assert!(sized.contains("ALTER TABLE `orders` MODIFY `code` VARCHAR(255) NOT NULL, ADD PRIMARY KEY (`code`, `n`)"), "{sized}");
+        assert!(primary_key_sql(&target("snk.sqlserver", None), &orders, &["id".into()], &[]).is_none());
     }
 }
