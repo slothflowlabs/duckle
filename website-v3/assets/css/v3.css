@@ -104,14 +104,6 @@ html { -webkit-text-size-adjust: 100%; scroll-padding-top: calc(var(--nav-h) + 1
 .red ::selection, .footer ::selection, .nav.on-red ::selection, .tab::selection, .tab ::selection { background: #000; }
 .red .dark ::selection, .red .rl ::selection, .footer .fc-dark ::selection, .fc-tags span::selection { background: var(--red); }
 
-/* The cursor: the Duckle mark rides the pointer, as the reference's mascot does. motion.js
-   adds it and html.cursor-on at the first mouse move, so without the script, and on touch
-   screens, the system cursor stays. Text fields keep their caret. */
-.cursor { position: fixed; left: 0; top: 0; z-index: 2147483647; width: 56px; height: 56px; margin: -28px 0 0 -28px; pointer-events: none; background: url(../img/cursor.svg) center / contain no-repeat; opacity: 0; transition: opacity .15s; will-change: transform; }
-.cursor.on { opacity: 1; }
-html.cursor-on, html.cursor-on * { cursor: none !important; }
-html.cursor-on :is(input, textarea, select) { cursor: auto !important; }
-
 /* Now and then a cloud with the Duckle mark flies across under the nav, towing a banner
    that links to the latest release. motion.js decides when; this draws the flight. */
 .fly { position: fixed; left: 0; top: calc(var(--nav-h) - 10px); z-index: 50; width: max-content; pointer-events: none; will-change: transform; }

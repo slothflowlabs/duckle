@@ -18,23 +18,6 @@
         els.forEach(function (el) { io.observe(el); });
     }
 
-    // The cursor: the Duckle mark rides the pointer, as the reference's mascot does. Only for
-    // a mouse; the system cursor is hidden from the first move, and text fields keep their caret.
-    (function () {
-        if (!w.matchMedia || !w.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
-        var mark = d.createElement('div');
-        mark.className = 'cursor';
-        mark.setAttribute('aria-hidden', 'true');
-        d.body.appendChild(mark);
-        d.addEventListener('pointermove', function (e) {
-            if (e.pointerType !== 'mouse') return;
-            mark.style.transform = 'translate3d(' + e.clientX + 'px,' + e.clientY + 'px,0)';
-            mark.classList.toggle('on', !(e.target.closest && e.target.closest('input, textarea, select')));
-            root.classList.add('cursor-on');
-        }, { passive: true });
-        d.addEventListener('mouseout', function (e) { if (!e.relatedTarget) mark.classList.remove('on'); });
-    })();
-
     // Now and then a cloud with the Duckle mark flies across towing a Download banner: first
     // 4 s into a visit, then at most every 90 s, counted across pages. Never with reduced
     // motion or once the visitor has followed a Download link; not again this session once
