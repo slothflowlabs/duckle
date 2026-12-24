@@ -8273,6 +8273,39 @@ fn snk_snowflake_upsert_matches_a_null_key_null_safely() {
     );
 }
 
+/// "Truncate + insert" is a mode the form offers, and the sink refused it as an
+/// unknown writeMode, so a pipeline set to it never ran. It empties the table,
+/// then inserts, as overwrite does.
+#[test]
+fn snk_snowflake_truncate_mode_empties_the_table_first() {
+    let engine = engine_or_skip!();
+    // CREATE TABLE IF NOT EXISTS, the TRUNCATE, then the INSERT.
+    let (port, rx, handle) = statement_stub(3, br#"{"status":"ok"}"#);
+    let tmp = tempfile::tempdir().unwrap();
+    let csv = write_file(tmp.path(), "in.csv", "id,name\n1,alice\n2,bob\n");
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("s", "src.csv", json!({ "path": csv, "hasHeader": true })),
+            node("sf", "snk.snowflake", json!({
+                "account": "test-account",
+                "endpoint": format!("http://127.0.0.1:{port}/api/v2/statements"),
+                "authType": "pat", "pat": "test",
+                "database": "MYDB", "schema": "PUBLIC", "tableName": "USERS",
+                "mode": "truncate"
+            })),
+        ]),
+        json!([main_edge("e1", "s", "sf")]),
+    ));
+    assert_eq!(r.status, "ok", "snowflake truncate failed: {:?}", r.error);
+    let wait = std::time::Duration::from_secs(5);
+    let create = rx.recv_timeout(wait).expect("the CREATE TABLE");
+    assert!(create.starts_with("CREATE TABLE IF NOT EXISTS"), "got: {create}");
+    assert_eq!(rx.recv_timeout(wait).expect("a second statement"), r#"TRUNCATE TABLE "MYDB"."PUBLIC"."USERS""#);
+    let insert = rx.recv_timeout(wait).expect("the INSERT");
+    let _ = handle.join();
+    assert!(insert.starts_with(r#"INSERT INTO "MYDB"."PUBLIC"."USERS""#), "got: {insert}");
+}
+
 #[test]
 fn snk_snowflake_jwt_auth_signs_request() {
     // Generates a fresh 2048-bit RSA key (Snowflake / ring both reject

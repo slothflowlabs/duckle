@@ -2253,9 +2253,10 @@ fn mongo_write_mode(props: &JsonValue, component_id: &str) -> Result<String, Eng
 /// that column equals `deleteValue` are removed from the target by key instead
 /// of being upserted - this is how CDC deletes (xf.cdc.diff change_type /
 /// DuckLake CDC) flow through. Returns None outside upsert mode or when unset.
-/// snk.snowflake `writeMode`: "append" (default) inserts, "overwrite" empties the
-/// target first. "upsert" is spelled by supplying key columns, so asking for both
-/// is a contradiction rather than a precedence question, and is refused.
+/// snk.snowflake `writeMode`: "append" (default) inserts; "overwrite" and
+/// "truncate" empty the target first. "upsert" is spelled by supplying key
+/// columns, so asking for both is a contradiction rather than a precedence
+/// question, and is refused.
 fn snowflake_truncate_first(props: &JsonValue, component_id: &str) -> Result<bool, EngineError> {
     let mode = string_prop(props, "writeMode")
         .or_else(|| string_prop(props, "mode"))
@@ -2266,17 +2267,17 @@ fn snowflake_truncate_first(props: &JsonValue, component_id: &str) -> Result<boo
         // unless a redundant writeMode sat beside it. An upsert merges into what is
         // already there, which is the one thing it certainly does not truncate.
         None | Some("append") | Some("insert") | Some("upsert") => Ok(false),
-        Some("overwrite") | Some("replace") => {
+        Some(m @ ("overwrite" | "replace" | "truncate")) => {
             if !upsert_keys_from(props, component_id)?.is_empty() {
                 return Err(EngineError::Config(format!(
-                    "{}: writeMode overwrite empties the table, and upsert keys merge into what is already there. Choose one.",
-                    component_id
+                    "{}: writeMode {} empties the table, and upsert keys merge into what is already there. Choose one.",
+                    component_id, m
                 )));
             }
             Ok(true)
         }
         Some(other) => Err(EngineError::Config(format!(
-            "{}: unknown writeMode {:?} - expected \"append\" or \"overwrite\"",
+            "{}: unknown writeMode {:?} - expected \"append\", \"overwrite\" or \"truncate\"",
             component_id, other
         ))),
     }
