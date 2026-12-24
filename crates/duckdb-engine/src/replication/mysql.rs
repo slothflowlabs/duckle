@@ -496,7 +496,7 @@ pub(super) fn commit(
             rows.push(JsonValue::Object(row).to_string());
         };
         let known: Vec<String>;
-        let mut columns: &[String] = &[];
+        let columns: &[String];
         match &change {
             Change::Truncate(_) => {
                 counts.truncates += 1;
