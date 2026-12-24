@@ -762,6 +762,88 @@ fn a_copy_into_the_targets_own_table_replaces_its_rows_by_name() {
     }
 }
 
+/// A PostgreSQL or MySQL target writes each row by a unique key of its table.
+/// A table of its own with none on the key, not copied or copied into by a
+/// truncate, is told to add one before anything is written to it: PostgreSQL
+/// would refuse every write, and MySQL add a second row for every update. The
+/// task carries on by itself once the key is there, with nothing lost.
+#[test]
+fn a_table_of_its_own_with_no_unique_key_is_told_to_add_one() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-ownkey", &["public.rp_ownkey"]);
+    l.exec(&[
+        "DROP SCHEMA IF EXISTS rp_ownkey_t CASCADE",
+        "CREATE SCHEMA rp_replica",
+        "CREATE SCHEMA rp_ownkey_t",
+        "CREATE TABLE public.rp_ownkey(id int PRIMARY KEY, note text)",
+        "INSERT INTO public.rp_ownkey VALUES (1, 'a')",
+        // Each target's own table, the key unique in neither: one has a
+        // unique index on another column, and a row of its own.
+        "CREATE TABLE rp_replica.rp_ownkey(id int, note text)",
+        "INSERT INTO rp_replica.rp_ownkey VALUES (1, 'a')",
+        "CREATE TABLE rp_ownkey_t.rp_ownkey(id int, note text UNIQUE)",
+        "INSERT INTO rp_ownkey_t.rp_ownkey VALUES (7, 'own')",
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    let mut targets = vec![
+        json!({ "name": "none", "componentId": "snk.postgres", "schema": "rp_replica", "initialLoad": "none",
+                "properties": l.props.clone() }),
+        json!({ "name": "trunc", "componentId": "snk.postgres", "schema": "rp_ownkey_t", "initialLoad": "truncate",
+                "properties": l.props.clone() }),
+    ];
+    let mysql = mysql_props();
+    if let Some(my) = &mysql {
+        mysql_exec(&l.bin, my, "DROP TABLE IF EXISTS rp_ownkey");
+        mysql_exec(&l.bin, my, "CREATE TABLE rp_ownkey(id int, note varchar(20))");
+        mysql_exec(&l.bin, my, "INSERT INTO rp_ownkey VALUES (1, 'a')");
+        let schema = my["database"].as_str().unwrap_or("duckle").to_string();
+        targets.push(json!({ "name": "my", "componentId": "snk.mysql", "schema": schema, "initialLoad": "none",
+                             "properties": my.clone() }));
+    }
+    l.task(ws.path(), json!({ "name": "rp-ownkey", "source": { "tables": ["public.rp_ownkey"] }, "targets": targets }));
+    let mut r = l.replicator(ws.path(), "rp-ownkey");
+    let held = |name: &str| -> Vec<(i64, String)> {
+        let rows = match name {
+            "none" => l.rows("SELECT id, note FROM rp_replica.rp_ownkey ORDER BY id, note"),
+            "trunc" => l.rows("SELECT id, note FROM rp_ownkey_t.rp_ownkey ORDER BY id, note"),
+            _ => mysql_rows(&l.bin, mysql.as_ref().unwrap(), "SELECT id, note FROM rp_ownkey ORDER BY id, note"),
+        };
+        ids_and_notes(&rows)
+    };
+    let names: Vec<String> = r.task().targets.iter().map(|t| t.name.clone()).collect();
+
+    let first = r.cycle();
+    l.exec(&["UPDATE public.rp_ownkey SET note = 'b' WHERE id = 1"]);
+    let passes = [r.cycle(), r.cycle()];
+    let a = vec![(1, "a".to_string())];
+    let found: Vec<(String, Vec<(i64, String)>)> = names.iter().map(|n| (n.clone(), held(n))).collect();
+    let untouched: Vec<(String, Vec<(i64, String)>)> =
+        names.iter().map(|n| (n.clone(), if n == "trunc" { vec![(7, "own".to_string())] } else { a.clone() })).collect();
+    assert_eq!(found, untouched, "nothing is written to a table with no key: {first:?} {passes:?}");
+    for n in &names {
+        let want = format!(
+            "{n}: public.rp_ownkey on {n} is written by its key (id), so its table needs a primary key or a \
+             unique index on exactly that; add one to the target table, and the task carries on by itself"
+        );
+        assert!(first.errors().contains(&want), "{n} is told what to add: {:?}", first.errors());
+    }
+
+    l.exec(&[
+        "ALTER TABLE rp_replica.rp_ownkey ADD PRIMARY KEY (id)",
+        "CREATE UNIQUE INDEX rp_ownkey_id ON rp_ownkey_t.rp_ownkey (id)",
+    ]);
+    if let Some(my) = &mysql {
+        mysql_exec(&l.bin, my, "ALTER TABLE rp_ownkey ADD PRIMARY KEY (id)");
+    }
+    // A target that failed is tried again after a wait: two seconds after one failure.
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    settle(&mut r);
+    for n in &names {
+        assert_eq!(held(n), vec![(1, "b".to_string())], "{n}: once it has a key");
+    }
+}
+
 /// A table PostgreSQL could not identify rows of would make every UPDATE and
 /// DELETE on it fail in the source application once published. It is refused
 /// before anything is published.

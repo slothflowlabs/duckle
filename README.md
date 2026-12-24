@@ -2455,7 +2455,10 @@ change as a row of its own, with `_duckle_op`, `_duckle_lsn`, `_duckle_xid` and
 `_duckle_commit_ts`, and deletes nothing; `ORDER BY _duckle_batch, _duckle_seq`
 reads it in commit order, the first copy being batch 0. `initialLoad` is
 `overwrite` (the default), `truncate` to keep the target's own table
-definition, or `none` when the target already holds the rows.
+definition, or `none` when the target already holds the rows. A PostgreSQL or
+MySQL target writes each row by its key, so a table of its own (`truncate` or
+`none`) needs a primary key or a unique index on exactly the key, and the
+target says so until it has one.
 
 **Keeping deleted rows.** A mirror target with `"softDelete": true` keeps a row
 the source deletes, marked instead of removed: `_duckle_deleted` is true and

@@ -993,6 +993,9 @@ impl Replicator {
             false
         };
         if over {
+            if unique_key_missing(&self.engine, target, table, key)? {
+                return Err(needs_unique_key(target, table, key));
+            }
             self.remove_held(target, table, key, "now()")?;
         }
         let doc = apply::load_doc(&self.task, target, table, columns, over.then_some(key))?;
@@ -1059,6 +1062,10 @@ impl Replicator {
             let shape = self.shapes.get(&name).cloned().unwrap_or_default();
             let p = st.tables.get_mut(&t).expect("listed above");
             if target.initial_load == InitialLoad::None && p.loaded_at.is_none() {
+                let key = apply::write_key(target.mode, &shape.key);
+                if unique_key_missing(&self.engine, target, &name, &key)? {
+                    return Err(needs_unique_key(target, &name, &key));
+                }
                 p.phase = TablePhase::Ready;
                 p.columns = shape.columns.iter().map(|c| c.0.clone()).collect();
                 continue;
@@ -1813,6 +1820,77 @@ fn needs_marks(target: &TargetSpec, table: &TableName, missing: &[String]) -> St
     )
 }
 
+/// Whether a target's copy of `table` lacks the unique index its writes match
+/// rows by. PostgreSQL's ON CONFLICT and MySQL's ON DUPLICATE KEY need one on
+/// exactly `key`: without it PostgreSQL refuses every write, and MySQL adds a
+/// second row for every update. False where the table is not there yet, and
+/// on a target that matches rows another way.
+fn unique_key_missing(engine: &DuckdbEngine, target: &TargetSpec, table: &TableName, key: &[String]) -> Result<bool, String> {
+    let (schema, name) = task::target_table(target, table);
+    let lit = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    // One row for a table with no unique index, none for no table at all.
+    let (call, inner) = match target.component_id.as_str() {
+        "snk.postgres" => (
+            "postgres_query",
+            format!(
+                "SELECT i.indexrelid::text AS idx, a.attname::text AS col FROM pg_class c \
+                 JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 LEFT JOIN pg_index i ON i.indrelid = c.oid AND i.indisunique AND i.indpred IS NULL AND i.indexprs IS NULL \
+                 LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY(i.indkey) \
+                 WHERE n.nspname = {} AND c.relname = {}",
+                schema.as_deref().map(lit).unwrap_or_else(|| "current_schema()".into()),
+                lit(&name)
+            ),
+        ),
+        "snk.mysql" => (
+            "mysql_query",
+            format!(
+                "SELECT s.index_name AS idx, s.column_name AS col FROM information_schema.tables t \
+                 LEFT JOIN information_schema.statistics s ON s.table_schema = t.table_schema \
+                 AND s.table_name = t.table_name AND s.non_unique = 0 AND s.sub_part IS NULL \
+                 WHERE t.table_schema = {} AND t.table_name = {}",
+                schema.as_deref().map(lit).unwrap_or_else(|| "DATABASE()".into()),
+                lit(&name)
+            ),
+        ),
+        _ => return Ok(false),
+    };
+    let Some((attach, _)) = held_relation(target, table)? else { return Ok(false) };
+    let rows = engine
+        .run_rows(None, &format!("{attach}SELECT * FROM {call}('duckle_src', {});", lit(&inner)))
+        .map_err(|e| e.to_string())?;
+    Ok(lacks_unique_key(&rows, key))
+}
+
+/// Whether a table has no unique index on exactly `key`, from a row per
+/// column of each unique index it has (`idx`, `col`): one row of nulls for a
+/// table with none, and no row at all for a table not there, which lacks
+/// nothing yet.
+fn lacks_unique_key(rows: &[serde_json::Value], key: &[String]) -> bool {
+    let mut indexes: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for r in rows {
+        if let (Some(i), Some(c)) = (r["idx"].as_str(), r["col"].as_str()) {
+            indexes.entry(i).or_default().push(c.to_ascii_lowercase());
+        }
+    }
+    let mut want: Vec<String> = key.iter().map(|k| k.to_ascii_lowercase()).collect();
+    want.sort();
+    !rows.is_empty()
+        && !indexes.into_values().any(|mut cols| {
+            cols.sort();
+            cols == want
+        })
+}
+
+fn needs_unique_key(target: &TargetSpec, table: &TableName, key: &[String]) -> String {
+    format!(
+        "{table} on {} is written by its key ({}), so its table needs a primary key or a unique index on \
+         exactly that; add one to the target table, and the task carries on by itself",
+        target.name,
+        key.join(", ")
+    )
+}
+
 /// The columns a target's copy of `table` has now; None for a target that
 /// cannot be read from here.
 fn target_columns(engine: &DuckdbEngine, target: &TargetSpec, table: &TableName) -> Result<Option<Vec<String>>, String> {
@@ -1831,4 +1909,26 @@ fn count_target(engine: &DuckdbEngine, target: &TargetSpec, table: &TableName) -
         .and_then(|r| r.get("n"))
         .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
         .ok_or_else(|| "no count came back".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Only a unique index on exactly the key counts: one on other columns,
+    /// or on part of the key, does not, and a table not there lacks nothing.
+    #[test]
+    fn a_table_lacks_a_unique_key_unless_one_is_on_exactly_the_key() {
+        let key = |k: &[&str]| k.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let index = |idx: &str, cols: &[&str]| cols.iter().map(|c| json!({ "idx": idx, "col": c })).collect::<Vec<_>>();
+        assert!(!lacks_unique_key(&[], &key(&["id"])), "no table");
+        assert!(lacks_unique_key(&[json!({ "idx": null, "col": null })], &key(&["id"])), "no unique index");
+        assert!(lacks_unique_key(&index("u_note", &["note"]), &key(&["id"])), "one on another column");
+        assert!(!lacks_unique_key(&index("pk", &["id"]), &key(&["id"])));
+        assert!(!lacks_unique_key(&index("PRIMARY", &["ID"]), &key(&["id"])), "names match in any case");
+        assert!(!lacks_unique_key(&[index("u_note", &["note"]), index("pk", &["b", "a"])].concat(), &key(&["a", "b"])));
+        assert!(lacks_unique_key(&index("u_a", &["a"]), &key(&["a", "b"])), "part of the key");
+        assert!(lacks_unique_key(&index("u_abc", &["a", "b", "c"]), &key(&["a", "b"])), "more than the key");
+    }
 }
