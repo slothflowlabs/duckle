@@ -21,7 +21,7 @@
 #![cfg(feature = "oracle")]
 
 use duckle_duckdb_engine::replication::{self, CycleReport, Replicator, Task};
-use duckle_duckdb_engine::DuckdbEngine;
+use duckle_duckdb_engine::{DuckdbEngine, PipelineDoc};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Mutex;
@@ -663,6 +663,41 @@ fn an_oracle_target_keeps_one_copy_through_reloads_and_truncates() {
     replication::request_reload(ws.path(), "rt-into", "RT_INTO.ORDERS", None, "test").unwrap();
     settle(&mut r);
     assert_eq!(held(), Vec::<(i64, String)>::new(), "a reload of an empty table");
+}
+
+/// A table read in the second after DDL on it, a TRUNCATE say, as a copy or a
+/// reload may be: Oracle refuses a read-only read begun then (ORA-01466), as
+/// it cannot tell which came first, so the read is begun again a moment later
+/// rather than failing the copy.
+#[test]
+fn a_read_right_after_a_truncate_at_the_source_is_not_refused() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let u = "RT_FRESH";
+    l.user(u, &["CREATE TABLE orders (id NUMBER(10) PRIMARY KEY, note VARCHAR2(40))"], &[]);
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("orders.parquet").to_string_lossy().replace('\\', "/");
+    let mut src = l.props(u);
+    src["mode"] = json!("table");
+    src["schemaName"] = json!(u);
+    src["tableName"] = json!("ORDERS");
+    let doc: PipelineDoc = serde_json::from_value(json!({
+        "nodes": [
+            { "id": "src", "position": { "x": 0, "y": 0 }, "data": { "label": "orders", "componentId": "src.oracle", "properties": src } },
+            { "id": "dst", "position": { "x": 200, "y": 0 }, "data": { "label": "out", "componentId": "snk.parquet", "properties": { "path": out } } }
+        ],
+        "edges": [{ "id": "e1", "source": "src", "target": "dst" }]
+    }))
+    .unwrap();
+    let engine = l.engine();
+    // More than once, as the refusal comes only in the second the table changed.
+    for n in 1..=5 {
+        l.as_user(u, &["TRUNCATE TABLE orders", &format!("INSERT INTO orders VALUES ({n}, 'row {n}')")]);
+        let r = engine.execute_pipeline(&doc);
+        assert_eq!(r.status, "ok", "read {n}: {:?}", r.error);
+        let rows = duckdb(&l.bin, &format!("SELECT CAST(ID AS BIGINT) AS id, NOTE AS note FROM '{}'", q(&out)));
+        assert_eq!(ids_and_notes(&rows), vec![(n, format!("row {n}"))], "read {n}");
+    }
 }
 
 /// An Oracle history target keeps every change through a reload: the fresh

@@ -2459,8 +2459,35 @@ impl DuckdbEngine {
 
     /// Oracle source behind the `oracle` Cargo feature. Same gating
     /// model as the sink.
+    ///
+    /// Oracle refuses a read-only read begun in the second a table it reads
+    /// was given DDL, a TRUNCATE say, as it cannot tell which came first
+    /// (ORA-01466). Nothing is read by then, so the read is begun again a
+    /// moment later, when it can tell.
     #[cfg(feature = "oracle")]
     pub(crate) fn run_oracle_source(
+        &self,
+        db: &Path,
+        spec: &OracleSourceSpec,
+        direct: Option<&DirectSinkTarget>,
+    ) -> Result<String, EngineError> {
+        let mut tries = 0;
+        loop {
+            match self.read_oracle_source(db, spec, direct) {
+                Err(EngineError::Query(e))
+                    if tries < 3 && e.starts_with("oracle query:") && e.contains("ORA-01466") =>
+                {
+                    tries += 1;
+                    eprintln!("[duckle:oracle] [{}] the table was changed this second; reading again", spec.node_id);
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                }
+                r => return r,
+            }
+        }
+    }
+
+    #[cfg(feature = "oracle")]
+    fn read_oracle_source(
         &self,
         db: &Path,
         spec: &OracleSourceSpec,
