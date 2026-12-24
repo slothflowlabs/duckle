@@ -621,6 +621,50 @@ fn a_truncate_empties_the_target_and_a_dropped_column_stops_the_task() {
     assert!(rep.errors().iter().any(|e| e.contains("AMOUNT") && e.contains("reset")), "{rep:?}");
 }
 
+/// An Oracle target, whose sink adds a copy's rows to the table there: a
+/// reload leaves one copy rather than a second beside the first, and a
+/// truncate with no row after it empties the table, as does a reload of a
+/// table the source has emptied.
+#[test]
+fn an_oracle_target_keeps_one_copy_through_reloads_and_truncates() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let (u, dst) = ("RT_INTO", "RT_INTO_DST");
+    l.user(u, &["CREATE TABLE orders (id NUMBER(10) PRIMARY KEY, note VARCHAR2(40))", "INSERT INTO orders VALUES (1, 'one')", "INSERT INTO orders VALUES (2, 'two')"], &["orders"]);
+    l.user(dst, &[], &[]);
+    let ws = tempfile::tempdir().unwrap();
+    let targets = json!([{ "name": "ora", "componentId": "snk.oracle", "properties": l.props(dst) }]);
+    l.task(ws.path(), u, json!({ "name": "rt-into", "source": { "tables": ["RT_INTO.ORDERS"] }, "targets": targets }));
+    let mut r = l.replicator(ws.path(), "rt-into");
+    settle(&mut r);
+    let held = || -> Vec<(i64, String)> {
+        let c = l.login(dst);
+        c.query_as::<(i64, String)>("SELECT id, note FROM orders ORDER BY id", &[]).unwrap().map(|r| r.unwrap()).collect()
+    };
+    assert_eq!(held(), vec![(1, "one".to_string()), (2, "two".to_string())], "the first copy");
+
+    // Changes land by key.
+    l.as_user(u, &["INSERT INTO orders VALUES (3, 'three')", "UPDATE orders SET note = 'uno' WHERE id = 1", "DELETE FROM orders WHERE id = 2"]);
+    settle(&mut r);
+    let now = vec![(1, "uno".to_string()), (3, "three".to_string())];
+    assert_eq!(held(), now, "the changes");
+
+    // A row the source never had, then a reload.
+    l.as_user(dst, &["INSERT INTO orders VALUES (9, 'stale')"]);
+    replication::request_reload(ws.path(), "rt-into", "RT_INTO.ORDERS", None, "test").unwrap();
+    settle(&mut r);
+    assert_eq!(held(), now, "a reload, once");
+
+    l.as_user(u, &["TRUNCATE TABLE orders"]);
+    settle(&mut r);
+    assert_eq!(held(), Vec::<(i64, String)>::new(), "a truncate with no row after it");
+
+    l.as_user(dst, &["INSERT INTO orders VALUES (9, 'stale')"]);
+    replication::request_reload(ws.path(), "rt-into", "RT_INTO.ORDERS", None, "test").unwrap();
+    settle(&mut r);
+    assert_eq!(held(), Vec::<(i64, String)>::new(), "a reload of an empty table");
+}
+
 /// A column added at the source comes with the rows written after it: a
 /// target other than PostgreSQL is told to add it, and carries on by itself
 /// once it has, the rows written before reading it as NULL.

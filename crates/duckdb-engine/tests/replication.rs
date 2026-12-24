@@ -762,6 +762,53 @@ fn a_copy_into_the_targets_own_table_replaces_its_rows_by_name() {
     }
 }
 
+/// A target whose sink adds a copy's rows to the table there, as SQL Server's
+/// does with `bulk` off, is emptied by the copy first: a reload leaves one
+/// copy rather than a second beside the first, and a reload of a table the
+/// source has emptied leaves none.
+#[test]
+fn a_reload_into_a_sink_that_adds_rows_leaves_one_copy() {
+    let l = live_or_skip!();
+    let Some(ms) = mssql_props() else {
+        eprintln!("skipping: set DUCKLE_MSSQL_HOST to run");
+        return;
+    };
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-adds", &["public.rp_adds"]);
+    l.exec(&["CREATE TABLE public.rp_adds(id int PRIMARY KEY, note text)", "INSERT INTO public.rp_adds VALUES (1, 'one'), (2, 'two')"]);
+    mssql_exec(&ms, "DROP TABLE IF EXISTS dbo.rp_adds");
+    let mut props = ms.clone();
+    props["bulk"] = json!(false);
+    let ws = tempfile::tempdir().unwrap();
+    let target = json!({ "name": "ms", "componentId": "snk.sqlserver", "schema": "dbo", "properties": props });
+    l.task(ws.path(), json!({ "name": "rp-adds", "source": { "tables": ["public.rp_adds"] }, "targets": [target] }));
+    let mut r = l.replicator(ws.path(), "rp-adds");
+    settle(&mut r);
+    // SQL Server's reader types a result from its rows, so an empty table is
+    // read with a row of no id that is then left out.
+    let held = || {
+        let rows = mssql_rows(&l, &ms, "SELECT id, note FROM dbo.rp_adds UNION ALL SELECT -1, NULL ORDER BY id");
+        ids_and_notes(&rows.into_iter().filter(|r| r["id"] != json!(-1)).collect::<Vec<_>>())
+    };
+    let both = vec![(1, "one".to_string()), (2, "two".to_string())];
+    assert_eq!(held(), both, "the first copy");
+
+    // A row the source never had, then a reload.
+    mssql_exec(&ms, "INSERT INTO dbo.rp_adds VALUES (9, 'stale')");
+    replication::request_reload(ws.path(), "rp-adds", "public.rp_adds", None, "test").unwrap();
+    settle(&mut r);
+    assert_eq!(held(), both, "a reload, once");
+
+    // The source empties the table, the target is given a row of its own
+    // again, and a reload of the empty table takes it away.
+    l.exec(&["DELETE FROM public.rp_adds"]);
+    settle(&mut r);
+    mssql_exec(&ms, "INSERT INTO dbo.rp_adds VALUES (9, 'stale')");
+    replication::request_reload(ws.path(), "rp-adds", "public.rp_adds", None, "test").unwrap();
+    settle(&mut r);
+    assert_eq!(held(), Vec::<(i64, String)>::new(), "a reload of an empty table");
+}
+
 /// A PostgreSQL or MySQL target writes each row by a unique key of its table.
 /// A table of its own with none on the key, not copied or copied into by a
 /// truncate, is told to add one before anything is written to it: PostgreSQL

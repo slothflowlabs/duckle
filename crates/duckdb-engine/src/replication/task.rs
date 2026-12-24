@@ -230,6 +230,19 @@ pub(crate) fn reads_back(component: &str) -> bool {
     SOFT_DELETE_TARGETS.contains(&component)
 }
 
+/// Whether a target's sink replaces the table when it writes a copy in
+/// "overwrite" mode: drops it and makes it again from the rows, which leaves
+/// a copy of no rows empty. The others add the rows to a table already there.
+pub(crate) fn replaces(target: &TargetSpec) -> bool {
+    match target.component_id.as_str() {
+        "snk.postgres" | "snk.mysql" | "snk.duckdb" | "snk.sqlite" => true,
+        // Through the mssql extension, as by default; with bulk off, the
+        // driver it writes with instead adds the rows.
+        "snk.sqlserver" => target.properties.get("bulk").and_then(JsonValue::as_bool).unwrap_or(true),
+        _ => false,
+    }
+}
+
 pub const SOURCES: &[&str] = &["src.postgres", "src.mysql", "src.sqlserver", "src.oracle"];
 
 pub(crate) fn target_kind(component: &str) -> Option<&'static TargetKind> {

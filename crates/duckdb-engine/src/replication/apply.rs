@@ -5,7 +5,7 @@
 
 use super::pg::META;
 use super::store::{batch_dir, Manifest};
-use super::task::{reads_back, target_kind, target_table, Mode, TableName, Task, TargetSpec};
+use super::task::{reads_back, replaces, target_kind, target_table, Mode, TableName, Task, TargetSpec};
 use crate::PipelineDoc;
 use serde_json::{json, Map, Value as JsonValue};
 use std::path::Path;
@@ -97,13 +97,20 @@ pub(crate) fn load_doc(
     match over {
         Some(key) => by_key(&mut sink, key, target.soft_delete),
         None => {
-            sink.insert(
-                "mode".into(),
-                json!(match target.initial_load {
-                    super::task::InitialLoad::Truncate => "truncate",
-                    _ => "overwrite",
-                }),
-            );
+            // A sink that adds a copy's rows to the table there has it emptied
+            // first, even for a copy of no rows: a copy never leaves an older one
+            // beside it, or rows the source no longer has. A history target
+            // keeps what it holds.
+            let empties = target.mode == Mode::Mirror && !replaces(target);
+            let mode = match target.initial_load {
+                super::task::InitialLoad::Truncate => "truncate",
+                _ if empties => "truncate",
+                _ => "overwrite",
+            };
+            sink.insert("mode".into(), json!(mode));
+            if empties {
+                sink.insert("truncateWhenEmpty".into(), json!(true));
+            }
         }
     }
     let into_sink = if target.mode == Mode::History {
@@ -473,9 +480,11 @@ pub(crate) fn apply_doc(
                 }
                 let mut p = sink_props(target, &t.table);
                 // A truncated table was emptied row by row before this, where
-                // the target can be read back; elsewhere its sink replaces it.
+                // the target can be read back; elsewhere its sink replaces it,
+                // with the rows after the truncate or with none.
                 if t.truncated && !reads_back(&target.component_id) {
                     p.insert("mode".into(), json!("truncate"));
+                    p.insert("truncateWhenEmpty".into(), json!(true));
                     (format!("SELECT * EXCLUDE (_duckle_op) FROM ({})", mirror_sql(t, false)), p)
                 } else {
                     by_key(&mut p, &t.key, target.soft_delete);
@@ -847,6 +856,43 @@ mod tests {
         let p = props(&hard, "dst");
         assert_eq!((p["mode"].as_str(), p.get("softDeleteColumns")), (Some("upsert"), None));
         assert!(props(&hard, "keyed")["sql"].as_str().unwrap().contains("'upsert' AS _duckle_op"));
+    }
+
+    /// A copy into a target whose sink adds its rows to the table there would
+    /// leave what that table held beside the copy: such a target is emptied
+    /// first, even by a copy, or a truncate, with no rows after it.
+    #[test]
+    fn a_copy_into_a_sink_that_adds_its_rows_empties_the_table_first() {
+        let props = |d: &PipelineDoc, id: &str| d.nodes.iter().find(|n| n.id == id).unwrap().data.properties.clone().unwrap();
+        let task: Task = serde_json::from_value(json!({
+            "name": "t1",
+            "source": {"componentId": "src.postgres", "properties": {}, "tables": ["public.orders"]},
+            "targets": []
+        }))
+        .unwrap();
+        let orders = TableName { schema: "public".into(), table: "orders".into() };
+        let cols = vec![("id".to_string(), "integer".to_string())];
+        let copy = |t: &TargetSpec| {
+            let p = props(&load_doc(&task, t, &orders, &cols, None).unwrap(), "dst");
+            (p["mode"].as_str().map(str::to_string), p.get("truncateWhenEmpty").cloned())
+        };
+        let mut driver = target("snk.sqlserver", None);
+        driver.properties.insert("bulk".into(), json!(false));
+        for t in [target("snk.oracle", None), target("snk.snowflake", None), target("snk.databricks", None), driver] {
+            assert_eq!(copy(&t), (Some("truncate".into()), Some(json!(true))), "{}", t.component_id);
+        }
+        // Those that make the table again from the rows keep doing so.
+        for c in ["snk.postgres", "snk.mysql", "snk.sqlserver", "snk.duckdb", "snk.sqlite"] {
+            assert_eq!(copy(&target(c, None)), (Some("overwrite".into()), None), "{c}");
+        }
+        // A history target keeps every row it holds.
+        let mut history = target("snk.oracle", None);
+        history.mode = Mode::History;
+        assert_eq!(copy(&history), (Some("overwrite".into()), None));
+        // A truncate at the source reaches such a target with no row after it too.
+        let (d, sinks) = apply_doc(&target("snk.oracle", None), &[batches(vec!["x.parquet".into()], true)]).unwrap();
+        let p = props(&d, &sinks[0].0);
+        assert_eq!((p["mode"].as_str(), p["truncateWhenEmpty"].as_bool()), (Some("truncate"), Some(true)));
     }
 
     #[test]

@@ -2455,7 +2455,11 @@ change as a row of its own, with `_duckle_op`, `_duckle_lsn`, `_duckle_xid` and
 `_duckle_commit_ts`, and deletes nothing; `ORDER BY _duckle_batch, _duckle_seq`
 reads it in commit order, the first copy being batch 0. `initialLoad` is
 `overwrite` (the default), `truncate` to keep the target's own table
-definition, or `none` when the target already holds the rows. A PostgreSQL or
+definition, or `none` when the target already holds the rows. An Oracle,
+Snowflake or Databricks target, or a SQL Server one with `bulk` off, keeps its
+table definition either way: a copy into it empties the table and loads it, so
+a reload never leaves a second copy, and a copy of an empty table leaves it
+empty, as does a truncate with no row after it. A PostgreSQL or
 MySQL target writes each row by its key, so a table of its own (`truncate` or
 `none`) needs a primary key or a unique index on exactly the key, and the
 target says so until it has one.
@@ -2640,10 +2644,11 @@ Cloud Storage and Azure go through the same client but have not yet been run
 against the real services.
 
 **Sources and targets.** PostgreSQL, MySQL, SQL Server and Oracle sources, and
-PostgreSQL, MySQL, SQL Server, DuckDB and SQLite targets, each run against a
-real database by the test suite, and each counted by `compare`. Oracle,
-Snowflake and Databricks targets go through the same sinks but have not yet been run
-against a live server, and `compare` cannot count them yet.
+PostgreSQL, MySQL, SQL Server, Oracle, DuckDB and SQLite targets, each run
+against a real database by the test suite. `compare` counts every target but
+Oracle, Snowflake and Databricks. Snowflake and Databricks targets go through
+the same sinks, tested against stand-ins for their APIs, and have not yet been
+run against the real services.
 
 **Who may do what.** Under `duckle serve`, a viewer sees tasks; an operator
 starts, stops, checks, compares, verifies, repairs and copies a table again;
