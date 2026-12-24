@@ -85,24 +85,37 @@ fn doc(nodes: Vec<JsonValue>, edges: Vec<JsonValue>) -> Result<PipelineDoc, Stri
 /// `columns` are the ones replication keeps. `over`: the copy is written by
 /// this key over the rows the target holds, which a step before removed:
 /// marked deleted where the target keeps deleted rows, so they stay.
+/// `after`: a copy into a history target that holds the table, which keeps
+/// every row it holds, as the batch after every one stored before the copy,
+/// and what names the copy. It is added ahead of that batch's changes, under
+/// ids of its own.
 pub(crate) fn load_doc(
     task: &Task,
     target: &TargetSpec,
     table: &TableName,
     columns: &[(String, String)],
     over: Option<&[String]>,
+    after: Option<(u64, &str)>,
 ) -> Result<PipelineDoc, String> {
     let (mut nodes, mut edges, upstream) = source_part(task, table, columns);
     let mut sink = sink_props(target, table);
-    match over {
-        Some(key) => by_key(&mut sink, key, target.soft_delete),
-        None => {
+    match (over, after) {
+        (Some(key), _) => by_key(&mut sink, key, target.soft_delete),
+        // Added to the history it holds by change id, as every batch is.
+        (None, Some(_)) => {
+            sink.insert("mode".into(), json!("upsert"));
+            sink.insert("conflictColumns".into(), json!([CHANGE_ID]));
+            sink.remove("validateBeforeInsert");
+        }
+        (None, None) => {
             // A sink that adds a copy's rows to the table there has it emptied
             // first, even for a copy of no rows: a copy never leaves an older one
-            // beside it, or rows the source no longer has. A history target
-            // keeps what it holds.
+            // beside it, or rows the source no longer has.
             let empties = target.mode == Mode::Mirror && !replaces(target);
             let mode = match target.initial_load {
+                // A history target's first copy makes its table, as does one
+                // into a target that started from the changes and holds none.
+                _ if target.mode == Mode::History => "overwrite",
                 super::task::InitialLoad::Overwrite if !empties => "overwrite",
                 // Into the target's own table: `truncate`, or a reload where
                 // the target held the rows when it started.
@@ -115,11 +128,21 @@ pub(crate) fn load_doc(
         }
     }
     let into_sink = if target.mode == Mode::History {
+        // A first copy is batch 0, numbered from 1. One added after a history
+        // is seq 0 of the batch after it, ahead of that batch's changes, which
+        // count from 1, its ids from what names it: digits only, into the SQL.
+        let (batch, seq, ids) = match after {
+            Some((batch, asked)) => {
+                let asked: String = asked.chars().filter(char::is_ascii_digit).collect();
+                (batch, "0".to_string(), format!("snapshot-{asked}-"))
+            }
+            None => (0, "row_number() OVER ()".to_string(), "snapshot-".to_string()),
+        };
         let sql = format!(
             "SELECT *, 'snapshot' AS _duckle_op, CAST(NULL AS VARCHAR) AS _duckle_lsn, \
              CAST(NULL AS BIGINT) AS _duckle_xid, CAST(NULL AS TIMESTAMPTZ) AS _duckle_commit_ts, \
-             CAST(0 AS BIGINT) AS _duckle_batch, CAST(row_number() OVER () AS BIGINT) AS _duckle_seq, \
-             'snapshot-' || CAST(row_number() OVER () AS VARCHAR) AS {CHANGE_ID} FROM \"{upstream}\""
+             CAST({batch} AS BIGINT) AS _duckle_batch, CAST({seq} AS BIGINT) AS _duckle_seq, \
+             '{ids}' || CAST(row_number() OVER () AS VARCHAR) AS {CHANGE_ID} FROM \"{upstream}\""
         );
         let mut p = Map::new();
         p.insert("sql".into(), json!(sql));
@@ -850,18 +873,18 @@ mod tests {
         .unwrap();
         let orders = TableName { schema: "public".into(), table: "orders".into() };
         let cols = vec![("id".to_string(), "integer".to_string())];
-        let first = load_doc(&task, &soft, &orders, &cols, None).unwrap();
+        let first = load_doc(&task, &soft, &orders, &cols, None, None).unwrap();
         assert_eq!(props(&first, "dst")["mode"], json!("overwrite"));
         let live = props(&first, "live")["sql"].as_str().unwrap().to_string();
         assert!(live.contains(&format!("false AS {}", q(DELETED))) && !live.contains("_duckle_op"), "{live}");
-        let over = load_doc(&task, &soft, &orders, &cols, Some(&["id".to_string()])).unwrap();
+        let over = load_doc(&task, &soft, &orders, &cols, Some(&["id".to_string()]), None).unwrap();
         let p = props(&over, "dst");
         assert_eq!((p["mode"].as_str(), p["softDeleteColumns"].clone()), (Some("upsert"), json!([DELETED, DELETED_AT])));
         assert!(props(&over, "live")["sql"].as_str().unwrap().contains("'upsert' AS _duckle_op"));
-        assert!(load_doc(&task, &target("snk.postgres", None), &orders, &cols, None).unwrap().nodes.iter().all(|n| n.id != "live"));
+        assert!(load_doc(&task, &target("snk.postgres", None), &orders, &cols, None, None).unwrap().nodes.iter().all(|n| n.id != "live"));
         // Any other target copied over the rows it holds is written by key too,
         // every row one to write.
-        let hard = load_doc(&task, &target("snk.postgres", None), &orders, &cols, Some(&["id".to_string()])).unwrap();
+        let hard = load_doc(&task, &target("snk.postgres", None), &orders, &cols, Some(&["id".to_string()]), None).unwrap();
         let p = props(&hard, "dst");
         assert_eq!((p["mode"].as_str(), p.get("softDeleteColumns")), (Some("upsert"), None));
         assert!(props(&hard, "keyed")["sql"].as_str().unwrap().contains("'upsert' AS _duckle_op"));
@@ -882,7 +905,7 @@ mod tests {
         let orders = TableName { schema: "public".into(), table: "orders".into() };
         let cols = vec![("id".to_string(), "integer".to_string())];
         let copy = |t: &TargetSpec| {
-            let p = props(&load_doc(&task, t, &orders, &cols, None).unwrap(), "dst");
+            let p = props(&load_doc(&task, t, &orders, &cols, None, None).unwrap(), "dst");
             (p["mode"].as_str().map(str::to_string), p.get("truncateWhenEmpty").cloned())
         };
         let mut driver = target("snk.sqlserver", None);
@@ -921,8 +944,64 @@ mod tests {
         for (component, flag) in [("snk.postgres", None), ("snk.oracle", Some(json!(true)))] {
             let mut held = target(component, None);
             held.initial_load = super::super::task::InitialLoad::None;
-            let p = props(&load_doc(&task, &held, &orders, &cols, None).unwrap(), "dst");
+            let p = props(&load_doc(&task, &held, &orders, &cols, None, None).unwrap(), "dst");
             assert_eq!((p["mode"].as_str(), p.get("truncateWhenEmpty").cloned()), (Some("truncate"), flag), "{component}");
+        }
+    }
+
+    /// A reload into a history target keeps every row it holds: the fresh copy
+    /// is added by change id, as a batch is, as seq 0 of the batch it is given,
+    /// so it reads after the history and ahead of that batch's changes, which
+    /// count from 1. Its ids are its own, from when the reload was asked, so
+    /// neither an earlier copy nor a change is written over, and a copy tried
+    /// again writes the same rows. Where there is no history to keep, the copy
+    /// is a first one: batch 0 numbered from 1, the table made from the rows,
+    /// on a target that started from the changes too.
+    #[test]
+    fn a_reload_into_a_history_target_adds_its_copy_after_the_history() {
+        let Some(bin) = duckdb() else { return eprintln!("skipping: DUCKLE_DUCKDB_BIN") };
+        let props = |d: &PipelineDoc, id: &str| d.nodes.iter().find(|n| n.id == id).unwrap().data.properties.clone().unwrap();
+        let task: Task = serde_json::from_value(json!({
+            "name": "t1",
+            "source": {"componentId": "src.postgres", "properties": {}, "tables": ["public.orders"]},
+            "targets": []
+        }))
+        .unwrap();
+        let orders = TableName { schema: "public".into(), table: "orders".into() };
+        let cols = vec![("id".to_string(), "integer".to_string())];
+        // What a copy writes, read from a stand-in for the source table.
+        let written = |d: &PipelineDoc| {
+            let from = &d.edges.iter().find(|e| e.target == "mark").unwrap().source;
+            let sql = props(d, "mark")["sql"].as_str().unwrap().to_string();
+            let mut got = rows(
+                &bin,
+                &format!(
+                    "CREATE TABLE \"{from}\" AS SELECT * FROM (VALUES (1), (2)) v(id); \
+                     SELECT _duckle_op, _duckle_batch, _duckle_seq, {CHANGE_ID} FROM ({sql})"
+                ),
+            );
+            got.sort();
+            got
+        };
+        for component in ["snk.postgres", "snk.duckdb", "snk.oracle", "snk.snowflake", "snk.databricks"] {
+            let mut history = target(component, None);
+            history.mode = Mode::History;
+            history.properties.insert("validateBeforeInsert".into(), json!(true));
+            let added = load_doc(&task, &history, &orders, &cols, None, Some((13, "2026-12-24T12:15:30.123Z"))).unwrap();
+            let p = props(&added, "dst");
+            assert_eq!((p["mode"].as_str(), p["conflictColumns"].clone()), (Some("upsert"), json!([CHANGE_ID])), "{component}");
+            assert!(p.get("validateBeforeInsert").is_none() && p.get("truncateWhenEmpty").is_none(), "{component}: {p:?}");
+            assert_eq!(
+                written(&added),
+                vec!["snapshot|13|0|snapshot-20261224121530123-1", "snapshot|13|0|snapshot-20261224121530123-2"],
+                "{component}"
+            );
+            for start in [super::super::task::InitialLoad::Overwrite, super::super::task::InitialLoad::None] {
+                history.initial_load = start;
+                let first = load_doc(&task, &history, &orders, &cols, None, None).unwrap();
+                assert_eq!(props(&first, "dst")["mode"], json!("overwrite"), "{component} {start:?}");
+                assert_eq!(written(&first), vec!["snapshot|0|1|snapshot-1", "snapshot|0|2|snapshot-2"], "{component} {start:?}");
+            }
         }
     }
 

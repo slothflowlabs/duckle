@@ -2453,7 +2453,12 @@ insert or update lands by primary key, a delete removes the row, a key change
 moves it, and a truncate empties the table. A *history* target keeps every
 change as a row of its own, with `_duckle_op`, `_duckle_lsn`, `_duckle_xid` and
 `_duckle_commit_ts`, and deletes nothing; `ORDER BY _duckle_batch, _duckle_seq`
-reads it in commit order, the first copy being batch 0. `initialLoad` is
+reads it in commit order, the first copy being batch 0. A reload, or a table
+taken out of the definition and added back, keeps that history and adds a
+fresh copy after it, as `_duckle_seq` 0 of the batch after every one stored
+before the copy, ahead of that batch's changes; two copies with no change
+between them share that place, and `_duckle_change_id` puts the later one
+last. `initialLoad` is
 `overwrite` (the default), `truncate` to keep the target's own table
 definition, or `none` when the target already holds the rows. An Oracle,
 Snowflake or Databricks target, or a SQL Server one with `bulk` off, keeps its
@@ -2488,8 +2493,8 @@ up on what is already stored. Applied batches are kept for `retainHours` (24).
 A target added later starts from a copy of every table, so it needs none of
 the batches already pruned; one with `initialLoad` `none` copies nothing and is
 given every batch still kept. A reload copies a table into such a target all
-the same, into its own table as `truncate` does, except into a history target,
-which keeps every change it holds.
+the same, into its own table as `truncate` does; a history target keeps every
+change it holds, and the copy is added after them.
 
 **Verify and repair, row by row.** `verify` reads each table at the source as
 its first copy does, and the target's copy through DuckDB, joins the two on

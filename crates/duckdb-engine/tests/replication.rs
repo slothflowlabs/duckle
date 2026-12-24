@@ -1079,6 +1079,290 @@ fn a_mysql_history_target_is_keyed_on_its_change_ids() {
     assert_eq!(ops().len(), 2, "a batch applied again adds no row");
 }
 
+/// A reload into a history target keeps every change it holds and adds a
+/// fresh copy after them, on every database, a target that started from the
+/// changes (`initialLoad` `none`) too: the copy reads after every change
+/// stored before it and ahead of those stored after it. A copy tried again
+/// writes the same rows, and a second reload, after a change, keeps the change
+/// and adds a second copy after it. MySQL and SQL Server join when their
+/// servers are given.
+#[test]
+fn a_reload_into_a_history_target_adds_a_fresh_copy_after_the_history() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-hrel", &["public.rp_hrel"]);
+    l.exec(&[
+        "CREATE SCHEMA rp_replica",
+        "CREATE TABLE public.rp_hrel(id int PRIMARY KEY, note text)",
+        "INSERT INTO public.rp_hrel VALUES (1, 'a'), (2, 'b')",
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    let duck = ws.path().join("hist.duckdb").to_string_lossy().replace('\\', "/");
+    let lite = ws.path().join("hist.sqlite").to_string_lossy().replace('\\', "/");
+    // A history of its own, which a target that started from the changes adds to.
+    let kept = ws.path().join("kept.duckdb").to_string_lossy().replace('\\', "/");
+    duckdb(
+        &l.bin,
+        &format!(
+            "ATTACH '{}' AS h; CREATE TABLE h.rp_hrel(id INTEGER, note VARCHAR, _duckle_op VARCHAR, _duckle_lsn VARCHAR, \
+             _duckle_xid BIGINT, _duckle_commit_ts TIMESTAMPTZ, _duckle_batch BIGINT, _duckle_seq BIGINT, \
+             _duckle_change_id VARCHAR PRIMARY KEY); \
+             INSERT INTO h.rp_hrel VALUES (1, 'a', 'insert', NULL, NULL, NULL, 0, 1, 'kept-1'), \
+             (2, 'b', 'insert', NULL, NULL, NULL, 0, 2, 'kept-2'); SELECT 1 AS made",
+            q(&kept)
+        ),
+    );
+    let mut targets = vec![
+        json!({ "name": "pg", "componentId": "snk.postgres", "schema": "rp_replica", "mode": "history", "properties": l.props.clone() }),
+        json!({ "name": "duck", "componentId": "snk.duckdb", "mode": "history", "properties": { "database": duck } }),
+        json!({ "name": "lite", "componentId": "snk.sqlite", "mode": "history", "properties": { "database": lite } }),
+        json!({ "name": "kept", "componentId": "snk.duckdb", "mode": "history", "initialLoad": "none", "properties": { "database": kept } }),
+    ];
+    let mysql = mysql_props();
+    if let Some(my) = &mysql {
+        mysql_exec(&l.bin, my, "DROP TABLE IF EXISTS rp_hrel");
+        let schema = my["database"].as_str().unwrap_or("duckle").to_string();
+        targets.push(json!({ "name": "my", "componentId": "snk.mysql", "schema": schema, "mode": "history", "properties": my.clone() }));
+    }
+    let mssql = mssql_props();
+    if let Some(ms) = &mssql {
+        mssql_exec(ms, "DROP TABLE IF EXISTS dbo.rp_hrel");
+        targets.push(json!({ "name": "ms", "componentId": "snk.sqlserver", "schema": "dbo", "mode": "history", "properties": ms.clone() }));
+    }
+    l.task(ws.path(), json!({ "name": "rp-hrel", "source": { "tables": ["public.rp_hrel"] }, "targets": targets }));
+    let mut r = l.replicator(ws.path(), "rp-hrel");
+    settle(&mut r);
+    l.exec(&[
+        "UPDATE public.rp_hrel SET note = 'a2' WHERE id = 1",
+        "INSERT INTO public.rp_hrel VALUES (3, 'c')",
+        "DELETE FROM public.rp_hrel WHERE id = 2",
+    ]);
+    settle(&mut r);
+
+    // Each row as (copy, op, id, note), in the order the README gives: `copy`
+    // names, by its change ids, the copy a snapshot row is from.
+    let read = |name: &str| -> Vec<(String, String, i64, String)> {
+        let sql = |table: &str| {
+            format!(
+                "SELECT _duckle_op AS op, id, note, _duckle_change_id AS cid FROM {table} \
+                 ORDER BY _duckle_batch, _duckle_seq, _duckle_change_id"
+            )
+        };
+        let rows = match name {
+            "pg" => l.rows(&sql("rp_replica.rp_hrel")),
+            "duck" | "kept" => {
+                let file = if name == "duck" { &duck } else { &kept };
+                duckdb(&l.bin, &format!("ATTACH '{}' AS d (READ_ONLY); USE d; {}", q(file), sql("rp_hrel")))
+            }
+            "lite" => duckdb(&l.bin, &format!("LOAD sqlite; ATTACH '{}' AS s (TYPE sqlite, READ_ONLY); USE s; {}", q(&lite), sql("rp_hrel"))),
+            "my" => mysql_rows(&l.bin, mysql.as_ref().unwrap(), &sql("rp_hrel")),
+            _ => mssql_rows(&l, mssql.as_ref().unwrap(), &sql("dbo.rp_hrel")),
+        };
+        rows.iter()
+            .map(|r| {
+                let op = r["op"].as_str().unwrap_or("?").to_string();
+                let cid = r["cid"].as_str().map(str::to_string).unwrap_or_else(|| r["cid"].to_string());
+                let copy = if op == "snapshot" { cid.rsplit_once('-').map_or(String::new(), |(c, _)| c.to_string()) } else { String::new() };
+                // What a delete carries besides its key is the source's to say.
+                let note = if op == "delete" { "-".to_string() } else { r["note"].as_str().unwrap_or("NULL").to_string() };
+                (copy, op, r["id"].as_i64().unwrap_or(-1), note)
+            })
+            .collect()
+    };
+    // The history as (op, id, note): the rows of one copy, which have no order
+    // of their own, by id.
+    let history = |name: &str| -> Vec<(String, i64, String)> {
+        let mut rows = read(name);
+        let mut i = 0;
+        while i < rows.len() {
+            let end = if rows[i].0.is_empty() { i + 1 } else { (i..rows.len()).find(|&j| rows[j].0 != rows[i].0).unwrap_or(rows.len()) };
+            rows[i..end].sort_by_key(|r| r.2);
+            i = end;
+        }
+        rows.into_iter().map(|(_, op, id, note)| (op, id, note)).collect()
+    };
+    let row = |op: &str, id: i64, note: &str| (op.to_string(), id, note.to_string());
+    let start = |name: &str| {
+        let op = if name == "kept" { "insert" } else { "snapshot" };
+        vec![row(op, 1, "a"), row(op, 2, "b")]
+    };
+    let changes = vec![row("update", 1, "a2"), row("insert", 3, "c"), row("delete", 2, "-")];
+    let copy = vec![row("snapshot", 1, "a2"), row("snapshot", 3, "c")];
+    let names: Vec<String> = r.task().targets.iter().map(|t| t.name.clone()).collect();
+    for n in &names {
+        assert_eq!(history(n), [start(n), changes.clone()].concat(), "{n}: the changes");
+    }
+
+    replication::request_reload(ws.path(), "rp-hrel", "public.rp_hrel", None, "test").unwrap();
+    settle(&mut r);
+    let once = |n: &str| [start(n), changes.clone(), copy.clone()].concat();
+    for n in &names {
+        assert_eq!(history(n), once(n), "{n}: a reload");
+    }
+
+    // The copy tried again, as after a stop before it was recorded: under the
+    // same ids, so the same rows.
+    for n in &names {
+        let made = read(n).into_iter().map(|r| r.0).find(|c| c.len() > "snapshot".len()).expect("the reload's copy");
+        let mut st = state::read_target(ws.path(), "rp-hrel", n);
+        let p = st.tables.get_mut("public.rp_hrel").unwrap();
+        p.phase = state::TablePhase::Pending;
+        p.reload_at = Some(made["snapshot-".len()..].to_string());
+        state::write_target(ws.path(), "rp-hrel", n, &st).unwrap();
+    }
+    settle(&mut r);
+    for n in &names {
+        assert_eq!(history(n), once(n), "{n}: the copy tried again");
+    }
+
+    // A second reload, after a change it holds: the change is kept, and the
+    // second copy added after it.
+    l.exec(&["INSERT INTO public.rp_hrel VALUES (4, 'd')"]);
+    replication::request_reload(ws.path(), "rp-hrel", "public.rp_hrel", None, "test").unwrap();
+    settle(&mut r);
+    for n in &names {
+        let again = [once(n), vec![row("insert", 4, "d")], copy.clone(), vec![row("snapshot", 4, "d")]].concat();
+        assert_eq!(history(n), again, "{n}: a second reload");
+    }
+
+    // A third reload, with nothing changed since the second: the two copies
+    // share a place, and their ids, from when each was asked, put the later
+    // one last, each copy's rows together.
+    replication::request_reload(ws.path(), "rp-hrel", "public.rp_hrel", None, "test").unwrap();
+    settle(&mut r);
+    let second = vec![row("snapshot", 1, "a2"), row("snapshot", 3, "c"), row("snapshot", 4, "d")];
+    for n in &names {
+        let thrice = [once(n), vec![row("insert", 4, "d")], second.clone(), second.clone()].concat();
+        assert_eq!(history(n), thrice, "{n}: a third reload");
+        let mut copies: Vec<String> = read(n).into_iter().map(|r| r.0).filter(|c| !c.is_empty()).collect();
+        copies.dedup();
+        let made = if n == "kept" { 3 } else { 4 };
+        assert!(copies.len() == made && copies.windows(2).all(|w| w[0] < w[1]), "{n}: copies in the order asked: {copies:?}");
+    }
+    let places = l.rows("SELECT DISTINCT _duckle_batch AS b FROM rp_replica.rp_hrel WHERE _duckle_seq = 0");
+    assert_eq!(places.len(), 2, "the first reload's copy, then the second's and third's in one place: {places:?}");
+
+    // A reload into a target that holds no table has no history to keep: a
+    // first copy, which holds the change made before it, keyed for the
+    // changes after it, which each land once.
+    l.exec(&["DROP TABLE rp_replica.rp_hrel"]);
+    for file in [&duck, &kept] {
+        duckdb(&l.bin, &format!("ATTACH '{}' AS d; DROP TABLE d.rp_hrel; SELECT 1 AS dropped", q(file)));
+    }
+    duckdb(&l.bin, &format!("LOAD sqlite; ATTACH '{}' AS s (TYPE sqlite); DROP TABLE s.rp_hrel; SELECT 1 AS dropped", q(&lite)));
+    if let Some(my) = &mysql {
+        mysql_exec(&l.bin, my, "DROP TABLE rp_hrel");
+    }
+    if let Some(ms) = &mssql {
+        mssql_exec(ms, "DROP TABLE dbo.rp_hrel");
+    }
+    l.exec(&["UPDATE public.rp_hrel SET note = 'a3' WHERE id = 1"]);
+    replication::request_reload(ws.path(), "rp-hrel", "public.rp_hrel", None, "test").unwrap();
+    settle(&mut r);
+    l.exec(&["INSERT INTO public.rp_hrel VALUES (5, 'e')"]);
+    settle(&mut r);
+    let fresh = vec![row("snapshot", 1, "a3"), row("snapshot", 3, "c"), row("snapshot", 4, "d"), row("insert", 5, "e")];
+    for n in &names {
+        assert_eq!(history(n), fresh, "{n}: a reload into no table");
+        let mut st = state::read_target(ws.path(), "rp-hrel", n);
+        st.applied_seq -= 1;
+        state::write_target(ws.path(), "rp-hrel", n, &st).unwrap();
+    }
+    settle(&mut r);
+    for n in &names {
+        assert_eq!(history(n), fresh, "{n}: a batch applied again adds no row");
+    }
+}
+
+/// A table taken out of the definition and added back is copied again, and a
+/// history target keeps every change it holds: the fresh copy is added after
+/// them, ahead of the changes made after it.
+#[test]
+fn a_table_added_back_keeps_its_history_on_a_history_target() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-hadd", &["public.rp_hadd", "public.rp_hstay"]);
+    l.exec(&[
+        "CREATE SCHEMA rp_replica",
+        "CREATE TABLE public.rp_hadd(id int PRIMARY KEY, note text)",
+        "CREATE TABLE public.rp_hstay(id int PRIMARY KEY)",
+        "INSERT INTO public.rp_hadd VALUES (1, 'a')",
+        "INSERT INTO public.rp_hstay VALUES (1)",
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    let duck = ws.path().join("hadd.duckdb").to_string_lossy().replace('\\', "/");
+    let define = |tables: &[&str]| {
+        let targets = json!([
+            { "name": "pg", "componentId": "snk.postgres", "schema": "rp_replica", "mode": "history", "properties": l.props.clone() },
+            { "name": "duck", "componentId": "snk.duckdb", "mode": "history", "properties": { "database": duck } }
+        ]);
+        l.task(ws.path(), json!({ "name": "rp-hadd", "source": { "tables": tables }, "targets": targets }));
+    };
+    define(&["public.rp_hadd", "public.rp_hstay"]);
+    let mut r = l.replicator(ws.path(), "rp-hadd");
+    settle(&mut r);
+    l.exec(&["UPDATE public.rp_hadd SET note = 'b' WHERE id = 1"]);
+    settle(&mut r);
+    define(&["public.rp_hstay"]);
+    settle(&mut r);
+    l.exec(&["UPDATE public.rp_hadd SET note = 'c' WHERE id = 1"]);
+    settle(&mut r);
+    define(&["public.rp_hadd", "public.rp_hstay"]);
+    settle(&mut r);
+    l.exec(&["UPDATE public.rp_hadd SET note = 'd' WHERE id = 1"]);
+    settle(&mut r);
+    let sql = |table: &str| format!("SELECT _duckle_op AS op, note FROM {table} ORDER BY _duckle_batch, _duckle_seq");
+    let history = |name: &str| -> Vec<(String, String)> {
+        let rows = if name == "pg" {
+            l.rows(&sql("rp_replica.rp_hadd"))
+        } else {
+            duckdb(&l.bin, &format!("ATTACH '{}' AS d (READ_ONLY); {}", q(&duck), sql("d.rp_hadd")))
+        };
+        rows.iter().map(|r| (r["op"].as_str().unwrap_or("?").to_string(), r["note"].as_str().unwrap_or("?").to_string())).collect()
+    };
+    let want: Vec<(String, String)> =
+        [("snapshot", "a"), ("update", "b"), ("snapshot", "c"), ("update", "d")].iter().map(|(o, n)| (o.to_string(), n.to_string())).collect();
+    for n in ["pg", "duck"] {
+        assert_eq!(history(n), want, "{n}");
+    }
+}
+
+/// A column added at the source, then a reload: the copy holds the column, so
+/// a PostgreSQL history target is given it before the copy is added, the rows
+/// before reading NULL there.
+#[test]
+fn a_reload_gives_a_postgres_history_target_a_column_added_at_the_source() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-hcol", &["public.rp_hcol"]);
+    l.exec(&[
+        "CREATE SCHEMA rp_replica",
+        "CREATE TABLE public.rp_hcol(id int PRIMARY KEY, note text)",
+        "INSERT INTO public.rp_hcol VALUES (1, 'a')",
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    l.task(
+        ws.path(),
+        json!({
+            "name": "rp-hcol",
+            "source": { "tables": ["public.rp_hcol"] },
+            "targets": [{ "name": "pg", "componentId": "snk.postgres", "schema": "rp_replica", "mode": "history", "properties": l.props.clone() }]
+        }),
+    );
+    let mut r = l.replicator(ws.path(), "rp-hcol");
+    settle(&mut r);
+    l.exec(&["ALTER TABLE public.rp_hcol ADD COLUMN extra text", "UPDATE public.rp_hcol SET extra = 'x' WHERE id = 1"]);
+    replication::request_reload(ws.path(), "rp-hcol", "public.rp_hcol", None, "test").unwrap();
+    settle(&mut r);
+    let rows = l.rows("SELECT _duckle_op AS op, id, extra FROM rp_replica.rp_hcol ORDER BY _duckle_batch, _duckle_seq");
+    let got: Vec<(String, i64, String)> = rows
+        .iter()
+        .map(|r| (r["op"].as_str().unwrap_or("?").to_string(), r["id"].as_i64().unwrap_or(-1), r["extra"].as_str().unwrap_or("NULL").to_string()))
+        .collect();
+    let row = |op: &str, id: i64, extra: &str| (op.to_string(), id, extra.to_string());
+    assert_eq!(got, vec![row("snapshot", 1, "NULL"), row("update", 1, "x"), row("snapshot", 1, "x")]);
+}
+
 /// Into PostgreSQL (here a second schema of the same server): the copy gets
 /// the source's primary key, so upserts work, and a column added at the
 /// source is added to the target before the rows that carry it.

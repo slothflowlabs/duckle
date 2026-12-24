@@ -665,6 +665,59 @@ fn an_oracle_target_keeps_one_copy_through_reloads_and_truncates() {
     assert_eq!(held(), Vec::<(i64, String)>::new(), "a reload of an empty table");
 }
 
+/// An Oracle history target keeps every change through a reload: the fresh
+/// copy is added after the history under change ids of its own, and the
+/// change after the reload follows it.
+#[test]
+fn an_oracle_history_target_adds_a_fresh_copy_after_its_history() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let (u, dst) = ("RT_HIST", "RT_HIST_DST");
+    l.user(u, &["CREATE TABLE orders (id NUMBER(10) PRIMARY KEY, note VARCHAR2(40))", "INSERT INTO orders VALUES (1, 'one')"], &["orders"]);
+    l.user(dst, &[], &[]);
+    let ws = tempfile::tempdir().unwrap();
+    let targets = json!([{ "name": "ora", "componentId": "snk.oracle", "mode": "history", "properties": l.props(dst) }]);
+    l.task(ws.path(), u, json!({ "name": "rt-hist", "source": { "tables": ["RT_HIST.ORDERS"] }, "targets": targets }));
+    let mut r = l.replicator(ws.path(), "rt-hist");
+    settle(&mut r);
+    l.as_user(u, &["UPDATE orders SET note = 'uno' WHERE id = 1", "INSERT INTO orders VALUES (2, 'two')"]);
+    settle(&mut r);
+    replication::request_reload(ws.path(), "rt-hist", "RT_HIST.ORDERS", None, "test").unwrap();
+    settle(&mut r);
+    l.as_user(u, &["INSERT INTO orders VALUES (3, 'three')"]);
+    settle(&mut r);
+    let c = l.login(dst);
+    let got: Vec<(String, i64, String, String)> = c
+        .query_as::<(String, i64, Option<String>, String)>(
+            "SELECT \"_duckle_op\", id, note, \"_duckle_change_id\" FROM orders \
+             ORDER BY \"_duckle_batch\", \"_duckle_seq\", \"_duckle_change_id\"",
+            &[],
+        )
+        .unwrap()
+        .map(|r| r.unwrap())
+        .map(|(op, id, note, cid)| (op, id, note.unwrap_or_default(), cid))
+        .collect();
+    let ids: std::collections::BTreeSet<&String> = got.iter().map(|r| &r.3).collect();
+    assert_eq!(ids.len(), got.len(), "each row under an id of its own: {got:?}");
+    assert_eq!(got.len(), 6, "{got:?}");
+    let mut ops: Vec<(String, i64, String)> = got.iter().map(|(op, id, note, _)| (op.clone(), *id, note.clone())).collect();
+    // The reload's copy, whose rows have no order of their own.
+    ops[3..5].sort_by_key(|r| r.1);
+    let row = |op: &str, id: i64, note: &str| (op.to_string(), id, note.to_string());
+    assert_eq!(
+        ops,
+        vec![
+            row("snapshot", 1, "one"),
+            row("update", 1, "uno"),
+            row("insert", 2, "two"),
+            row("snapshot", 1, "uno"),
+            row("snapshot", 2, "two"),
+            row("insert", 3, "three"),
+        ],
+        "{got:?}"
+    );
+}
+
 /// A column added at the source comes with the rows written after it: a
 /// target other than PostgreSQL is told to add it, and carries on by itself
 /// once it has, the rows written before reading it as NULL.

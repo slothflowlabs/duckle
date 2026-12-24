@@ -172,10 +172,11 @@ pub struct TableProgress {
     /// source is noticed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub columns: Vec<String>,
-    /// A reload asked for this copy, which a target that held the rows when it
-    /// started (`initialLoad` `none`) is given too.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub reload: bool,
+    /// When a reload asked for this copy, which a target that held the rows
+    /// when it started (`initialLoad` `none`) is given too. A history target
+    /// names the copy it adds by it, so a copy tried again writes the same rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reload_at: Option<String>,
 }
 
 /// What one target has applied.

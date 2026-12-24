@@ -885,21 +885,12 @@ impl Replicator {
                 if r.target.as_deref().is_some_and(|t| t != target.name) {
                     continue;
                 }
-                if target.mode == Mode::History && target.initial_load == InitialLoad::None {
-                    self.event(
-                        "reload",
-                        &format!(
-                            "{} is not copied again to {} (asked by {}): a history target that started from the changes keeps every change",
-                            r.table, target.name, r.requested_by
-                        ),
-                    );
-                    continue;
-                }
                 let mut st = state::read_target(&self.workspace, &self.name, &target.name);
                 let p = st.tables.entry(r.table.clone()).or_default();
                 p.phase = TablePhase::Pending;
                 p.loaded_at = None;
-                p.reload = true;
+                // Asked again before the copy is taken: still the one copy.
+                p.reload_at.get_or_insert_with(now_rfc3339);
                 state::write_target(&self.workspace, &self.name, &target.name, &st)?;
                 queued = true;
             }
@@ -992,8 +983,20 @@ impl Replicator {
     /// Any other target copied into its own table (`initialLoad` `truncate`,
     /// or `none` on a reload) has every row it holds there deleted by key, then
     /// the copy written by key, each column by name, where it can be read back.
-    fn load(&self, target: &TargetSpec, table: &TableName, key: &[String], columns: &[(String, String)]) -> Result<Option<u64>, String> {
-        let over = if target.soft_delete {
+    ///
+    /// A history target keeps every row it holds: a copy into a table it holds
+    /// is added after them (`after`, as load_doc takes it).
+    fn load(
+        &self,
+        target: &TargetSpec,
+        table: &TableName,
+        key: &[String],
+        columns: &[(String, String)],
+        after: Option<(u64, &str)>,
+    ) -> Result<Option<u64>, String> {
+        let over = if target.mode == Mode::History {
+            false
+        } else if target.soft_delete {
             match held_columns(&self.engine, target, table)? {
                 Some(has) if marks_missing(&has).is_empty() => true,
                 // Kept as the target made it, so it needs the marks first.
@@ -1013,7 +1016,7 @@ impl Replicator {
             }
             self.remove_held(target, table, key, "now()")?;
         }
-        let doc = apply::load_doc(&self.task, target, table, columns, over.then_some(key))?;
+        let doc = apply::load_doc(&self.task, target, table, columns, over.then_some(key), after)?;
         let run = format!("replication-{}-{}-load", self.name, target.name);
         let result = self.engine.execute_pipeline_named(&doc, &run);
         if result.status != "ok" {
@@ -1022,7 +1025,12 @@ impl Replicator {
                 result.error.clone().unwrap_or_else(|| format!("the run ended {}", result.status))
             ));
         }
-        if target.initial_load == InitialLoad::Overwrite && !over {
+        // A table made from the rows, which needs the key its upsert matches on.
+        let made = match target.mode {
+            Mode::History => after.is_none(),
+            Mode::Mirror => target.initial_load == InitialLoad::Overwrite && !over,
+        };
+        if made {
             if let Some(sql) = apply::primary_key_sql(target, table, &apply::write_key(target.mode, key)) {
                 self.engine
                     .run(None, &sql, false)
@@ -1053,13 +1061,34 @@ impl Replicator {
             }
         }
 
-        // A target with every table waiting for a copy needs no batch stored
-        // before now: those changes were committed before the copies below
-        // are taken, so the copies hold them. It starts where the store ends,
-        // which is what lets a target added after the oldest batches were
-        // pruned start at all.
-        let all_waiting = st.tables.iter().filter(|(t, _)| wanted.contains(t)).all(|(_, p)| p.phase == TablePhase::Pending);
-        if all_waiting && target.initial_load != InitialLoad::None {
+        // A copy into a history target that holds the table, a reload's or a
+        // table's added back, keeps every row it holds: the copy is added after
+        // them, and after every batch stored before it, none passed over. Where
+        // the target can be read and holds no table, there is nothing to keep:
+        // a first copy. A copy is named by when it was asked, or by the copy
+        // before it, so one tried again writes the same rows.
+        let mut adds = BTreeMap::new();
+        if target.mode == Mode::History {
+            for (t, p) in st.tables.iter().filter(|(_, p)| p.phase == TablePhase::Pending) {
+                let Some(asked) = p.reload_at.clone().or_else(|| p.loaded_at.clone()) else { continue };
+                let name = TableName::parse(t).ok_or_else(|| format!("'{t}' is not a table name"))?;
+                if !task::reads_back(&target.component_id) || held_columns(&self.engine, target, &name)?.is_some() {
+                    adds.insert(t.clone(), asked);
+                }
+            }
+        }
+
+        // A target with every table waiting for a copy of its own needs no
+        // batch stored before now: those changes were committed before the
+        // copies below are taken, so the copies hold them. It starts where the
+        // store ends, which is what lets a target added after the oldest
+        // batches were pruned start at all.
+        let all_waiting = st.tables.iter().filter(|(t, _)| wanted.contains(t)).all(|(t, p)| {
+            p.phase == TablePhase::Pending
+                && !adds.contains_key(t)
+                && (target.initial_load != InitialLoad::None || p.loaded_at.is_some() || p.reload_at.is_some())
+        });
+        if all_waiting {
             st.applied_seq = st.applied_seq.max(self.store_end());
         }
 
@@ -1076,7 +1105,7 @@ impl Replicator {
             let name = TableName::parse(&t).ok_or_else(|| format!("'{t}' is not a table name"))?;
             let shape = self.shapes.get(&name).cloned().unwrap_or_default();
             let p = st.tables.get_mut(&t).expect("listed above");
-            if target.initial_load == InitialLoad::None && p.loaded_at.is_none() && !p.reload {
+            if target.initial_load == InitialLoad::None && p.loaded_at.is_none() && p.reload_at.is_none() {
                 let key = apply::write_key(target.mode, &shape.key);
                 if unique_key_missing(&self.engine, target, &name, &key)? {
                     return Err(needs_unique_key(target, &name, &key));
@@ -1085,15 +1114,22 @@ impl Replicator {
                 p.columns = shape.columns.iter().map(|c| c.0.clone()).collect();
                 continue;
             }
+            // Added after the history, given any column added at the source
+            // first.
+            let after = adds.get(&t).map(|asked| (st.applied_seq.max(self.store_end()) + 1, asked.as_str()));
+            if after.is_some() {
+                let columns: Vec<String> = shape.columns.iter().map(|c| c.0.clone()).collect();
+                self.add_new_columns(target, &name, &columns, &mut st)?;
+            }
             self.beat("loading", Some(format!("copying {t} to {}", target.name)), None);
-            let rows = self.load(target, &name, &shape.key, &shape.columns)?;
+            let rows = self.load(target, &name, &shape.key, &shape.columns, after)?;
             let p = st.tables.get_mut(&t).expect("listed above");
             *p = TableProgress {
                 phase: TablePhase::Ready,
                 loaded_at: Some(now_rfc3339()),
                 loaded_rows: rows,
                 columns: shape.columns.iter().map(|c| c.0.clone()).collect(),
-                reload: false,
+                reload_at: None,
                 ..p.clone()
             };
             state::write_target(ws, &self.name, &target.name, &st)?;
@@ -1132,7 +1168,7 @@ impl Replicator {
             let tables: Vec<&TableName> = ready.iter().map(|b| &b.table).collect();
             let explain = |e: String| self.explain_marks(target, &tables, e);
             for b in &ready {
-                self.add_new_columns(target, b, &mut st).map_err(&explain)?;
+                self.add_new_columns(target, &b.table, &b.columns, &mut st).map_err(&explain)?;
             }
             for b in ready.iter().filter(|b| b.truncated && task::reads_back(&target.component_id)) {
                 let how = if target.soft_delete { "marking" } else { "removing" };
@@ -1185,29 +1221,30 @@ impl Replicator {
         Ok(())
     }
 
-    /// A column added at the source arrives in a batch before the target table
-    /// has it. A PostgreSQL target is given it, typed as the source declares
-    /// it; anywhere else the apply stops and says what to add.
-    fn add_new_columns(&self, target: &TargetSpec, b: &apply::TableBatches, st: &mut state::TargetState) -> Result<(), String> {
-        let table = b.table.to_string();
+    /// A column added at the source arrives in a batch, or in a copy added to a
+    /// history target, before the target table has it. A PostgreSQL target is
+    /// given it, typed as the source declares it; anywhere else the apply stops
+    /// and says what to add.
+    fn add_new_columns(&self, target: &TargetSpec, source: &TableName, columns: &[String], st: &mut state::TargetState) -> Result<(), String> {
+        let table = source.to_string();
         let Some(p) = st.tables.get_mut(&table) else { return Ok(()) };
         if p.columns.is_empty() {
-            p.columns = b.columns.clone();
+            p.columns = columns.to_vec();
             return Ok(());
         }
-        let new: Vec<String> = b.columns.iter().filter(|c| !p.columns.contains(c) && !apply::is_meta(c)).cloned().collect();
+        let new: Vec<String> = columns.iter().filter(|c| !p.columns.contains(c) && !apply::is_meta(c)).cloned().collect();
         if new.is_empty() {
             return Ok(());
         }
         let declared = |c: &str| {
             self.shapes
-                .get(&b.table)
+                .get(source)
                 .and_then(|s| s.columns.iter().find(|(n, _)| n == c).map(|(_, t)| t.clone()))
                 .unwrap_or_else(|| "text".into())
         };
         if target.component_id != "snk.postgres" {
             // Added to the target by hand since: carry on.
-            let has = target_columns(&self.engine, target, &b.table)?;
+            let has = target_columns(&self.engine, target, source)?;
             let missing: Vec<&String> = new
                 .iter()
                 .filter(|c| !has.as_ref().is_some_and(|h| h.iter().any(|h| h.eq_ignore_ascii_case(c))))
@@ -1224,7 +1261,7 @@ impl Replicator {
             };
             return Err(format!("{table} gained column(s) {} at the source; add them to the target table, {then}", adds.join(", ")));
         }
-        let (schema, name) = task::target_table(target, &b.table);
+        let (schema, name) = task::target_table(target, source);
         let qi = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
         let qualified = match schema {
             Some(s) => format!("{}.{}", qi(&s), qi(&name)),
@@ -1949,10 +1986,12 @@ mod tests {
     }
 
     /// A reload asks every target it reaches for a copy, one that started from
-    /// the changes too. A history target that did keeps every change, so it is
-    /// left as it is, and the events say so rather than that it was queued.
+    /// the changes and a history target too, under when it was asked: a history
+    /// target names the copy it adds by it. Asked again before the copy is
+    /// taken, it is still the one copy, under the first time, so a copy that
+    /// stopped part way is tried again under the same ids.
     #[test]
-    fn a_reload_asks_for_a_copy_except_of_a_history_target_that_started_from_the_changes() {
+    fn a_reload_asks_every_target_it_reaches_for_one_copy() {
         let ws = tempfile::tempdir().unwrap();
         let def: Task = serde_json::from_value(json!({
             "name": "t1",
@@ -1967,13 +2006,17 @@ mod tests {
         request_reload(ws.path(), "t1", "public.orders", None, "test").unwrap();
         let r = Replicator::new(DuckdbEngine::new("duckdb".into()), ws.path(), "t1", "test", Box::new(|_: &mut Task| Ok(()))).unwrap();
         r.take_reloads().unwrap();
-        let held = state::read_target(ws.path(), "t1", "held");
-        let p = &held.tables["public.orders"];
-        assert!(p.reload && p.phase == TablePhase::Pending, "{p:?}");
-        let log = state::read_target(ws.path(), "t1", "log");
-        assert!(log.tables.get("public.orders").is_none_or(|p| !p.reload), "{log:?}");
+        let asked = |name: &str| {
+            let st = state::read_target(ws.path(), "t1", name);
+            st.tables.get("public.orders").filter(|p| p.phase == TablePhase::Pending).and_then(|p| p.reload_at.clone())
+        };
+        let first = asked("log");
+        assert!(asked("held").is_some() && first.is_some(), "held {:?}, log {first:?}", asked("held"));
         let said: Vec<String> = state::read_events(ws.path(), "t1", 10).into_iter().filter(|e| e.kind == "reload").map(|e| e.message).collect();
-        assert!(said.iter().any(|m| m.contains("not copied again to log")), "{said:?}");
-        assert!(said.iter().any(|m| m.contains("queued for a fresh copy")), "{said:?}");
+        assert!(said.iter().any(|m| m.contains("queued for a fresh copy")) && !said.iter().any(|m| m.contains("not copied")), "{said:?}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        request_reload(ws.path(), "t1", "public.orders", None, "test").unwrap();
+        r.take_reloads().unwrap();
+        assert_eq!(asked("log"), first, "asked again before the copy is taken");
     }
 }
