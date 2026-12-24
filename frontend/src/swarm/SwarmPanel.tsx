@@ -54,6 +54,7 @@ type Source =
     | 'openrouter'
     | 'ollama'
     | 'lmstudio'
+    | 'rapidmlx'
     | 'custom';
 
 type SourceDef = {
@@ -93,6 +94,7 @@ const SOURCES: SourceDef[] = [
     },
     { id: 'ollama', label: 'Ollama', sub: 'on this machine', base: 'http://localhost:11434/v1', local: true, models: [], hint: 'a pulled model with tool calling' },
     { id: 'lmstudio', label: 'LM Studio', sub: 'on this machine', base: 'http://localhost:1234/v1', local: true, models: [], hint: 'the loaded model' },
+    { id: 'rapidmlx', label: 'Rapid-MLX', sub: 'on this Mac', base: 'http://localhost:8000/v1', local: true, models: [], hint: 'the served model' },
     { id: 'custom', label: 'Custom', sub: 'any OpenAI-compatible endpoint', models: [], hint: 'model id' },
 ];
 
