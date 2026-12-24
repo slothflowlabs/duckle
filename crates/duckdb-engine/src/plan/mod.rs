@@ -3262,6 +3262,7 @@ fn build_stage(
             upsert_keys: upsert_keys_from(&props, component_id)?,
             delete_column: delete_column_from(&props),
             delete_value: delete_value_from(&props),
+            truncate_first: string_prop(&props, "mode").as_deref() == Some("truncate"),
         });
         (String::new(), StageKind::Sink, Some(from_view.to_string()))
     } else if component_id == "snk.oracle" {

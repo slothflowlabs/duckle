@@ -8199,6 +8199,44 @@ fn snk_databricks_upsert_matches_a_null_key_null_safely() {
     );
 }
 
+/// "Truncate + insert" empties the table, then inserts. The sink read no write
+/// mode but upsert, so every run appended and a reload doubled the table. A run
+/// that produced nothing leaves the table as it was, as every clearing sink does.
+#[test]
+fn snk_databricks_truncate_mode_empties_the_table_first() {
+    let engine = engine_or_skip!();
+    let (port, rx, handle) =
+        statement_stub(2, br#"{"statement_id":"t-1","status":{"state":"SUCCEEDED"}}"#);
+    let tmp = tempfile::tempdir().unwrap();
+    let run = |csv: &str, port: u16| {
+        engine.execute_pipeline(&doc(
+            json!([
+                node("s", "src.csv", json!({ "path": csv, "hasHeader": true })),
+                node("db", "snk.databricks", json!({
+                    "workspace": "dbc-test.cloud.databricks.com",
+                    "endpoint": format!("http://127.0.0.1:{port}/api/2.0/sql/statements/"),
+                    "pat": "dapi-secret-pat", "warehouseId": "wh-abc123",
+                    "catalog": "main", "schema": "default", "tableName": "users",
+                    "mode": "truncate"
+                })),
+            ]),
+            json!([main_edge("e1", "s", "db")]),
+        ))
+    };
+    let r = run(&write_file(tmp.path(), "in.csv", "id,name\n1,alice\n2,bob\n"), port);
+    assert_eq!(r.status, "ok", "databricks truncate failed: {:?}", r.error);
+    let wait = std::time::Duration::from_secs(5);
+    assert_eq!(rx.recv_timeout(wait).expect("a first statement"), "TRUNCATE TABLE `main`.`default`.`users`");
+    let insert = rx.recv_timeout(wait).expect("the INSERT");
+    let _ = handle.join();
+    assert!(insert.starts_with("INSERT INTO `main`.`default`.`users`"), "got: {insert}");
+
+    // Nothing upstream: no statement at all, so a port nothing listens on will do.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let r = run(&write_file(tmp.path(), "empty.csv", "id,name\n"), closed);
+    assert_eq!(r.status, "ok", "an empty run must leave the table alone: {:?}", r.error);
+}
+
 /// #414 for Snowflake: the key holding a NULL matches with IS NOT DISTINCT FROM,
 /// which Snowflake and its DuckDB-backed emulator both read.
 #[test]

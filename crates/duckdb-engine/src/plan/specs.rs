@@ -2940,6 +2940,10 @@ pub struct DatabricksSinkSpec {
     /// Upsert delete propagation (see SnowflakeSinkSpec). None disables it.
     pub delete_column: Option<String>,
     pub delete_value: String,
+    /// "truncate" write mode: empty the table, then insert, so it holds this
+    /// run's rows and nothing older. Only when there are rows to write, as
+    /// SnowflakeSinkSpec.truncate_first explains.
+    pub truncate_first: bool,
 }
 
 /// snk.webhook / snk.rest / vendor HTTP sinks: one HTTP POST/PUT

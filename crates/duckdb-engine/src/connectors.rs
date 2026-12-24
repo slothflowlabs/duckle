@@ -19379,76 +19379,8 @@ impl DuckdbEngine {
         let url = spec.endpoint.clone().unwrap_or_else(|| {
             format!("https://{}/api/2.0/sql/statements/", spec.workspace)
         });
-        let mut total_inserted = 0_usize;
-        for chunk in rows.chunks(spec.batch_size) {
-            self.check_cancelled()?;
-            let values: Vec<String> = chunk
-                .iter()
-                .map(|row| {
-                    let row_obj = row.as_object();
-                    let vals: Vec<String> = cols
-                        .iter()
-                        .map(|c| {
-                            let v = row_obj
-                                .and_then(|o| o.get(c))
-                                .unwrap_or(&JsonValue::Null);
-                            sql_literal(v, None, Dialect::JsonNative)
-                        })
-                        .collect();
-                    format!("({})", vals.join(", "))
-                })
-                .collect();
-            let stmt = if is_upsert {
-                let src_selects: Vec<String> = chunk
-                    .iter()
-                    .map(|row| {
-                        let obj = row.as_object();
-                        let items: Vec<String> = cols
-                            .iter()
-                            .map(|c| {
-                                let v = obj.and_then(|o| o.get(c)).unwrap_or(&JsonValue::Null);
-                                format!(
-                                    "{} AS {}",
-                                    sql_literal(v, None, Dialect::JsonNative),
-                                    db_quote_ident(c)
-                                )
-                            })
-                            .collect();
-                        format!("SELECT {}", items.join(", "))
-                    })
-                    .collect();
-                let matched = if update_set.is_empty() {
-                    String::new()
-                } else {
-                    format!(" WHEN MATCHED THEN UPDATE SET {}", update_set)
-                };
-                let on_clause = plan::merge_key_match(
-                    &spec.upsert_keys,
-                    "t",
-                    "s",
-                    db_quote_ident,
-                    |k| holds_null(chunk, k),
-                    plan::NullSafeEq::Spaceship,
-                );
-                format!(
-                    "MERGE INTO {tgt} t USING ({src}) s ON {on}{del}{matched} WHEN NOT MATCHED{guard} THEN INSERT ({cols}) VALUES ({ins})",
-                    tgt = qualified,
-                    src = src_selects.join(" UNION ALL "),
-                    cols = cols_list,
-                    on = on_clause,
-                    del = delete_clause,
-                    matched = matched,
-                    guard = not_matched_guard,
-                    ins = insert_vals,
-                )
-            } else {
-                format!(
-                    "INSERT INTO {} ({}) VALUES {}",
-                    qualified,
-                    cols_list,
-                    values.join(", ")
-                )
-            };
+        // POST one statement and wait until it has finished.
+        let post = |stmt: String| -> Result<(), EngineError> {
             let mut body_obj = serde_json::Map::new();
             body_obj.insert("statement".into(), JsonValue::String(stmt));
             body_obj.insert(
@@ -19521,7 +19453,6 @@ impl DuckdbEngine {
                             )));
                         }
                     }
-                    total_inserted += chunk.len();
                 }
                 Err(ureq::Error::Status(code, response)) => {
                     let body = response.into_string().unwrap_or_default();
@@ -19539,6 +19470,86 @@ impl DuckdbEngine {
                     )));
                 }
             }
+            Ok(())
+        };
+        // "truncate": empty the table first, so it holds this run's rows and
+        // nothing older. Past the check for rows above, so a run that produced
+        // nothing leaves it as it was.
+        if spec.truncate_first {
+            post(format!("TRUNCATE TABLE {}", qualified))?;
+        }
+        let mut total_inserted = 0_usize;
+        for chunk in rows.chunks(spec.batch_size) {
+            self.check_cancelled()?;
+            let values: Vec<String> = chunk
+                .iter()
+                .map(|row| {
+                    let row_obj = row.as_object();
+                    let vals: Vec<String> = cols
+                        .iter()
+                        .map(|c| {
+                            let v = row_obj
+                                .and_then(|o| o.get(c))
+                                .unwrap_or(&JsonValue::Null);
+                            sql_literal(v, None, Dialect::JsonNative)
+                        })
+                        .collect();
+                    format!("({})", vals.join(", "))
+                })
+                .collect();
+            let stmt = if is_upsert {
+                let src_selects: Vec<String> = chunk
+                    .iter()
+                    .map(|row| {
+                        let obj = row.as_object();
+                        let items: Vec<String> = cols
+                            .iter()
+                            .map(|c| {
+                                let v = obj.and_then(|o| o.get(c)).unwrap_or(&JsonValue::Null);
+                                format!(
+                                    "{} AS {}",
+                                    sql_literal(v, None, Dialect::JsonNative),
+                                    db_quote_ident(c)
+                                )
+                            })
+                            .collect();
+                        format!("SELECT {}", items.join(", "))
+                    })
+                    .collect();
+                let matched = if update_set.is_empty() {
+                    String::new()
+                } else {
+                    format!(" WHEN MATCHED THEN UPDATE SET {}", update_set)
+                };
+                let on_clause = plan::merge_key_match(
+                    &spec.upsert_keys,
+                    "t",
+                    "s",
+                    db_quote_ident,
+                    |k| holds_null(chunk, k),
+                    plan::NullSafeEq::Spaceship,
+                );
+                format!(
+                    "MERGE INTO {tgt} t USING ({src}) s ON {on}{del}{matched} WHEN NOT MATCHED{guard} THEN INSERT ({cols}) VALUES ({ins})",
+                    tgt = qualified,
+                    src = src_selects.join(" UNION ALL "),
+                    cols = cols_list,
+                    on = on_clause,
+                    del = delete_clause,
+                    matched = matched,
+                    guard = not_matched_guard,
+                    ins = insert_vals,
+                )
+            } else {
+                format!(
+                    "INSERT INTO {} ({}) VALUES {}",
+                    qualified,
+                    cols_list,
+                    values.join(", ")
+                )
+            };
+            post(stmt)?;
+            total_inserted += chunk.len();
         }
         Ok(format!(
             "databricks: inserted {} rows into {}",
