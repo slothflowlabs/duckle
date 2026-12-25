@@ -103,7 +103,7 @@
   - **Action**: Reject `native` paths containing `\0` or `"` before calling `SQLConfigDataSourceW`.
   - **Verify**: Add a unit test for the attribute-string builder rejecting paths with `"` and `\0`.
 
-- [ ] **[SEC-14]** `frontend/src/workflow-ui/PropertiesPanel.tsx:961` — Unsanitized `dangerouslySetInnerHTML` with i18n string
+- [x] **[SEC-14]** `frontend/src/workflow-ui/PropertiesPanel.tsx:961` — Unsanitized `dangerouslySetInnerHTML` with i18n string
   - **Pillar**: Secure by Design
   - **Issue**: `<div className="preview-empty-desc" dangerouslySetInnerHTML={{ __html: t('properties.noSampleDescHtml') }} />` renders raw HTML from translation JSON files (`frontend/src/i18n/locales/*.json:161`) without sanitization. Combined with `csp: null`, a compromised locale bundle becomes an XSS vector.
   - **Action**: Replace with react-i18next `<Trans i18nKey="properties.noSampleDesc" components={{ b: <b /> }} />` and remove the raw HTML string keys.

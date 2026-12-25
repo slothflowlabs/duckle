@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import type { Edge, Node } from '@xyflow/react';
 import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Map as MapIcon, MousePointer2, Workflow } from 'lucide-react';
 import { resolveUpstreamSchema, resolveUpstreamSampleRows, resolveOutputSchema, deriveSchemaFromEngine, diagnosticsFor, previewColumns } from '../schema-resolve';
@@ -958,7 +958,9 @@ function PreviewTab({ schema, rows, inheritedRows, sqlTypeOf, totalRows, onLoadR
         return (
             <div className="preview-empty">
                 <div className="preview-empty-title">{t('properties.noSample')}</div>
-                <div className="preview-empty-desc" dangerouslySetInnerHTML={{ __html: t('properties.noSampleDescHtml') }} />
+                <div className="preview-empty-desc">
+                    <Trans i18nKey="properties.noSampleDescHtml" components={{ b: <b /> }} />
+                </div>
             </div>
         );
     }
