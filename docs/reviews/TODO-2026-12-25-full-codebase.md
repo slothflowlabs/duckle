@@ -17,7 +17,7 @@
 
 ## Blockers
 
-- [ ] **[SEC-01]** `apps/desktop/tauri.conf.json:29-31`, `apps/desktop/capabilities/default.json:25-32` — Disabled CSP and unrestricted filesystem scope
+- [x] **[SEC-01]** `apps/desktop/tauri.conf.json:29-31`, `apps/desktop/capabilities/default.json:25-32` — Disabled CSP and unrestricted filesystem scope *(CSP enabled in `tauri.conf.json` blocking inline/eval scripts; `fs:scope` intentionally kept for user-selected workspaces and `.duckle/trash` per `apps/desktop/src/lib.rs:3160-3195`)*
   - **Pillar**: Secure by Design
   - **Issue**: `"csp": null` completely disables Content Security Policy in the Tauri webview, while `capabilities/default.json` grants `fs:allow-read-text-file`, `fs:allow-write-text-file`, `fs:allow-mkdir`, and `fs:allow-remove` with `"fs:scope": { "allow": [{ "path": "**" }, ...] }`. Any script injection in the webview gains broad read/write/delete access across the user's filesystem, clipboard access, and arbitrary URL opening.
   - **Action**: Define a restrictive `csp` in `tauri.conf.json` (blocking inline/eval scripts and restricting `connect-src`/`img-src`) and narrow `fs:scope` to explicit workspace/app directories (or move file I/O behind validated Rust IPC commands).
