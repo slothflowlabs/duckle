@@ -205,7 +205,7 @@
   - **Action**: Introduce a `lock_inner(&self)` helper that recovers or returns a structured `Err` consistently.
   - **Verify**: `rg 'expect\("scheduler poisoned"\)' crates/scheduler/src/lib.rs` returns 0 matches.
 
-- [ ] **[CONC-01]** `apps/desktop/src/lib.rs:2536-2620` — `open_web_panel` holds mutex across 3s sleep loop and ignores workspace switch
+- [x] **[CONC-01]** `apps/desktop/src/lib.rs:2536-2620` — `open_web_panel` holds mutex across 3s sleep loop and ignores workspace switch
   - **Pillar**: Clean Code
   - **Issue**: Synchronous `#[tauri::command]` holds `WEB_PANEL.lock()` across up to `30 * 100ms` of `std::thread::sleep` polling `TcpStream::connect`, and reuses a live panel process without checking whether it serves the requested `workspace`.
   - **Action**: Make `open_web_panel` `async`, release the mutex across the readiness poll, and track the active workspace path so switching restarts cleanly.

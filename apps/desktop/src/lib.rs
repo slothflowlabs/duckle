@@ -2426,6 +2426,7 @@ fn shell_quote(s: &str) -> String {
 /// can stop it.
 struct WebPanel {
     port: u16,
+    workspace: String,
     child: std::process::Child,
 }
 
@@ -2533,23 +2534,31 @@ fn pick_panel_port() -> u16 {
 /// return its URL. Spawns the embedded `duckle-runner serve` against the
 /// workspace on a local port; the frontend then opens the URL in the browser.
 #[tauri::command]
-fn open_web_panel(app: tauri::AppHandle, workspace: String) -> Result<String, String> {
+async fn open_web_panel(app: tauri::AppHandle, workspace: String) -> Result<String, String> {
     if workspace.trim().is_empty() {
         return Err("Open or create a workspace first".to_string());
     }
-    let mut guard = WEB_PANEL.lock().map_err(|_| "panel lock poisoned".to_string())?;
-    // Reuse a still-running panel - but only if it is actually accepting
-    // connections. A child that is alive yet not listening (still starting,
-    // wedged, or its port taken) would otherwise hand the browser a dead URL
-    // and surface as ERR_CONNECTION_REFUSED. Re-probe the port before trusting it.
-    if let Some(p) = guard.as_mut() {
-        let alive = matches!(p.child.try_wait(), Ok(None));
-        let listening = std::net::TcpStream::connect(("127.0.0.1", p.port)).is_ok();
-        if alive && listening {
-            return Ok(format!("http://127.0.0.1:{}", p.port));
+    // Check/stop any existing panel while holding the lock briefly.
+    let reuse_url = {
+        let mut guard = WEB_PANEL.lock().map_err(|_| "panel lock poisoned".to_string())?;
+        if let Some(p) = guard.as_mut() {
+            let alive = matches!(p.child.try_wait(), Ok(None));
+            let same_ws = p.workspace == workspace;
+            let listening = same_ws && std::net::TcpStream::connect(("127.0.0.1", p.port)).is_ok();
+            if alive && same_ws && listening {
+                Some(format!("http://127.0.0.1:{}", p.port))
+            } else {
+                let _ = p.child.kill(); // exited, stale workspace, or not listening
+                let _ = p.child.wait();
+                *guard = None;
+                None
+            }
+        } else {
+            None
         }
-        let _ = p.child.kill(); // exited or not listening; start a fresh one
-        *guard = None;
+    };
+    if let Some(url) = reuse_url {
+        return Ok(url);
     }
 
     let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -2557,9 +2566,6 @@ fn open_web_panel(app: tauri::AppHandle, workspace: String) -> Result<String, St
     let runner = stage_panel_runner(&app_data)?;
     let port = pick_panel_port();
 
-    // Capture the runner's stderr to a log file so a failed `serve` start is
-    // diagnosable instead of vanishing into Stdio::null (root-cause of silent
-    // "did not start in time" reports).
     let log_path = app_data.join("engines").join("panel").join("serve.log");
     let stderr_sink = std::fs::File::create(&log_path)
         .map(std::process::Stdio::from)
@@ -2576,9 +2582,6 @@ fn open_web_panel(app: tauri::AppHandle, workspace: String) -> Result<String, St
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(stderr_sink);
-    // Only pass --duckdb when the resolved binary exists; otherwise let the
-    // runner fall back (env / sibling / PATH) instead of erroring on a missing
-    // explicit path.
     if duckdb.exists() {
         cmd.arg("--duckdb").arg(&duckdb).env("DUCKLE_DUCKDB_BIN", &duckdb);
     }
@@ -2588,18 +2591,25 @@ fn open_web_panel(app: tauri::AppHandle, workspace: String) -> Result<String, St
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     let child = cmd.spawn().map_err(|e| format!("start web panel: {}", e))?;
-
-    // Wait until the server accepts connections (up to ~3s).
-    let addr = format!("127.0.0.1:{}", port);
-    let mut up = false;
-    for _ in 0..30 {
-        if std::net::TcpStream::connect(&addr).is_ok() {
-            up = true;
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+    {
+        let mut guard = WEB_PANEL.lock().map_err(|_| "panel lock poisoned".to_string())?;
+        *guard = Some(WebPanel { port, workspace, child });
     }
-    *guard = Some(WebPanel { port, child });
+
+    // Poll readiness without holding WEB_PANEL mutex.
+    let addr = format!("127.0.0.1:{}", port);
+    let addr_poll = addr.clone();
+    let up = tokio::task::spawn_blocking(move || {
+        for _ in 0..30 {
+            if std::net::TcpStream::connect(&addr_poll).is_ok() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        false
+    })
+    .await
+    .map_err(|e| format!("panel readiness task failed: {}", e))?;
     if !up {
         let log = std::fs::read_to_string(&log_path).unwrap_or_default();
         let tail: String = log
