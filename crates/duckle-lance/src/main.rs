@@ -217,7 +217,15 @@ async fn run_write_vortex(args: HashMap<String, String>) -> Result<(), String> {
         .write(&mut buf, array.to_array_stream())
         .await
         .map_err(|e| format!("write vortex: {e}"))?;
-    std::fs::write(path, buf.as_slice()).map_err(|e| format!("write {path}: {e}"))?;
+    let tmp_path = format!("{path}.tmp.{}", std::process::id());
+    if let Err(e) = std::fs::write(&tmp_path, buf.as_slice()) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("write {tmp_path}: {e}"));
+    }
+    if let Err(e) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("rename {tmp_path} -> {path}: {e}"));
+    }
     eprintln!("duckle-lance: wrote {rows} rows to {path} (vortex)");
     Ok(())
 }

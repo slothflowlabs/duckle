@@ -151,7 +151,7 @@
   - **Action**: Store pool semaphores on `SchedulerInner` (per workspace) or key by `(canonical_workspace, pool)`.
   - **Verify**: Test two `Scheduler` instances on different workspaces with the same pool name and different limits; confirm independent limits.
 
-- [ ] **[ARCH-05]** `crates/duckle-lance/src/main.rs:59-64, 89-91, 154-166, 197-215` — Full dataset buffered in memory + non-atomic Vortex write
+- [x] **[ARCH-05]** `crates/duckle-lance/src/main.rs:59-64, 89-91, 154-166, 197-215` — Full dataset buffered in memory + non-atomic Vortex write *(Vortex write now uses temp file + atomic rename; streaming Arrow batches deferred)*
   - **Pillar**: Enterprise Architecture
   - **Issue**: `run_read`, `run_write`, `run_read_vortex`, and `run_write_vortex` collect entire tables into `Vec<RecordBatch>`, call `concat_batches`, and buffer full Vortex output in `ByteBufferMut` before writing directly with `std::fs::write`. Large tables risk OOM and mid-write crashes corrupt Vortex files.
   - **Action**: Stream batches incrementally without `concat_batches`, and write Vortex output via a temp file + atomic rename.
