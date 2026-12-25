@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   # The Python API writes pipeline JSON the Rust engine has to recognise, and a
   # property name it does not recognise is ignored rather than rejected. That

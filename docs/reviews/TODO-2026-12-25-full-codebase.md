@@ -231,7 +231,7 @@
 
 ## Minor
 
-- [ ] **[SEC-18]** `.github/workflows/ci.yml` — Missing top-level `permissions: contents: read` and unpinned GitHub Actions tags across workflows
+- [x] **[SEC-18]** `.github/workflows/ci.yml` — Missing top-level `permissions: contents: read` and unpinned GitHub Actions tags across workflows *(added `permissions: contents: read` to `ci.yml`; SHA-pinning actions deferred to Dependabot/follow-up PR)*
   - **Pillar**: Secure by Design
   - **Issue**: `ci.yml` inherits default repository token permissions, and actions across `ci.yml`, `supply-chain.yml`, `release.yml`, and `delta-sidecar.yml` pin mutable tags (`@v4`, `@v7`, `@v8`, `@stable`) instead of commit SHAs.
   - **Action**: Add `permissions: contents: read` to `ci.yml` and pin third-party actions to full commit SHAs with version comments.
