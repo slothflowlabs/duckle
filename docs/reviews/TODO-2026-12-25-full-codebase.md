@@ -193,7 +193,7 @@
   - **Action**: Split `connectors.rs` into per-connector modules, extract shared sink helpers, and centralize SQL escaping helpers.
   - **Verify**: Refactor incrementally keeping `cargo test -p duckdb-engine` green; check for duplicate `fn lit(` definitions.
 
-- [ ] **[ARCH-12]** `frontend/src/App.tsx` (3,457 lines), `frontend/src/tauri-bridge.ts` (2,013 lines) — Extreme god component / module
+- [ ] **[ARCH-12]** `frontend/src/App.tsx` (3,457 lines), `frontend/src/tauri-bridge.ts` (2,013 lines) — Extreme god component / module *(extracted shared `frontend/src/sse.ts` + Vitest tests; full `App.tsx`/`tauri-bridge.ts` domain split remains a multi-PR refactor)*
   - **Pillar**: SOLID
   - **Issue**: `App.tsx` and `tauri-bridge.ts` centralize excessive unrelated responsibilities, increasing re-render blast radius and merge conflicts while hindering isolated testing.
   - **Action**: Split `tauri-bridge.ts` by domain (`runs`, `git`, `catalog`, `settings`, `deploy`) and extract workspace/persistence/modal hooks out of `App.tsx`.

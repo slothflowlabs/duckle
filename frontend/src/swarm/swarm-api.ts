@@ -4,6 +4,7 @@
 // `finished` event.
 
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { readSseStream } from '../sse';
 import { isWebBackend } from '../web-fs';
 import type { StageId, SwarmEvent, SwarmKind } from './swarm-state';
 
@@ -116,37 +117,23 @@ async function runViaSse(
         }
         return fail(`The swarm could not start: HTTP ${res.status}${reason ? ` - ${reason}` : ''}`);
     }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = '';
     let result: Finished | null = null;
     try {
-        for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buf += decoder.decode(value, { stream: true });
-            let sep: number;
-            while ((sep = buf.indexOf('\n\n')) >= 0) {
-                const frame = buf.slice(0, sep);
-                buf = buf.slice(sep + 2);
-                let isResult = false;
-                let data = '';
-                for (const line of frame.split('\n')) {
-                    if (line.startsWith('event:')) isResult = line.slice(6).trim() === 'result';
-                    else if (line.startsWith('data:')) data += line.slice(5).trim();
-                }
-                if (!data) continue;
+        await readSseStream(
+            res.body,
+            ({ event, data }) => {
                 try {
                     const evt = JSON.parse(data) as SwarmEvent;
                     // The finished event arrives twice: as a data frame, and
                     // again as the result. Show it once.
-                    if (isResult) result = evt as Finished;
+                    if (event === 'result') result = evt as Finished;
                     else onEvent(evt);
                 } catch {
                     // A malformed frame.
                 }
-            }
-        }
+            },
+            signal,
+        );
     } catch (err) {
         if (signal?.aborted) return failed('Stopped.');
         return fail(String(err));
