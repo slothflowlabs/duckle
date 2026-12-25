@@ -2478,6 +2478,7 @@ impl DuckdbEngine {
                     if tries < 3 && e.starts_with("oracle query:") && e.contains("ORA-01466") =>
                 {
                     tries += 1;
+                    self.check_cancelled()?;
                     eprintln!("[duckle:oracle] [{}] the table was changed this second; reading again", spec.node_id);
                     std::thread::sleep(std::time::Duration::from_secs(1));
                 }
@@ -10021,13 +10022,19 @@ impl DuckdbEngine {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
+        struct RemoveOnDrop(std::path::PathBuf);
+        impl Drop for RemoveOnDrop {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let _cleanup = RemoveOnDrop(parquet_path.clone());
         let out = cmd.output().map_err(|e| {
             EngineError::Query(format!(
                 "lancedb: cannot run duckle-lance: {} (set DUCKLE_LANCE_BIN or bundle the sidecar)",
                 e
             ))
         })?;
-        let _ = std::fs::remove_file(&parquet_path);
         if !out.status.success() {
             return Err(EngineError::Query(format!(
                 "lancedb write: {}",
@@ -11628,7 +11635,7 @@ impl DuckdbEngine {
                 scope.spawn(move || loop {
                     // Stop pulling work the moment any worker has failed, so a
                     // rate-limited 500k-row job stops paying for requests.
-                    if failure.lock().unwrap().is_some() {
+                    if failure.lock().unwrap_or_else(|p| p.into_inner()).is_some() {
                         return;
                     }
                     let i = next.fetch_add(1, Ordering::SeqCst);
@@ -11636,9 +11643,9 @@ impl DuckdbEngine {
                         return;
                     }
                     match engine.check_cancelled().and_then(|_| f(engine, i)) {
-                        Ok(v) => *slots[i].lock().unwrap() = Some(v),
+                        Ok(v) => *slots[i].lock().unwrap_or_else(|p| p.into_inner()) = Some(v),
                         Err(e) => {
-                            let mut slot = failure.lock().unwrap();
+                            let mut slot = failure.lock().unwrap_or_else(|p| p.into_inner());
                             // Report the lowest-index failure, so the message
                             // does not depend on which worker lost the race.
                             if slot.as_ref().map_or(true, |(j, _)| i < *j) {
@@ -11650,12 +11657,12 @@ impl DuckdbEngine {
                 });
             }
         });
-        if let Some((_, e)) = failure.lock().unwrap().take() {
+        if let Some((_, e)) = failure.lock().unwrap_or_else(|p| p.into_inner()).take() {
             return Err(e);
         }
         let mut out = Vec::with_capacity(n);
         for (i, slot) in slots.iter().enumerate() {
-            match slot.lock().unwrap().take() {
+            match slot.lock().unwrap_or_else(|p| p.into_inner()).take() {
                 Some(v) => out.push(v),
                 None => {
                     return Err(EngineError::Query(format!(
@@ -22172,7 +22179,8 @@ fn create_access_file(path: &str) -> Result<(), EngineError> {
     let mut message = [0u16; 512];
     // SAFETY: the buffer and its length agree, and the out-pointers are live.
     let rc = unsafe { installer_error(1, &mut code, message.as_mut_ptr(), message.len() as u16, &mut len) };
-    let why = if rc >= 0 {
+    // SQL_SUCCESS = 0, SQL_SUCCESS_WITH_INFO = 1; SQL_NO_DATA = 100 has no message.
+    let why = if rc == 0 || rc == 1 {
         String::from_utf16_lossy(&message[..(len as usize).min(message.len())])
     } else {
         "the driver gave no reason".to_string()

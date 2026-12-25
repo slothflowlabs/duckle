@@ -281,7 +281,7 @@
   - **Issue**: `GET /setup`, `POST /setup/claim`, `GET /auth/oidc/login`, and `GET /auth/oidc/callback` match `is_public_route` and fall through to `web_sign_in` instead of returning 404.
   - **Action**: Match only `POST /api/session` for `web_sign_in` in `route_web`.
 
-- [ ] **[CLEAN-06]** `crates/duckdb-engine/src/connectors.rs:10023-10029, 11631-11658, 22168-22170, 2474-2486` — Temp Parquet leak, poisoned AI worker locks, `SQL_NO_DATA` handling, cancel-blind `ORA-01466` sleep
+- [x] **[CLEAN-06]** `crates/duckdb-engine/src/connectors.rs:10023-10029, 11631-11658, 22168-22170, 2474-2486` — Temp Parquet leak, poisoned AI worker locks, `SQL_NO_DATA` handling, cancel-blind `ORA-01466` sleep
   - **Pillar**: Clean Code
   - **Issue**: (a) Early `?` on `cmd.output()` leaks `*.lance-snk-*.parquet`; (b) AI worker pool uses `.lock().unwrap()` across scoped threads; (c) `SQLInstallerErrorW` treats `rc == 100` (`SQL_NO_DATA`) as success; (d) `run_oracle_source` sleeps 1s × 3 on `ORA-01466` without calling `self.check_cancelled()?`.
   - **Action**: Wrap `parquet_path` in an RAII drop guard, recover poisoned mutexes cleanly, check `rc == 0 || rc == 1`, and check cancellation before retry sleeps.
