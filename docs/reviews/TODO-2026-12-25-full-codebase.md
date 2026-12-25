@@ -97,7 +97,7 @@
   - **Action**: Pass the API key via an environment variable (e.g., `DUCKLE_LANCE_API_KEY`) or stdin instead of argv.
   - **Verify**: Confirm `--api-key` is no longer passed on the command line via unit test or grep.
 
-- [ ] **[SEC-13]** `crates/duckdb-engine/src/connectors.rs:22154-22160` — Unsanitized path embedded into double-NUL-terminated ODBC attribute string
+- [x] **[SEC-13]** `crates/duckdb-engine/src/connectors.rs:22154-22160` — Unsanitized path embedded into double-NUL-terminated ODBC attribute string
   - **Pillar**: Secure by Design
   - **Issue**: `SQLConfigDataSourceW` receives `format!("{}=\"{}\" General", verb, native)` encoded as UTF-16 with `\0\0`. Embedded `"` or `\0` in `path` can truncate the attribute list or inject extra ODBC attributes.
   - **Action**: Reject `native` paths containing `\0` or `"` before calling `SQLConfigDataSourceW`.

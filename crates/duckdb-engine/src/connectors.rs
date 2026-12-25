@@ -22143,6 +22143,12 @@ fn create_access_file(path: &str) -> Result<(), EngineError> {
     };
     const ODBC_ADD_DSN: u16 = 1;
     let native = path.replace('/', "\\");
+    if native.contains('\0') || native.contains('"') {
+        return Err(EngineError::Query(format!(
+            "access: refusing to create {}: path contains unsupported quote or NUL character",
+            path
+        )));
+    }
     if let Some(parent) = Path::new(&native).parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)
             .map_err(|e| EngineError::Query(format!("access: create {}: {}", parent.display(), e)))?;
