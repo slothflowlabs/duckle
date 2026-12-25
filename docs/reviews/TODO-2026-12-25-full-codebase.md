@@ -211,7 +211,7 @@
   - **Action**: Make `open_web_panel` `async`, release the mutex across the readiness poll, and track the active workspace path so switching restarts cleanly.
   - **Verify**: Invoke `open_web_panel` on workspace A then B and assert the served URL reflects workspace B without blocking unrelated commands.
 
-- [ ] **[RES-01]** `frontend/src/main.tsx:25-35` — No top-level React `ErrorBoundary` & uncaught `decodeURIComponent` `URIError`
+- [x] **[RES-01]** `frontend/src/main.tsx:25-35` — No top-level React `ErrorBoundary` & uncaught `decodeURIComponent` `URIError`
   - **Pillar**: Enterprise Architecture
   - **Issue**: Neither `<App />` nor `<ShareView />` is wrapped in an `ErrorBoundary`, so any render error outside `FieldErrorBoundary` crashes the UI to a blank screen. Line 29 runs `decodeURIComponent(shareMatch[2])` without `try/catch`, throwing synchronously on malformed percent-encoding (e.g. `/dive/%E0%A4%A`).
   - **Action**: Wrap root rendering in a reusable `AppErrorBoundary` and guard `decodeURIComponent` with `try/catch`.
