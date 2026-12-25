@@ -929,6 +929,10 @@ pub(crate) fn confine_to_workspace(workspace: &Path, path: &str) -> Result<PathB
         || rel.starts_with(".duckle/keys/")
         || rel == ".duckle/secrets"
         || rel.starts_with(".duckle/secrets/")
+        || rel == ".duckle/console.db"
+        || rel.starts_with(".duckle/console.db-")
+        || rel == ".duckle/accounts.json"
+        || rel.starts_with(".duckle/accounts.json.")
     {
         return Err("that path holds key material and is not reachable through the file API".into());
     }
@@ -7784,6 +7788,10 @@ mod tests {
             ".duckle/keys",
             ".duckle/secrets/git.json",
             "pipelines/../.duckle/keys/secret.key",
+            ".duckle/console.db",
+            ".duckle/console.db-wal",
+            ".duckle/console.db-shm",
+            ".duckle/accounts.json",
         ] {
             assert!(
                 confine_to_workspace(&ws, path).is_err(),

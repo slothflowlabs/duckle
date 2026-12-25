@@ -29,7 +29,7 @@
   - **Action**: Canonicalize existing targets (or the longest existing ancestor for writes) and verify the canonical path remains inside canonical `workspace` and does not enter protected `.duckle/` paths.
   - **Verify**: Add a unit test in `crates/duckle-runner/src/serve.rs` with a symlink pointing outside `tmp` and a symlink pointing to `.duckle/keys/test`; assert `confine_to_workspace` returns `Err`.
 
-- [ ] **[SEC-03]** `crates/duckle-runner/src/serve.rs:897-905` — Credential store (`console.db` & `accounts.json`) reachable through file bridge
+- [x] **[SEC-03]** `crates/duckle-runner/src/serve.rs:897-905` — Credential store (`console.db` & `accounts.json`) reachable through file bridge
   - **Pillar**: Secure by Design
   - **Issue**: `confine_to_workspace` blocks `.duckle/keys` and `.duckle/secrets`, but does **not** block `.duckle/console.db` (`-wal`/`-shm`) or `.duckle/accounts.json`. An Operator can read account/API-key metadata and Argon2 hashes, or overwrite/delete `console.db` via `dispatch_fs` `write`/`remove` (privilege escalation / DoS).
   - **Action**: Refuse any path matching `.duckle/console.db*` and `.duckle/accounts.json*` (or block sensitive `.duckle/` state files via an allowlist/denylist) in `confine_to_workspace`.
