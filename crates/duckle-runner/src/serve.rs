@@ -2591,17 +2591,21 @@ fn oidc_route(req: &Request, state: &State) -> Reply {
         // saying "unauthorised" would suggest there is one to get past.
         return respond_err("404 Not Found", "this server has no OIDC login configured");
     };
-    // Discovered lazily and cached, so a provider that is briefly unavailable
-    // delays a login rather than preventing the server from starting.
-    let endpoints = {
-        let mut slot = state.oidc_endpoints.lock().unwrap_or_else(|p| p.into_inner());
-        if slot.is_none() {
-            match crate::oidc::discover(&cfg.issuer) {
-                Ok(e) => *slot = Some(e),
-                Err(e) => return respond_err("502 Bad Gateway", &e),
+    // Discovered lazily and cached, without holding the mutex across network I/O.
+    let cached = state
+        .oidc_endpoints
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    let endpoints = match cached {
+        Some(e) => e,
+        None => match crate::oidc::discover(&cfg.issuer) {
+            Ok(e) => {
+                let mut slot = state.oidc_endpoints.lock().unwrap_or_else(|p| p.into_inner());
+                slot.get_or_insert(e).clone()
             }
-        }
-        slot.clone().expect("just discovered")
+            Err(e) => return respond_err("502 Bad Gateway", &e),
+        },
     };
 
     if req.path == OIDC_LOGIN_PATH {

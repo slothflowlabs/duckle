@@ -261,7 +261,7 @@
   - **Issue**: ``fetch(`/api/cmd/${cmd}`, ...)`` does not call `encodeURIComponent(cmd)`.
   - **Action**: Use `` `/api/cmd/${encodeURIComponent(cmd)}` ``.
 
-- [ ] **[CLEAN-02]** `crates/duckle-runner/src/serve.rs:2515-2523` — Mutex held across synchronous OIDC network discovery
+- [x] **[CLEAN-02]** `crates/duckle-runner/src/serve.rs:2515-2523` — Mutex held across synchronous OIDC network discovery
   - **Pillar**: Enterprise Architecture
   - **Issue**: `state.oidc_endpoints` lock is held across `crate::oidc::discover(&cfg.issuer)`, blocking concurrent OIDC logins if the issuer stalls.
   - **Action**: Release the lock before calling `discover()`, or use `tokio::sync::OnceCell`.
