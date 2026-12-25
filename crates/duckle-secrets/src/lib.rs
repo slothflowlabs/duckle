@@ -259,9 +259,14 @@ fn transform(
                         }
                     } else if is_encrypted(s) {
                         // Decrypt stays lenient: a missing/legacy value loads
-                        // unchanged rather than failing the read.
-                        if let Ok(dec) = decrypt_value(key, &aad_for(context, k), s) {
-                            *v = JsonValue::String(dec);
+                        // unchanged rather than failing the read, but log so
+                        // failures are visible.
+                        match decrypt_value(key, &aad_for(context, k), s) {
+                            Ok(dec) => *v = JsonValue::String(dec),
+                            Err(e) => eprintln!(
+                                "duckle-secrets: warning: failed to decrypt field '{}' in '{}': {}",
+                                k, context, e
+                            ),
                         }
                     }
                 } else {

@@ -246,7 +246,7 @@
   - **Issue**: Falling back to `npm install` can resolve unpinned transitive dependencies if `package-lock.json` is out of sync.
   - **Action**: Use `RUN npm ci` without the fallback.
 
-- [ ] **[SEC-21]** `crates/duckle-secrets/src/lib.rs:206-225, 256-260` — Legacy `enc:v1:` decryption lacks AAD and lenient path swallows errors
+- [x] **[SEC-21]** `crates/duckle-secrets/src/lib.rs:206-225, 256-260` — Legacy `enc:v1:` decryption lacks AAD and lenient path swallows errors *(now logs decrypt failures; legacy `enc:v1:` kept for backward compatibility)*
   - **Pillar**: Secure by Design
   - **Issue**: Legacy `enc:v1:` blobs decrypt without AES-GCM AAD (allowing cross-field/connection ciphertext swapping), and non-strict `decrypt_payload_json` silently leaves ciphertext intact on decrypt failure.
   - **Action**: Track a deprecation/re-encryption migration plan for `enc:v1:` and log a warning when `decrypt_value` fails in `decrypt_payload_json`.
