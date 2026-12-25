@@ -1400,8 +1400,29 @@ fn pool_permits(workspace: &std::path::Path, pool: &str) -> std::sync::Arc<tokio
 /// Reads the document, because the pool is a property of the pipeline rather
 /// than of the schedule - a pipeline moved between pools should not need every
 /// schedule that fires it edited too.
+fn is_plain_pipeline_id(id: &str) -> bool {
+    if id.is_empty()
+        || id == "."
+        || id == ".."
+        || id.contains('/')
+        || id.contains('\\')
+        || id.contains('\0')
+        || id.contains(':')
+    {
+        return false;
+    }
+    let mut comps = std::path::Path::new(id).components();
+    matches!(
+        (comps.next(), comps.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    )
+}
+
 fn pool_of(workspace: &std::path::Path, pipeline_id: &str) -> String {
     let pools = duckle_duckdb_engine::pools::Pools::load(workspace);
+    if !is_plain_pipeline_id(pipeline_id) {
+        return pools.resolve("");
+    }
     let path = workspace.join("pipelines").join(format!("{pipeline_id}.json"));
     let asked = std::fs::read_to_string(&path)
         .ok()
@@ -3057,5 +3078,26 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(decided(&ws, &id, missed[0]), vec![], "a disabled schedule caught up");
         assert!(statuses(&ws).is_empty());
+    }
+
+    #[test]
+    fn pool_of_rejects_path_traversal_pipeline_ids() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path();
+        std::fs::create_dir_all(ws.join("pipelines")).unwrap();
+        std::fs::write(
+            ws.join(".duckle_pools.json"),
+            r#"{"pools":{"heavy":2}}"#,
+        )
+        .unwrap();
+        std::fs::write(ws.join("secret.json"), r#"{"pool":"heavy"}"#).unwrap();
+        assert!(!is_plain_pipeline_id("../secret"));
+        assert!(!is_plain_pipeline_id(r"..\secret"));
+        assert!(!is_plain_pipeline_id("/etc/passwd"));
+        assert!(!is_plain_pipeline_id("a/b"));
+        assert!(!is_plain_pipeline_id(""));
+        assert!(is_plain_pipeline_id("orders_nightly"));
+        // Traversing to ../secret must NOT read secret.json.
+        assert_ne!(pool_of(ws, "../secret"), "heavy");
     }
 }

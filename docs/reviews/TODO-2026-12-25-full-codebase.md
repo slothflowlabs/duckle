@@ -85,7 +85,7 @@
   - **Action**: Skip directory entries, enforce per-entry and total extracted byte caps, and stream via `std::io::copy` with `.take(MAX_ENTRY_BYTES)`.
   - **Verify**: Unit-test `unzip_into` with an entry exceeding the cap and assert it returns `Err` without panicking/OOM.
 
-- [ ] **[SEC-11]** `crates/scheduler/src/lib.rs:1403-1412` — Unvalidated `pipeline_id` path join in scheduler `pool_of`
+- [x] **[SEC-11]** `crates/scheduler/src/lib.rs:1403-1412` — Unvalidated `pipeline_id` path join in scheduler `pool_of`
   - **Pillar**: Secure by Design
   - **Issue**: `pool_of` constructs `workspace.join("pipelines").join(format!("{pipeline_id}.json"))` without rejecting `..` or path separators.
   - **Action**: Validate `pipeline_id` is a single plain filename segment (no `/`, `\`, or `..`) before joining.
