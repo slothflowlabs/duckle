@@ -61,7 +61,7 @@
   - **Action**: Match known modes explicitly (`"disabled"`, `"preferred"`, `"required"`, `"verify_ca"`, `"verify_identity"`), keep cert verification on for `required` (or gate insecure TLS behind an explicit opt-in flag), and return `Err(...)` for unrecognized values.
   - **Verify**: Run `cargo test -p duckdb-engine mysql_cdc` with a test asserting unknown `ssl_mode` values (e.g. `"verify-ca"`) return `Err`.
 
-- [ ] **[SEC-07]** `crates/duckle-mcp/src/tools.rs:1311-1337, 1750-1756` — Unrestricted arbitrary file read/write in MCP `t_read_pipeline` and `t_update_pipeline`
+- [x] **[SEC-07]** `crates/duckle-mcp/src/tools.rs:1311-1337, 1750-1756` — Unrestricted arbitrary file read/write in MCP `t_read_pipeline` and `t_update_pipeline`
   - **Pillar**: Secure by Design
   - **Issue**: `t_read_pipeline` reads any caller-supplied `path` via `std::fs::read_to_string(path)`, and `t_update_pipeline` deep-merges `patch` and writes back to any caller-supplied `path` via `std::fs::write(&path, pretty)` without workspace containment.
   - **Action**: When a workspace is configured, canonicalize `path` and enforce containment within `<workspace>/pipelines/`. Prefer `workspace` + `plain_id(id)`.
