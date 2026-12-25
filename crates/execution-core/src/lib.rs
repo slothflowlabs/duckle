@@ -1,8 +1,6 @@
-//! Duckle execution core.
+//! Duckle execution core (reserved stub).
 //!
-//! Defines the engine-agnostic logical plan and the trait every engine
-//! implements. The workflow engine produces logical plans here; the
-//! DuckDB, SlothDB, and native engines translate them into concrete
-//! execution.
+//! Currently unimplemented here: concrete plan compilation and execution live
+//! in `crates/duckdb-engine` and `crates/duckle-runner`.
 //!
-//! See `ARCHITECTURE.md` for the design.
+//! See `ARCHITECTURE.md` for the planned design.

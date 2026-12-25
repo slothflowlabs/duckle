@@ -271,7 +271,7 @@
   - **Issue**: Single files own unrelated concerns, slowing reviews and increasing coupling.
   - **Action**: Split `serve.rs` into focused submodules (`web`, `console`, `http`, `fs_bridge`, `schedules`, `oidc_routes`).
 
-- [ ] **[CLEAN-04]** `crates/runtime/src/lib.rs`, `crates/workflow-engine/src/lib.rs`, `crates/execution-core/src/lib.rs` — Empty stub crates diverge from documented architecture
+- [x] **[CLEAN-04]** `crates/runtime/src/lib.rs`, `crates/workflow-engine/src/lib.rs`, `crates/execution-core/src/lib.rs` — Empty stub crates diverge from documented architecture
   - **Pillar**: Enterprise Architecture
   - **Issue**: Three crates contain only 6–8 lines of doc comments claiming ownership of runtime/workflow/execution layers that actually live in `duckle-runner` and `duckle-duckdb-engine`.
   - **Action**: Update doc headers to mark them as reserved stubs (or align with `ARCHITECTURE.md`).
