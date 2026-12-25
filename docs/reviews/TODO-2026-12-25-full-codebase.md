@@ -291,7 +291,7 @@
   - **Issue**: `JSON.stringify(spec)` runs on every render and `void v.runAsync()` has no `.catch(...)`.
   - **Action**: Memoize `specKey` with `useMemo` and attach `.catch(...)` updating error state.
 
-- [ ] **[BUILD-01]** `frontend/package.json:22` — `@types/prismjs` in runtime `dependencies`
+- [x] **[BUILD-01]** `frontend/package.json:22` — `@types/prismjs` in runtime `dependencies`
   - **Pillar**: Clean Code
   - **Issue**: Type-only package placed under `dependencies` instead of `devDependencies`.
   - **Action**: Move `@types/prismjs` to `devDependencies`.
