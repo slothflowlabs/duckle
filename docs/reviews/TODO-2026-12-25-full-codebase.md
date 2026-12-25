@@ -256,7 +256,7 @@
   - **Issue**: Creates and removes `duckle-mcp-build-<name>-<pid>` in shared `std::env::temp_dir()`.
   - **Action**: Use `tempfile::tempdir()`.
 
-- [ ] **[SEC-23]** `frontend/src/web-shim/tauri-core.ts:13` — Unencoded `cmd` path interpolation
+- [x] **[SEC-23]** `frontend/src/web-shim/tauri-core.ts:13` — Unencoded `cmd` path interpolation
   - **Pillar**: Secure by Design
   - **Issue**: ``fetch(`/api/cmd/${cmd}`, ...)`` does not call `encodeURIComponent(cmd)`.
   - **Action**: Use `` `/api/cmd/${encodeURIComponent(cmd)}` ``.

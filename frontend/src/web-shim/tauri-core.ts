@@ -10,7 +10,7 @@ export async function invoke<T = unknown>(
     cmd: string,
     args?: Record<string, unknown>,
 ): Promise<T> {
-    const res = await fetch(`/api/cmd/${cmd}`, {
+    const res = await fetch(`/api/cmd/${encodeURIComponent(cmd)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(args ?? {}),
