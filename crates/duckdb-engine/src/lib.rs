@@ -1043,6 +1043,48 @@ impl DuckdbEngine {
         }
     }
 
+    /// Stream rows from `view` in bounded `batch_size` pages so warehouse sinks
+    /// (Snowflake, SQL Server, Databricks) can avoid materializing entire large
+    /// tables into `Vec<JsonValue>` at once.
+    #[allow(dead_code)]
+    fn run_view_batches<F>(
+        &self,
+        db: Option<&Path>,
+        secret_prefix: &str,
+        view: &str,
+        batch_size: usize,
+        mut on_batch: F,
+    ) -> Result<usize, EngineError>
+    where
+        F: FnMut(Vec<JsonValue>) -> Result<(), EngineError>,
+    {
+        let page = batch_size.max(1);
+        let mut offset = 0usize;
+        let mut total = 0usize;
+        loop {
+            self.check_cancelled()?;
+            let sql = format!(
+                "{}SELECT * FROM {} LIMIT {} OFFSET {}",
+                secret_prefix,
+                plan::quote_ident(view),
+                page,
+                offset
+            );
+            let rows = self.run_rows(db, &sql)?;
+            if rows.is_empty() {
+                break;
+            }
+            let n = rows.len();
+            on_batch(rows)?;
+            total += n;
+            offset += n;
+            if n < page {
+                break;
+            }
+        }
+        Ok(total)
+    }
+
     /// The run variables set so far, as text, for passing into a child job.
     ///
     /// A child runs in its own database, so a value the parent worked out cannot be
