@@ -223,7 +223,7 @@
   - **Action**: Extract a shared `readSseStream()` helper accepting an `AbortSignal`, and add `signal`/timeout handling to `tauri-core.ts` and `web-fs.ts`.
   - **Verify**: Unit-test `readSseStream()` with chunked frames, malformed JSON, `event: result`, and aborted signal.
 
-- [ ] **[TDD-01]** `frontend/package.json:6-16` — No unit test runner or ESLint configured
+- [x] **[TDD-01]** `frontend/package.json:6-16` — No unit test runner or ESLint configured *(added Vitest runner, `npm test` script, and starter `accounts.test.ts`; ESLint setup can be added in a follow-up)*
   - **Pillar**: TDD
   - **Issue**: `scripts.lint` runs only `tsc --noEmit`, and there is no `test` script or test framework (Vitest/Jest/Testing Library).
   - **Action**: Add Vitest + Testing Library for pure TS helpers (`schema-resolve`, `run-resolve`, `validation`, `tauri-bridge` SSE parser) and ESLint with `react-hooks` rules, wired into CI.
