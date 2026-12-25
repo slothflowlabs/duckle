@@ -2,7 +2,8 @@
 //! through Parquet temp files. Kept out of the core engine so lancedb's arrow 58
 //! / DataFusion / protoc build deps never touch it (the engine stays on arrow
 //! 53). The engine shells out:
-//!   duckle-lance read  --uri <ds> --table <t> [--api-key K --region R --limit N] --out file.parquet
+//!   duckle-lance read  --uri <ds> --table <t> [--region R --limit N] --out file.parquet
+//!   (API key passed via DUCKLE_LANCE_API_KEY env var)
 //!   duckle-lance write --uri <ds> --table <t> --in file.parquet [--mode create|append]
 //! `read` writes the table's rows to a Parquet file the engine ingests via
 //! DuckDB read_parquet; `write` reads a Parquet file the engine produced and
@@ -30,8 +31,11 @@ fn parse_args() -> (String, HashMap<String, String>) {
 async fn connect(args: &HashMap<String, String>) -> Result<lancedb::Connection, String> {
     let uri = args.get("uri").ok_or("--uri required")?;
     let mut b = lancedb::connect(uri);
-    if let Some(k) = args.get("api-key").filter(|s| !s.is_empty()) {
-        b = b.api_key(k);
+    let api_key = std::env::var("DUCKLE_LANCE_API_KEY")
+        .ok()
+        .filter(|s| !s.is_empty());
+    if let Some(k) = api_key {
+        b = b.api_key(&k);
     }
     if let Some(r) = args.get("region").filter(|s| !s.is_empty()) {
         b = b.region(r);

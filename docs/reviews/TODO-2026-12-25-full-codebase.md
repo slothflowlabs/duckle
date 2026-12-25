@@ -91,7 +91,7 @@
   - **Action**: Validate `pipeline_id` is a single plain filename segment (no `/`, `\`, or `..`) before joining.
   - **Verify**: Unit-test `pool_of` with `"../secret"` and assert it does not read outside `pipelines/`.
 
-- [ ] **[SEC-12]** `crates/duckdb-engine/src/connectors.rs:10012-10014`, `crates/duckle-lance/src/main.rs:34-36` — LanceDB `api_key` exposed on child process command line
+- [x] **[SEC-12]** `crates/duckdb-engine/src/connectors.rs:10012-10014`, `crates/duckle-lance/src/main.rs:34-36` — LanceDB `api_key` exposed on child process command line
   - **Pillar**: Secure by Design
   - **Issue**: `duckle-lance` receives `--api-key <secret>` as a CLI argument, making credentials visible in local process listings (`ps`, WMI, Process Explorer).
   - **Action**: Pass the API key via an environment variable (e.g., `DUCKLE_LANCE_API_KEY`) or stdin instead of argv.

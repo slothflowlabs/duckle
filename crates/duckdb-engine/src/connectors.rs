@@ -9930,7 +9930,7 @@ impl DuckdbEngine {
             .arg("--out")
             .arg(&parquet_path);
         if let Some(k) = &spec.api_key {
-            cmd.arg("--api-key").arg(k);
+            cmd.env("DUCKLE_LANCE_API_KEY", k);
         }
         if let Some(r) = &spec.region {
             cmd.arg("--region").arg(r);
@@ -10011,7 +10011,7 @@ impl DuckdbEngine {
             .arg("--mode")
             .arg(&spec.mode);
         if let Some(k) = &spec.api_key {
-            cmd.arg("--api-key").arg(k);
+            cmd.env("DUCKLE_LANCE_API_KEY", k);
         }
         if let Some(r) = &spec.region {
             cmd.arg("--region").arg(r);
