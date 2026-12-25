@@ -62,6 +62,7 @@ mod swarm_relay;
 mod mcp_http;
 mod xsd_cmd;
 mod serve;
+mod serve_http;
 
 const USAGE: &str = "\
 duckle-runner - run a Duckle pipeline headlessly
