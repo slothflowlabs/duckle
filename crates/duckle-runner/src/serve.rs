@@ -579,11 +579,30 @@ pub fn run_web() -> Result<(), String> {
              Whatever is in it will not run here either; the editor does not run schedules."
         ),
     }
+    const MAX_WEB_CONNECTIONS: usize = 64;
+    let active_conns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    struct ConnGuard(Arc<std::sync::atomic::AtomicUsize>);
+    impl Drop for ConnGuard {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        }
+    }
     for stream in listener.incoming() {
         match stream {
-            Ok(s) => {
+            Ok(mut s) => {
+                let prev = active_conns.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                if prev >= MAX_WEB_CONNECTIONS {
+                    active_conns.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                    let _ = write_reply(
+                        &mut s,
+                        &respond_err("503 Service Unavailable", "server busy"),
+                    );
+                    continue;
+                }
+                let guard = ConnGuard(active_conns.clone());
                 let st = state.clone();
                 std::thread::spawn(move || {
+                    let _guard = guard;
                     if let Err(e) = handle_web(s, &st) {
                         eprintln!("duckle-runner: request error: {}", e);
                     }

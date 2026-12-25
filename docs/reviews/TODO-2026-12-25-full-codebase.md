@@ -127,7 +127,7 @@
   - **Action**: Add `cargo audit --file crates/duckle-delta/Cargo.lock` to `.github/workflows/supply-chain.yml`.
   - **Verify**: Confirm `supply-chain.yml` audits both `Cargo.lock` and `crates/duckle-delta/Cargo.lock`.
 
-- [ ] **[ARCH-01]** `crates/duckle-runner/src/serve.rs:582-594` — Unbounded thread-per-connection in `run_web`
+- [x] **[ARCH-01]** `crates/duckle-runner/src/serve.rs:582-594` — Unbounded thread-per-connection in `run_web`
   - **Pillar**: Enterprise Architecture
   - **Issue**: `run_web()` uses raw `TcpListener::incoming()` with unbounded `std::thread::spawn` per accepted socket (unlike `run()`, which uses `axum::serve`). A connect flood exhausts OS threads.
   - **Action**: Replace the raw accept loop with `axum::serve` or bound concurrent connections with a semaphore/thread pool.
