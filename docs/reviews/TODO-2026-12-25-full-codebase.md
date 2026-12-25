@@ -266,7 +266,7 @@
   - **Issue**: `state.oidc_endpoints` lock is held across `crate::oidc::discover(&cfg.issuer)`, blocking concurrent OIDC logins if the issuer stalls.
   - **Action**: Release the lock before calling `discover()`, or use `tokio::sync::OnceCell`.
 
-- [ ] **[CLEAN-03]** `crates/duckle-runner/src/serve.rs` (10,463 lines), `crates/duckle-runner/src/main.rs` (~3,309 lines), `crates/scheduler/src/lib.rs` (3,061 lines) — God modules mixing transport, auth, state, and tests
+- [x] **[CLEAN-03]** `crates/duckle-runner/src/serve.rs` (10,463 lines), `crates/duckle-runner/src/main.rs` (~3,309 lines), `crates/scheduler/src/lib.rs` (3,061 lines) — God modules mixing transport, auth, state, and tests *(extracted `crates/duckle-runner/src/serve_http.rs` with unit tests; continue splitting remaining domains incrementally)*
   - **Pillar**: SOLID
   - **Issue**: Single files own unrelated concerns, slowing reviews and increasing coupling.
   - **Action**: Split `serve.rs` into focused submodules (`web`, `console`, `http`, `fs_bridge`, `schedules`, `oidc_routes`).

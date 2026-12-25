@@ -22,6 +22,9 @@
 use duckle_duckdb_engine::format::strip_bom;
 use duckle_duckdb_engine::{load_run_history, DuckdbEngine, PipelineDoc, RunRecord};
 use serde_json::{json, Value};
+use crate::serve_http::{
+    find_subslice, header_authority, header_host, is_loopback_host, split_query, url_decode,
+};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -1973,19 +1976,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
     Ok(Request { method, path, query, origin, host, authorization, cookie, forwarded_proto, body })
 }
 
-/// Host part of an Origin/Host header value (drop scheme, port, path, ipv6 []).
-fn header_host(s: &str) -> &str {
-    let s = s.trim();
-    let s = s
-        .strip_prefix("http://")
-        .or_else(|| s.strip_prefix("https://"))
-        .unwrap_or(s);
-    let s = s.split('/').next().unwrap_or(s);
-    if let Some(rest) = s.strip_prefix('[') {
-        return rest.split(']').next().unwrap_or(rest);
-    }
-    s.rsplit_once(':').map(|(h, _)| h).unwrap_or(s)
-}
+
 
 /// What to tell an operator starting the editor, about schedules it will not run.
 ///
@@ -2079,9 +2070,7 @@ pub fn is_public_route(method: &str, path: &str) -> bool {
     PUBLIC_ROUTES.contains(&(method, path))
 }
 
-fn is_loopback_host(h: &str) -> bool {
-    matches!(h, "127.0.0.1" | "localhost" | "::1")
-}
+
 
 /// Whether a state-changing POST is allowed. Closes the no-auth CSRF /
 /// DNS-rebinding gap that the web server otherwise has: a cross-origin Origin
@@ -2091,10 +2080,7 @@ fn is_loopback_host(h: &str) -> bool {
 /// guarded; a 0.0.0.0 / explicit-IP bind is an opted-in remote exposure (the
 /// startup banner already warns "no authentication"), so only the cross-origin
 /// check applies there.
-fn header_authority(s: &str) -> &str {
-    let no_scheme = s.split("://").nth(1).unwrap_or(s);
-    no_scheme.split('/').next().unwrap_or(no_scheme)
-}
+
 
 fn guard_local(req: &Request, bind_host: &str) -> bool {
     let bound_loopback = is_loopback_host(bind_host);
@@ -2120,60 +2106,7 @@ fn guard_local(req: &Request, bind_host: &str) -> bool {
 }
 
 
-fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
-}
 
-fn split_query(target: &str) -> (String, HashMap<String, String>) {
-    let mut q = HashMap::new();
-    let (path, qs) = match target.split_once('?') {
-        Some((p, s)) => (p.to_string(), s),
-        None => (target.to_string(), ""),
-    };
-    for pair in qs.split('&').filter(|s| !s.is_empty()) {
-        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        q.insert(url_decode(k), url_decode(v));
-    }
-    (path, q)
-}
-
-fn url_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'%' if i + 2 < bytes.len() => {
-                let h = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]));
-                if let (Some(a), Some(b)) = h {
-                    out.push(a * 16 + b);
-                    i += 3;
-                    continue;
-                }
-                out.push(b'%');
-                i += 1;
-            }
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            c => {
-                out.push(c);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).to_string()
-}
-
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
 
 /// One HTTP response, built rather than written.
 ///
