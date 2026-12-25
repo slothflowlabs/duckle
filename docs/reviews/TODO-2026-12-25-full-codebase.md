@@ -55,7 +55,7 @@
 
 ## Major
 
-- [ ] **[SEC-06]** `crates/duckdb-engine/src/mysql_cdc.rs:270-279` — MySQL CDC wildcard arm silently disables TLS certificate verification
+- [x] **[SEC-06]** `crates/duckdb-engine/src/mysql_cdc.rs:270-279` — MySQL CDC wildcard arm silently disables TLS certificate verification *(explicit mode match; unrecognized modes fail closed)*
   - **Pillar**: Secure by Design
   - **Issue**: `match ssl_mode` uses `_ => ssl = ssl.with_danger_accept_invalid_certs(true)`. Any mode other than `verify_ca`/`verify_identity` (including `required` and typos like `"verify-ca"`) silently disables cert validation instead of failing closed.
   - **Action**: Match known modes explicitly (`"disabled"`, `"preferred"`, `"required"`, `"verify_ca"`, `"verify_identity"`), keep cert verification on for `required` (or gate insecure TLS behind an explicit opt-in flag), and return `Err(...)` for unrecognized values.

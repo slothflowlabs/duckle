@@ -252,6 +252,25 @@ pub(crate) fn decode_panic(payload: Box<dyn std::any::Any + Send>) -> String {
     )
 }
 
+fn build_ssl_opts(ssl_mode: &str) -> Result<Option<SslOpts>, String> {
+    match ssl_mode {
+        "disabled" => Ok(None),
+        "verify_ca" | "verify_identity" => {
+            let mut ssl = SslOpts::default();
+            if let Some(ca) = std::env::var_os("DUCKLE_CA_CERT").filter(|c| !c.is_empty()) {
+                ssl = ssl.with_root_certs(vec![std::path::PathBuf::from(ca).into()]);
+            }
+            ssl = ssl.with_danger_skip_domain_validation(ssl_mode == "verify_ca");
+            Ok(Some(ssl))
+        }
+        // preferred and required encrypt and check nothing, as MySQL's do.
+        "preferred" | "required" => Ok(Some(SslOpts::default().with_danger_accept_invalid_certs(true))),
+        other => Err(format!(
+            "unsupported MySQL ssl_mode '{other}': expected disabled, preferred, required, verify_ca, or verify_identity"
+        )),
+    }
+}
+
 /// Connect with MySQL's ssl modes, `preferred` falling back to a plain
 /// connection only when the server offers no TLS at all.
 pub(crate) async fn connect(host: &str, port: u16, user: &str, password: &str, ssl_mode: &str) -> Result<Conn, String> {
@@ -260,23 +279,12 @@ pub(crate) async fn connect(host: &str, port: u16, user: &str, password: &str, s
         .tcp_port(port)
         .user(Some(user.to_string()))
         .pass(Some(password.to_string()));
-    if ssl_mode == "disabled" {
+    let Some(ssl) = build_ssl_opts(ssl_mode)? else {
         return Conn::new(base).await.map_err(|e| e.to_string());
-    }
+    };
     // mysql_async builds its TLS config on rustls's process default, and this
     // build carries two providers, so without one chosen it would panic.
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let mut ssl = SslOpts::default();
-    match ssl_mode {
-        "verify_ca" | "verify_identity" => {
-            if let Some(ca) = std::env::var_os("DUCKLE_CA_CERT").filter(|c| !c.is_empty()) {
-                ssl = ssl.with_root_certs(vec![std::path::PathBuf::from(ca).into()]);
-            }
-            ssl = ssl.with_danger_skip_domain_validation(ssl_mode == "verify_ca");
-        }
-        // preferred and required encrypt and check nothing, as MySQL's do.
-        _ => ssl = ssl.with_danger_accept_invalid_certs(true),
-    }
     match Conn::new(base.clone().ssl_opts(Some(ssl))).await {
         Err(mysql_async::Error::Driver(mysql_async::DriverError::NoClientSslFlagFromServer)) if ssl_mode == "preferred" => {
             Conn::new(base).await.map_err(|e| e.to_string())
@@ -603,5 +611,18 @@ mod tests {
         assert_ne!(a, default_server_id(Some("orders"), "n2"));
         assert_ne!(a, default_server_id(Some("ordersn"), "1"), "the pipeline and the node do not run together");
         assert!(a >= 1_000_000_000);
+    }
+
+    #[test]
+    fn unrecognized_ssl_mode_fails_closed() {
+        assert!(build_ssl_opts("disabled").unwrap().is_none());
+        assert!(build_ssl_opts("preferred").unwrap().is_some());
+        assert!(build_ssl_opts("required").unwrap().is_some());
+        assert!(build_ssl_opts("verify_ca").unwrap().is_some());
+        assert!(build_ssl_opts("verify_identity").unwrap().is_some());
+        for bad in ["verify-ca", "verify-identity", "strict", "VerifyCa", ""] {
+            let err = build_ssl_opts(bad).unwrap_err();
+            assert!(err.contains("unsupported MySQL ssl_mode"), "got: {err}");
+        }
     }
 }
