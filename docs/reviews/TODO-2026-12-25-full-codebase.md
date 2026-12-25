@@ -175,7 +175,7 @@
   - **Action**: Check actual max length and composite index byte budget before `MODIFY`, returning a clear diagnostic error if exceeded.
   - **Verify**: Test `prefix_keyed` and `primary_key_sql` against a key value > 255 bytes and a 4-column `utf8mb4` composite key.
 
-- [ ] **[ARCH-09]** `crates/duckdb-engine/src/replication/mysql.rs:766-800` — MySQL binlog reader lacks read timeout and silently drops rows missing `TableMapEvent`
+- [x] **[ARCH-09]** `crates/duckdb-engine/src/replication/mysql.rs:766-800` — MySQL binlog reader lacks read timeout and silently drops rows missing `TableMapEvent`
   - **Pillar**: Enterprise Architecture
   - **Issue**: `stream.next().await` loops without a per-read timeout (half-open connections hang forever), and line 790 silently skips row events when `stream.get_tme(...)` returns `None`.
   - **Action**: Wrap `stream.next().await` in `tokio::time::timeout(...)`, and return an explicit error when `get_tme` returns `None`.

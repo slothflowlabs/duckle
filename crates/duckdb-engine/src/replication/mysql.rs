@@ -770,7 +770,11 @@ impl Source {
             let (mut file, mut committed) = (start.0.clone(), start.clone());
             let (mut in_tx, mut xid, mut elsewhere) = (false, 0_u64, 0_u64);
             let mut held: Vec<Change> = Vec::new();
-            while let Some(event) = stream.next().await {
+            const BINLOG_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+            while let Some(event) = tokio::time::timeout(BINLOG_READ_TIMEOUT, stream.next())
+                .await
+                .map_err(|_| "reading the binary log timed out after 60s".to_string())?
+            {
                 let event = event.map_err(|e| format!("reading the binary log: {e}"))?;
                 let header = event.header();
                 let pos = u64::from(header.log_pos());
@@ -789,7 +793,12 @@ impl Source {
                     }
                     Some(EventData::RowsEvent(rows)) => {
                         in_tx = true;
-                        let Some(tme) = stream.get_tme(rows.table_id()) else { continue };
+                        let Some(tme) = stream.get_tme(rows.table_id()) else {
+                            return Err(format!(
+                                "reading the binary log: missing TableMapEvent for table_id {}",
+                                rows.table_id()
+                            ));
+                        };
                         let name = TableName {
                             schema: tme.database_name().into_owned(),
                             table: tme.table_name().into_owned(),
