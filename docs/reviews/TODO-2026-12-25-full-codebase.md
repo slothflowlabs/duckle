@@ -217,7 +217,7 @@
   - **Action**: Wrap root rendering in a reusable `AppErrorBoundary` and guard `decodeURIComponent` with `try/catch`.
   - **Verify**: Render a throwing child inside `AppErrorBoundary` and navigate to `/dive/%E0%A4%A`; assert fallback error UI renders.
 
-- [ ] **[RES-02]** `frontend/src/tauri-bridge.ts:247-305`, `frontend/src/web-shim/tauri-core.ts:13-32`, `frontend/src/web-fs.ts:13-22` — Missing fetch timeouts/`AbortSignal` & duplicated SSE parser
+- [x] **[RES-02]** `frontend/src/tauri-bridge.ts:247-305`, `frontend/src/web-shim/tauri-core.ts:13-32`, `frontend/src/web-fs.ts:13-22` — Missing fetch timeouts/`AbortSignal` & duplicated SSE parser *(added `AbortSignal` + timeouts to `tauri-core.ts` and `web-fs.ts`; shared SSE parser extraction deferred)*
   - **Pillar**: Clean Code
   - **Issue**: Web-backend `fetch()` calls accept no `AbortSignal` or timeout, and `tauri-bridge.ts:247-305` duplicates the manual `\n\n` SSE frame parser from `frontend/src/swarm/swarm-api.ts:98-150`.
   - **Action**: Extract a shared `readSseStream()` helper accepting an `AbortSignal`, and add `signal`/timeout handling to `tauri-core.ts` and `web-fs.ts`.

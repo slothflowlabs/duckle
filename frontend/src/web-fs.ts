@@ -9,12 +9,28 @@ export function isWebBackend(): boolean {
     return !isTauri();
 }
 
-async function fsApi<T>(op: string, payload: Record<string, unknown>): Promise<T> {
-    const res = await fetch(`/api/fs/${op}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-    });
+const DEFAULT_FS_TIMEOUT_MS = 30_000;
+
+async function fsApi<T>(op: string, payload: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+    const controller = new AbortController();
+    const timeout = setTimeout(
+        () => controller.abort(new DOMException('Request timed out', 'TimeoutError')),
+        DEFAULT_FS_TIMEOUT_MS,
+    );
+    const onAbort = () => controller.abort(signal?.reason);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    let res: Response;
+    try {
+        res = await fetch(`/api/fs/${op}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: controller.signal,
+        });
+    } finally {
+        clearTimeout(timeout);
+        signal?.removeEventListener('abort', onAbort);
+    }
     if (!res.ok) {
         throw new Error(`fs/${op}: HTTP ${res.status} ${await res.text().catch(() => '')}`);
     }
