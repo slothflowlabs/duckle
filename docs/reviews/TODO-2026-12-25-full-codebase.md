@@ -286,7 +286,7 @@
   - **Issue**: (a) Early `?` on `cmd.output()` leaks `*.lance-snk-*.parquet`; (b) AI worker pool uses `.lock().unwrap()` across scoped threads; (c) `SQLInstallerErrorW` treats `rc == 100` (`SQL_NO_DATA`) as success; (d) `run_oracle_source` sleeps 1s × 3 on `ORA-01466` without calling `self.check_cancelled()?`.
   - **Action**: Wrap `parquet_path` in an RAII drop guard, recover poisoned mutexes cleanly, check `rc == 0 || rc == 1`, and check cancellation before retry sleeps.
 
-- [ ] **[CLEAN-07]** `frontend/src/dives/VegaChart.tsx:34, 75` — Unhandled `v.runAsync()` promise and per-render `JSON.stringify(spec)`
+- [x] **[CLEAN-07]** `frontend/src/dives/VegaChart.tsx:34, 75` — Unhandled `v.runAsync()` promise and per-render `JSON.stringify(spec)`
   - **Pillar**: Clean Code
   - **Issue**: `JSON.stringify(spec)` runs on every render and `void v.runAsync()` has no `.catch(...)`.
   - **Action**: Memoize `specKey` with `useMemo` and attach `.catch(...)` updating error state.
