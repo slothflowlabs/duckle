@@ -20,6 +20,7 @@ duckle-duckdb-engine = { workspace = true }
 duckle-secrets = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+tempfile = "3.10"
 # The swarm's model calls (swarm.rs, llm.rs). The engine's own version and
 # features, so the build gains no new crate.
 ureq = { version = "2.10", default-features = false, features = ["tls", "json", "gzip"] }
@@ -41,5 +42,4 @@ duckle-duckdb-engine = { workspace = true, features = ["teradata", "db2"] }
 [target.'cfg(all(target_os = "linux", not(target_env = "musl")))'.dependencies]
 duckle-duckdb-engine = { workspace = true, features = ["teradata-static"] }
 
-[dev-dependencies]
-tempfile = "3.10"
+

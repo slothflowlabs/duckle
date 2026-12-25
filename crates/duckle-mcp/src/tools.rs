@@ -2033,12 +2033,11 @@ fn t_build_pipeline(args: &Value) -> Result<Value, String> {
     )?;
 
     // Synthesize the minimal workspace layout `duckle-runner build` understands.
-    let ws = std::env::temp_dir().join(format!(
-        "duckle-mcp-build-{}-{}",
-        sanitize_filename(&name),
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&ws);
+    let tmp = tempfile::Builder::new()
+        .prefix("duckle-mcp-build-")
+        .tempdir()
+        .map_err(|e| format!("tempdir: {e}"))?;
+    let ws = tmp.path();
     std::fs::create_dir_all(ws.join("pipelines")).map_err(|e| format!("mkdir: {e}"))?;
     let pid = "p1";
     let repo = json!([{ "id": pid, "name": name, "type": "pipeline" }]);
@@ -2072,7 +2071,7 @@ fn t_build_pipeline(args: &Value) -> Result<Value, String> {
         cmd.arg("--duckdb").arg(d);
     }
     let output = cmd.output().map_err(|e| format!("spawn duckle-runner: {e}"))?;
-    let _ = std::fs::remove_dir_all(&ws);
+    drop(tmp);
 
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();

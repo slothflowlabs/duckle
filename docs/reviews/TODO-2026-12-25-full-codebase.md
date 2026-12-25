@@ -251,7 +251,7 @@
   - **Issue**: Legacy `enc:v1:` blobs decrypt without AES-GCM AAD (allowing cross-field/connection ciphertext swapping), and non-strict `decrypt_payload_json` silently leaves ciphertext intact on decrypt failure.
   - **Action**: Track a deprecation/re-encryption migration plan for `enc:v1:` and log a warning when `decrypt_value` fails in `decrypt_payload_json`.
 
-- [ ] **[SEC-22]** `crates/duckle-mcp/src/tools.rs:2036-2041` — Predictable PID-based temp directory in `t_build_pipeline`
+- [x] **[SEC-22]** `crates/duckle-mcp/src/tools.rs:2036-2041` — Predictable PID-based temp directory in `t_build_pipeline`
   - **Pillar**: Secure by Design
   - **Issue**: Creates and removes `duckle-mcp-build-<name>-<pid>` in shared `std::env::temp_dir()`.
   - **Action**: Use `tempfile::tempdir()`.
