@@ -241,7 +241,7 @@
   - **Issue**: CI downloads `duckdb-cli-*.tar.gz` via `curl -fL` with no SHA-256 verification.
   - **Action**: Verify `sha256sum` against pinned hashes after each download.
 
-- [ ] **[SEC-20]** `Dockerfile.web:33` — `npm ci || npm install` bypasses lockfile integrity
+- [x] **[SEC-20]** `Dockerfile.web:33` — `npm ci || npm install` bypasses lockfile integrity
   - **Pillar**: Secure by Design
   - **Issue**: Falling back to `npm install` can resolve unpinned transitive dependencies if `package-lock.json` is out of sync.
   - **Action**: Use `RUN npm ci` without the fallback.
