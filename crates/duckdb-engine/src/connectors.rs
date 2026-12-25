@@ -15490,15 +15490,22 @@ impl DuckdbEngine {
                 // leaving the target empty/partial on failure or cancel.
                 let in_txn = !is_upsert && spec.mode == "truncate";
                 if in_txn {
+                    // Use simple_query (raw SQL batch) rather than execute (sp_executesql),
+                    // or SQL Server rejects BEGIN TRANSACTION with error 266.
                     client
-                        .execute("BEGIN TRANSACTION;", &[])
+                        .simple_query("BEGIN TRANSACTION;")
+                        .await
+                        .map_err(|e| format!("begin transaction: {}", e))?
+                        .into_results()
                         .await
                         .map_err(|e| format!("begin transaction: {}", e))?;
                     if let Err(e) = client
                         .execute(format!("TRUNCATE TABLE {}", qualified).as_str(), &[])
                         .await
                     {
-                        let _ = client.execute("ROLLBACK;", &[]).await;
+                        if let Ok(s) = client.simple_query("ROLLBACK;").await {
+                            let _ = s.into_results().await;
+                        }
                         return Err(format!("truncate table: {}", e));
                     }
                 }
@@ -15506,7 +15513,9 @@ impl DuckdbEngine {
                 for chunk in rows.chunks(spec.batch_size) {
                     if cancel.load(Ordering::Relaxed) {
                         if in_txn {
-                            let _ = client.execute("ROLLBACK;", &[]).await;
+                            if let Ok(s) = client.simple_query("ROLLBACK;").await {
+                                let _ = s.into_results().await;
+                            }
                         }
                         return Err("cancelled".to_string());
                     }
@@ -15567,7 +15576,9 @@ impl DuckdbEngine {
                     };
                     if let Err(e) = client.execute(stmt, &[]).await {
                         if in_txn {
-                            let _ = client.execute("ROLLBACK;", &[]).await;
+                            if let Ok(s) = client.simple_query("ROLLBACK;").await {
+                                let _ = s.into_results().await;
+                            }
                         }
                         return Err(format!("execute: {}", e));
                     }
@@ -15575,7 +15586,10 @@ impl DuckdbEngine {
                 }
                 if in_txn {
                     client
-                        .execute("COMMIT;", &[])
+                        .simple_query("COMMIT;")
+                        .await
+                        .map_err(|e| format!("commit transaction: {}", e))?
+                        .into_results()
                         .await
                         .map_err(|e| format!("commit transaction: {}", e))?;
                 }
