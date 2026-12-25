@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   # The Python API writes pipeline JSON the Rust engine has to recognise, and a
   # property name it does not recognise is ignored rather than rejected. That
@@ -127,9 +130,21 @@ jobs:
           set -e
           ver=2.0.1
           case "$RUNNER_OS" in
-            Linux)   asset=duckdb-cli-linux-amd64.tar.gz;  exe=duckdb ;;
-            Windows) asset=duckdb-cli-windows-amd64.tar.gz; exe=duckdb.exe ;;
-            macOS)   asset=duckdb-cli-osx-universal.tar.gz; exe=duckdb ;;
+            Linux)
+              asset=duckdb-cli-linux-amd64.tar.gz
+              exe=duckdb
+              sha256=b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca
+              ;;
+            Windows)
+              asset=duckdb-cli-windows-amd64.tar.gz
+              exe=duckdb.exe
+              sha256=8e40d1e9c53dfd70dd671c1f886506211bd054272e7eed35e8aa979ad7bcc9b7
+              ;;
+            macOS)
+              asset=duckdb-cli-osx-universal.tar.gz
+              exe=duckdb
+              sha256=9d6ea079e8c3b5698f559fc64e7e5e43dd21a51e8a618b29b18de4716299ca40
+              ;;
           esac
           # Use RUNNER_TEMP (a native drive-letter path on Windows) so the
           # binary path resolves for the Rust test process; $HOME is an
@@ -137,6 +152,7 @@ jobs:
           dest="$RUNNER_TEMP/duckdb"
           mkdir -p "$dest"
           curl -fL -o duckdb.tar.gz "https://github.com/duckdb/duckdb/releases/download/v$ver/$asset"
+          echo "$sha256  duckdb.tar.gz" | sha256sum -c -
           tar -xzf duckdb.tar.gz "$exe"
           mv -f "$exe" "$dest/$exe"
           bin="$dest/$exe"
@@ -386,6 +402,7 @@ jobs:
         run: |
           set -e
           curl -fL -o duckdb.tar.gz https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz
+          echo "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca  duckdb.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/duckdb"
           tar -xzf duckdb.tar.gz -C "$RUNNER_TEMP/duckdb"
           echo "DUCKLE_DUCKDB_BIN=$RUNNER_TEMP/duckdb/duckdb" >> "$GITHUB_ENV"
@@ -449,6 +466,7 @@ jobs:
         run: |
           set -e
           curl -fL -o duckdb.tar.gz https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz
+          echo "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca  duckdb.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/duckdb"
           tar -xzf duckdb.tar.gz -C "$RUNNER_TEMP/duckdb"
           echo "DUCKLE_DUCKDB_BIN=$RUNNER_TEMP/duckdb/duckdb" >> "$GITHUB_ENV"
@@ -506,6 +524,7 @@ jobs:
         run: |
           set -e
           curl -fL -o duckdb.tar.gz https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz
+          echo "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca  duckdb.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/duckdb"
           tar -xzf duckdb.tar.gz -C "$RUNNER_TEMP/duckdb"
           echo "DUCKLE_DUCKDB_BIN=$RUNNER_TEMP/duckdb/duckdb" >> "$GITHUB_ENV"
@@ -607,6 +626,7 @@ jobs:
         run: |
           set -e
           curl -fL -o duckdb.tar.gz https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz
+          echo "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca  duckdb.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/duckdb"
           tar -xzf duckdb.tar.gz -C "$RUNNER_TEMP/duckdb"
           echo "DUCKLE_DUCKDB_BIN=$RUNNER_TEMP/duckdb/duckdb" >> "$GITHUB_ENV"
@@ -646,6 +666,7 @@ jobs:
         run: |
           set -e
           curl -fL -o duckdb.tar.gz https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz
+          echo "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca  duckdb.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/duckdb"
           tar -xzf duckdb.tar.gz -C "$RUNNER_TEMP/duckdb"
           echo "DUCKLE_DUCKDB_BIN=$RUNNER_TEMP/duckdb/duckdb" >> "$GITHUB_ENV"
@@ -680,6 +701,7 @@ jobs:
         run: |
           set -e
           curl -fL -o duckdb.tar.gz https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz
+          echo "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca  duckdb.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/duckdb"
           tar -xzf duckdb.tar.gz -C "$RUNNER_TEMP/duckdb"
           echo "DUCKLE_DUCKDB_BIN=$RUNNER_TEMP/duckdb/duckdb" >> "$GITHUB_ENV"
@@ -726,6 +748,7 @@ jobs:
         run: |
           set -e
           curl -fL -o duckdb.tar.gz https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz
+          echo "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca  duckdb.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/duckdb"
           tar -xzf duckdb.tar.gz -C "$RUNNER_TEMP/duckdb"
           echo "DUCKLE_DUCKDB_BIN=$RUNNER_TEMP/duckdb/duckdb" >> "$GITHUB_ENV"
@@ -768,6 +791,7 @@ jobs:
         run: |
           set -e
           curl -fL -o duckdb.tar.gz https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz
+          echo "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca  duckdb.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/duckdb"
           tar -xzf duckdb.tar.gz -C "$RUNNER_TEMP/duckdb"
           echo "DUCKLE_DUCKDB_BIN=$RUNNER_TEMP/duckdb/duckdb" >> "$GITHUB_ENV"
@@ -818,6 +842,7 @@ jobs:
         run: |
           set -e
           curl -fL -o duckdb.tar.gz https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz
+          echo "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca  duckdb.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/duckdb"
           tar -xzf duckdb.tar.gz -C "$RUNNER_TEMP/duckdb"
           echo "DUCKLE_DUCKDB_BIN=$RUNNER_TEMP/duckdb/duckdb" >> "$GITHUB_ENV"
@@ -854,6 +879,7 @@ jobs:
         run: |
           set -e
           curl -fL -o duckdb.tar.gz https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz
+          echo "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca  duckdb.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/duckdb"
           tar -xzf duckdb.tar.gz -C "$RUNNER_TEMP/duckdb"
           echo "DUCKLE_DUCKDB_BIN=$RUNNER_TEMP/duckdb/duckdb" >> "$GITHUB_ENV"
@@ -946,6 +972,7 @@ jobs:
         run: |
           set -e
           curl -fL -o duckdb.tar.gz https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz
+          echo "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca  duckdb.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/duckdb"
           tar -xzf duckdb.tar.gz -C "$RUNNER_TEMP/duckdb"
           echo "DUCKLE_DUCKDB_BIN=$RUNNER_TEMP/duckdb/duckdb" >> "$GITHUB_ENV"
@@ -1014,6 +1041,7 @@ jobs:
         run: |
           set -e
           curl -fL -o duckdb.tar.gz https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz
+          echo "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca  duckdb.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/duckdb"
           tar -xzf duckdb.tar.gz -C "$RUNNER_TEMP/duckdb"
           echo "DUCKLE_DUCKDB_BIN=$RUNNER_TEMP/duckdb/duckdb" >> "$GITHUB_ENV"

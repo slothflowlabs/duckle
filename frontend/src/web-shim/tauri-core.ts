@@ -6,15 +6,32 @@
 // every `invoke(cmd, args)` becomes an HTTP POST to the duckle-runner web API.
 // Only `invoke` and `Channel` are imported from core across the frontend.
 
+const DEFAULT_FETCH_TIMEOUT_MS = 120_000;
+
 export async function invoke<T = unknown>(
     cmd: string,
     args?: Record<string, unknown>,
+    opts?: { signal?: AbortSignal; timeoutMs?: number },
 ): Promise<T> {
-    const res = await fetch(`/api/cmd/${cmd}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(args ?? {}),
-    });
+    const controller = new AbortController();
+    const timeout = setTimeout(
+        () => controller.abort(new DOMException('Request timed out', 'TimeoutError')),
+        opts?.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS,
+    );
+    const onAbort = () => controller.abort(opts?.signal?.reason);
+    opts?.signal?.addEventListener('abort', onAbort, { once: true });
+    let res: Response;
+    try {
+        res = await fetch(`/api/cmd/${encodeURIComponent(cmd)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(args ?? {}),
+            signal: controller.signal,
+        });
+    } finally {
+        clearTimeout(timeout);
+        opts?.signal?.removeEventListener('abort', onAbort);
+    }
     if (!res.ok) {
         // Desktop-only commands are not implemented on the web backend, which
         // answers 404. The shared frontend invokes some of these unconditionally

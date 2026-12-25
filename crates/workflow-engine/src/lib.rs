@@ -1,6 +1,6 @@
-//! Duckle workflow engine.
+//! Duckle workflow engine (reserved stub).
 //!
-//! Validates pipeline DAGs, propagates schemas, applies optimizer passes,
-//! and produces engine-agnostic logical plans for `duckle-execution-core`.
+//! Currently unimplemented here: DAG validation, schema propagation, and SQL
+//! planning live in `crates/duckdb-engine`.
 //!
-//! See `ARCHITECTURE.md` for the design.
+//! See `ARCHITECTURE.md` for the planned design.

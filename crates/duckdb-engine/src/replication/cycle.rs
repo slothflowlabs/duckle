@@ -1974,7 +1974,7 @@ fn prefix_keyed(engine: &DuckdbEngine, target: &TargetSpec, table: &TableName, k
     let rows = engine
         .run_rows(None, &format!("{attach}SELECT * FROM mysql_query('duckle_src', {});", lit(&inner)))
         .map_err(|e| e.to_string())?;
-    Ok(rows
+    let out: Vec<(String, &'static str)> = rows
         .iter()
         .filter_map(|r| {
             let col = r["col"].as_str()?;
@@ -1985,7 +1985,21 @@ fn prefix_keyed(engine: &DuckdbEngine, target: &TargetSpec, table: &TableName, k
             };
             key.iter().find(|k| k.eq_ignore_ascii_case(col)).map(|k| (k.clone(), ty))
         })
-        .collect())
+        .collect();
+    // Guard against exceeding InnoDB's 3072-byte composite index key limit
+    // (utf8mb4 VARCHAR(255) uses up to 255 * 4 = 1020 bytes; VARBINARY(255) = 255).
+    let index_bytes: usize = out
+        .iter()
+        .map(|(_, ty)| if *ty == "VARCHAR(255)" { 255 * 4 } else { 255 })
+        .sum();
+    if index_bytes > 3072 {
+        return Err(format!(
+            "{table} on {}: coerced primary key ({}) would require up to {index_bytes} bytes, exceeding InnoDB's 3072-byte index limit",
+            target.name,
+            out.iter().map(|(c, _)| c.as_str()).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    Ok(out)
 }
 
 /// The columns a target's copy of `table` has now; None for a target that

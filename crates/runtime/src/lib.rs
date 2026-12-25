@@ -1,6 +1,6 @@
-//! Duckle runtime.
+//! Duckle runtime (reserved stub).
 //!
-//! Owns the process lifecycle, holds shared app state, and routes IPC
-//! commands from the desktop shell to the workflow and execution layers.
+//! Currently unimplemented here: process lifecycle, shared state, and IPC
+//! routing live in `apps/desktop` and `crates/duckle-runner`.
 //!
-//! See `ARCHITECTURE.md` for the design.
+//! See `ARCHITECTURE.md` for the planned design.

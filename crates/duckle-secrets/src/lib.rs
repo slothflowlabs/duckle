@@ -259,9 +259,14 @@ fn transform(
                         }
                     } else if is_encrypted(s) {
                         // Decrypt stays lenient: a missing/legacy value loads
-                        // unchanged rather than failing the read.
-                        if let Ok(dec) = decrypt_value(key, &aad_for(context, k), s) {
-                            *v = JsonValue::String(dec);
+                        // unchanged rather than failing the read, but log so
+                        // failures are visible.
+                        match decrypt_value(key, &aad_for(context, k), s) {
+                            Ok(dec) => *v = JsonValue::String(dec),
+                            Err(e) => eprintln!(
+                                "duckle-secrets: warning: failed to decrypt field '{}' in '{}': {}",
+                                k, context, e
+                            ),
                         }
                     }
                 } else {
@@ -324,12 +329,38 @@ fn any_encrypted(value: &JsonValue) -> bool {
     }
 }
 
+/// Reject connection IDs that could escape `<workspace>/connections/`.
+fn validate_connection_id(id: &str) -> Result<(), String> {
+    if id.is_empty()
+        || id == "."
+        || id == ".."
+        || id.contains('/')
+        || id.contains('\\')
+        || id.contains('\0')
+        || id.contains(':')
+    {
+        return Err(format!("invalid connection id '{}'", id));
+    }
+    let mut comps = Path::new(id).components();
+    match (comps.next(), comps.next()) {
+        (Some(std::path::Component::Normal(_)), None) => Ok(()),
+        _ => Err(format!("invalid connection id '{}'", id)),
+    }
+}
+
 /// Run-time load of `<workspace>/connections/<id>.json`, decrypted. STRICT:
 /// a missing file, or an `enc:v1:` field that cannot be decrypted (missing or
 /// wrong workspace key), is an error - unlike the lenient editor-facing
 /// [`decrypt_payload_json`].
 pub fn load_connection(workspace: &Path, id: &str) -> Result<JsonValue, String> {
-    let path = workspace.join("connections").join(format!("{}.json", id));
+    validate_connection_id(id)?;
+    let conns_dir = workspace.join("connections");
+    let path = conns_dir.join(format!("{}.json", id));
+    if let (Ok(canon_dir), Ok(canon_path)) = (conns_dir.canonicalize(), path.canonicalize()) {
+        if !canon_path.starts_with(&canon_dir) {
+            return Err(format!("invalid connection id '{}'", id));
+        }
+    }
     let txt = std::fs::read_to_string(&path).map_err(|e| {
         format!(
             "connection '{}' not found under {} ({})",
@@ -1430,5 +1461,24 @@ mod tests {
         assert!(has_connection_refs(&[sf]));
         assert!(has_connection_refs(&[s3])); // #185: any kind of ref now counts
         assert!(!has_connection_refs(&[bare]));
+    }
+
+    #[test]
+    fn load_connection_rejects_path_traversal() {
+        let ws = temp_ws("traversal");
+        std::fs::write(ws.join("secret.json"), r#"{"kind":"http","token":"nope"}"#).unwrap();
+        for bad in ["", ".", "..", "../secret", r"..\secret", "sub/a", "/etc/passwd", r"C:\secret", "a\0b"] {
+            let err = load_connection(&ws, bad).unwrap_err();
+            assert!(
+                err.contains("invalid connection id"),
+                "expected invalid connection id for {:?}, got: {}",
+                bad,
+                err
+            );
+        }
+        let mut props = serde_json::json!({ "connectionRef": "../secret" });
+        let err = resolve_connection_ref_props(&ws, "src.salesforce", &mut props).unwrap_err();
+        assert!(err.contains("invalid connection id"), "got: {}", err);
+        let _ = std::fs::remove_dir_all(&ws);
     }
 }

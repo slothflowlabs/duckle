@@ -324,32 +324,49 @@ pub fn extract_to_cache(payload: &[u8]) -> Result<PathBuf, String> {
     }
 }
 
+/// Per-entry and total decompression caps for embedded artifact payloads.
+const MAX_ZIP_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_ZIP_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
 /// Unzip a payload into `dest`, sanitizing entry names (reject absolute
 /// paths and any `..` component) and recreating parent dirs. On unix the
 /// bundled `bin/duckdb` is made executable.
 fn unzip_into(payload: &[u8], dest: &Path) -> Result<(), String> {
     let cursor = std::io::Cursor::new(payload);
     let mut archive = ZipArchive::new(cursor).map_err(|e| format!("open zip: {}", e))?;
+    let mut total_written: u64 = 0;
     for i in 0..archive.len() {
-        let mut entry = archive
+        let entry = archive
             .by_index(i)
             .map_err(|e| format!("zip entry {}: {}", i, e))?;
         let name = entry
             .name()
             .map_err(|e| format!("zip entry {}: {}", i, e))?
             .into_owned();
+        if entry.is_dir() {
+            let rel = sanitize_entry(&name)?;
+            std::fs::create_dir_all(dest.join(&rel))
+                .map_err(|e| format!("mkdir {}: {}", name, e))?;
+            continue;
+        }
         let rel = sanitize_entry(&name)?;
         let out_path = dest.join(&rel);
         if let Some(parent) = out_path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("mkdir {}: {}", parent.display(), e))?;
         }
-        let mut bytes = Vec::with_capacity(entry.size() as usize);
-        entry
-            .read_to_end(&mut bytes)
-            .map_err(|e| format!("read entry {}: {}", name, e))?;
-        std::fs::write(&out_path, &bytes)
-            .map_err(|e| format!("write {}: {}", out_path.display(), e))?;
+        let remaining_total = MAX_ZIP_TOTAL_BYTES.saturating_sub(total_written);
+        let limit = MAX_ZIP_ENTRY_BYTES.min(remaining_total);
+        let mut out_file = std::fs::File::create(&out_path)
+            .map_err(|e| format!("create {}: {}", out_path.display(), e))?;
+        let mut limited = entry.take(limit.saturating_add(1));
+        let written = std::io::copy(&mut limited, &mut out_file)
+            .map_err(|e| format!("extract entry {}: {}", name, e))?;
+        if written > limit {
+            let _ = std::fs::remove_file(&out_path);
+            return Err(format!("zip entry '{}' exceeds extraction size limit", name));
+        }
+        total_written = total_written.saturating_add(written);
     }
     // The bundled duckdb must be runnable after extraction on unix.
     set_exec_755(&dest.join("bin").join("duckdb"))?;

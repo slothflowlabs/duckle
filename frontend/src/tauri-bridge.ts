@@ -1,5 +1,6 @@
 import type { ComponentDef } from './workflow-ui/palette-data';
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { readSseStream } from './sse';
 import { isTauri } from './tauri-dialog';
 import { isWebBackend } from './web-fs';
 import { getWorkspacePath } from './workspace';
@@ -273,35 +274,16 @@ async function runViaSse(
             return fail(`run failed: HTTP ${res.status}${reason ? ` - ${reason}` : ''}`);
         }
         if (!res.body) return fail('run failed: HTTP ' + res.status);
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buf = '';
         let result: RunResult | null = null;
-        for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buf += decoder.decode(value, { stream: true });
-            // SSE frames are separated by a blank line.
-            let sep: number;
-            while ((sep = buf.indexOf('\n\n')) >= 0) {
-                const frame = buf.slice(0, sep);
-                buf = buf.slice(sep + 2);
-                let isResult = false;
-                let data = '';
-                for (const line of frame.split('\n')) {
-                    if (line.startsWith('event:')) isResult = line.slice(6).trim() === 'result';
-                    else if (line.startsWith('data:')) data += line.slice(5).trim();
-                }
-                if (!data) continue;
-                try {
-                    const obj = JSON.parse(data);
-                    if (isResult) result = obj as RunResult;
-                    else onEvent?.(obj as PipelineEvent);
-                } catch {
-                    // ignore a malformed frame
-                }
+        await readSseStream(res.body, ({ event, data }) => {
+            try {
+                const obj = JSON.parse(data);
+                if (event === 'result') result = obj as RunResult;
+                else onEvent?.(obj as PipelineEvent);
+            } catch {
+                // ignore a malformed frame
             }
-        }
+        });
         return result ?? fail('run produced no result');
     } catch (err) {
         return fail(String(err));

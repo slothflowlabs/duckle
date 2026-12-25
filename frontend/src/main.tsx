@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/inter';
 import './i18n';            // bootstraps i18next; sets document.dir for RTL
 import App from './App';
+import { AppErrorBoundary } from './AppErrorBoundary';
 import { ShareView } from './ShareView';
 import { ThemeProvider } from './theme';
 import { isTauri } from './tauri-dialog';
@@ -20,16 +21,33 @@ if (!rootEl) {
 
 // Standalone read-only share routes: /dive/<id> and /dash/<id>. Anything else
 // is the full editor.
+function safeDecodeShareId(raw: string): string | null {
+    try {
+        return decodeURIComponent(raw);
+    } catch {
+        return null;
+    }
+}
+
 const shareMatch = window.location.pathname.match(/^\/(dive|dash)\/(.+?)\/?$/);
+const shareId = shareMatch ? safeDecodeShareId(shareMatch[2]) : null;
 
 createRoot(rootEl).render(
     <StrictMode>
         <ThemeProvider>
-            {shareMatch ? (
-                <ShareView kind={shareMatch[1] as 'dive' | 'dash'} id={decodeURIComponent(shareMatch[2])} />
-            ) : (
-                <App />
-            )}
+            <AppErrorBoundary>
+                {shareMatch ? (
+                    shareId === null ? (
+                        <div role="alert" style={{ padding: 24, textAlign: 'center' }}>
+                            Invalid share link.
+                        </div>
+                    ) : (
+                        <ShareView kind={shareMatch[1] as 'dive' | 'dash'} id={shareId} />
+                    )
+                ) : (
+                    <App />
+                )}
+            </AppErrorBoundary>
         </ThemeProvider>
     </StrictMode>,
 );

@@ -1,16 +1,19 @@
-# Duckle Web Editor (#75) - self-hosted, single-tenant, no auth.
+# Duckle Web Editor (#75) - self-hosted, single-tenant.
 #   docker compose -f docker-compose.web.yml up --build
-#   open http://localhost:8080
+#   open http://127.0.0.1:8080
 #
-# Your pipelines + data live in ./workspace on the host (local-first). Bind to a
-# trusted network / put a reverse proxy with auth in front before exposing it.
+# Your pipelines + data live in ./workspace on the host (local-first).
+# Bound to loopback (127.0.0.1) by default. Before exposing beyond localhost,
+# set DUCKLE_CONSOLE_TOKEN and put a reverse proxy with HTTPS in front.
 services:
   duckle-web:
     build:
       context: .
       dockerfile: Dockerfile.web
+    # environment:
+    #   - DUCKLE_CONSOLE_TOKEN=replace-with-a-strong-token
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     volumes:
       - ./workspace:/workspace
     restart: unless-stopped

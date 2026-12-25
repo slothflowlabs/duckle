@@ -579,11 +579,30 @@ pub fn run_web() -> Result<(), String> {
              Whatever is in it will not run here either; the editor does not run schedules."
         ),
     }
+    const MAX_WEB_CONNECTIONS: usize = 64;
+    let active_conns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    struct ConnGuard(Arc<std::sync::atomic::AtomicUsize>);
+    impl Drop for ConnGuard {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        }
+    }
     for stream in listener.incoming() {
         match stream {
-            Ok(s) => {
+            Ok(mut s) => {
+                let prev = active_conns.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                if prev >= MAX_WEB_CONNECTIONS {
+                    active_conns.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                    let _ = write_reply(
+                        &mut s,
+                        &respond_err("503 Service Unavailable", "server busy"),
+                    );
+                    continue;
+                }
+                let guard = ConnGuard(active_conns.clone());
                 let st = state.clone();
                 std::thread::spawn(move || {
+                    let _guard = guard;
                     if let Err(e) = handle_web(s, &st) {
                         eprintln!("duckle-runner: request error: {}", e);
                     }
@@ -645,7 +664,7 @@ fn web_gate(
     needed: console_auth::Role,
     action: &str,
 ) -> Result<console_auth::Identity, Reply> {
-    if req.method == "POST" && req.path.starts_with("/api/") && !guard_local(req, &state.host) {
+    if !guard_local(req, &state.host) {
         return Err(respond_403("blocked: cross-origin or non-local request"));
     }
     let Some(who) = state.console.identify(req.authorization.as_deref(), req.cookie.as_deref())
@@ -700,8 +719,10 @@ fn handle_web(mut stream: TcpStream, state: &WebState) -> Result<(), String> {
 
 /// Decide what the editor answers, without touching a socket.
 fn route_web(req: &Request, state: &WebState) -> Reply {
-    // Block cross-origin / non-local state-changing POSTs (CSRF + DNS-rebind).
-    if req.method == "POST" && req.path.starts_with("/api/") && !guard_local(&req, &state.host) {
+    // Block cross-origin / non-local requests (CSRF + DNS-rebind) across API and MCP.
+    if (req.path.starts_with("/api/") || req.path == crate::mcp_http::PATH)
+        && !guard_local(&req, &state.host)
+    {
         return respond_403("blocked: cross-origin or non-local request");
     }
     // The editor's MCP endpoint, behind the editor's own gate: an operator's, and an
@@ -725,7 +746,10 @@ fn route_web(req: &Request, state: &WebState) -> Reply {
         if let Some(reply) = probe_reply(&req.path, &state.workspace, None) {
             return reply;
         }
-        return web_sign_in(state, &req);
+        if req.method == "POST" && req.path == "/api/session" {
+            return web_sign_in(state, &req);
+        }
+        return respond_err("404 Not Found", "not found");
     }
     // Parse the route ONCE, here, and let both the gate and the dispatcher use
     // the result. They used to parse the path separately - the gate with
@@ -852,8 +876,8 @@ fn dispatch_fs(state: &WebState, op: &str, body: &[u8]) -> Reply {
 }
 
 /// Resolve `path` (absolute or relative) and ensure it stays inside the
-/// workspace. Lexical normalization (no symlink follow needed) is enough since
-/// we only ever read/write plain files the editor created.
+/// workspace even after following symlinks (including for not-yet-existing
+/// write targets via their longest existing ancestor).
 pub(crate) fn confine_to_workspace(workspace: &Path, path: &str) -> Result<PathBuf, String> {
     if path.is_empty() {
         return Err("path required".into());
@@ -872,6 +896,37 @@ pub(crate) fn confine_to_workspace(workspace: &Path, path: &str) -> Result<PathB
             other => normalized.push(other.as_os_str()),
         }
     }
+    // Resolve symlinks: canonicalize the longest existing ancestor and re-join
+    // the non-existing tail. Reject dangling symlinks (symlink_metadata ok,
+    // canonicalize err) because writing through one could create a file outside
+    // the workspace.
+    let canon_ws = workspace.canonicalize().unwrap_or_else(|_| workspace.to_path_buf());
+    let mut cur = normalized.clone();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let resolved = loop {
+        match cur.canonicalize() {
+            Ok(mut base) => {
+                for part in tail.into_iter().rev() {
+                    base.push(part);
+                }
+                break base;
+            }
+            Err(_) => {
+                if cur.symlink_metadata().is_ok() {
+                    return Err("path escapes the workspace".into());
+                }
+                match cur.file_name() {
+                    Some(name) => {
+                        tail.push(name.to_os_string());
+                        if !cur.pop() {
+                            break normalized.clone();
+                        }
+                    }
+                    None => break normalized.clone(),
+                }
+            }
+        }
+    };
     // Compare normalized strings: tolerate \ vs /, the \\?\ prefix, and (on
     // Windows) case so the browser-built path matches the server workspace.
     let norm = |p: &Path| {
@@ -884,7 +939,7 @@ pub(crate) fn confine_to_workspace(workspace: &Path, path: &str) -> Result<PathB
     // A plain prefix test lets a SIBLING through: with a workspace of `/srv/duckle`,
     // the string `/srv/duckle-backup/x` starts with it. Require the boundary to fall
     // on a separator, or the paths to be equal.
-    let (n, w) = (norm(&normalized), norm(workspace));
+    let (n, w) = (norm(&resolved), norm(&canon_ws));
     if !(n == w || n.starts_with(&format!("{w}/"))) {
         return Err("path escapes the workspace".into());
     }
@@ -898,10 +953,14 @@ pub(crate) fn confine_to_workspace(workspace: &Path, path: &str) -> Result<PathB
         || rel.starts_with(".duckle/keys/")
         || rel == ".duckle/secrets"
         || rel.starts_with(".duckle/secrets/")
+        || rel == ".duckle/console.db"
+        || rel.starts_with(".duckle/console.db-")
+        || rel == ".duckle/accounts.json"
+        || rel.starts_with(".duckle/accounts.json.")
     {
         return Err("that path holds key material and is not reachable through the file API".into());
     }
-    Ok(normalized)
+    Ok(resolved)
 }
 
 /// The body of the two connection-secret commands, split out from the socket
@@ -1834,11 +1893,12 @@ const MAX_BODY: usize = 32 << 20;
 fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
     // Both directions: a client that stops reading must not pin the thread on
     // a blocked write either.
-    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(READ_TIMEOUT));
+    stream.set_read_timeout(Some(READ_TIMEOUT)).map_err(|e| e.to_string())?;
+    stream.set_write_timeout(Some(READ_TIMEOUT)).map_err(|e| e.to_string())?;
     // Read until the end of headers (\r\n\r\n), then the body by Content-Length.
     let mut buf = Vec::with_capacity(2048);
     let mut tmp = [0u8; 2048];
+    let mut scanned = 0usize;
     let header_end;
     loop {
         let n = stream.read(&mut tmp).map_err(|e| e.to_string())?;
@@ -1846,11 +1906,13 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
             return Err("connection closed before request".into());
         }
         buf.extend_from_slice(&tmp[..n]);
-        if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
-            header_end = pos;
+        let start = scanned.saturating_sub(3);
+        if let Some(rel) = find_subslice(&buf[start..], b"\r\n\r\n") {
+            header_end = start + rel;
             break;
         }
-        if buf.len() > 1 << 20 {
+        scanned = buf.len();
+        if buf.len() > 64 * 1024 {
             return Err("request headers too large".into());
         }
     }
@@ -1863,6 +1925,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
     let (path, query) = split_query(&raw_target);
 
     let mut content_length = 0usize;
+    let mut saw_content_length = false;
     let mut origin = None;
     let mut host = None;
     let mut authorization = None;
@@ -1871,8 +1934,17 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             let key = k.trim();
-            if key.eq_ignore_ascii_case("content-length") {
-                content_length = v.trim().parse().unwrap_or(0);
+            if key.eq_ignore_ascii_case("transfer-encoding") {
+                return Err("Transfer-Encoding is not supported".into());
+            } else if key.eq_ignore_ascii_case("content-length") {
+                if saw_content_length {
+                    return Err("duplicate Content-Length header".into());
+                }
+                saw_content_length = true;
+                content_length = v
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| "invalid Content-Length header".to_string())?;
             } else if key.eq_ignore_ascii_case("origin") {
                 origin = Some(v.trim().to_string());
             } else if key.eq_ignore_ascii_case("host") {
@@ -2019,6 +2091,11 @@ fn is_loopback_host(h: &str) -> bool {
 /// guarded; a 0.0.0.0 / explicit-IP bind is an opted-in remote exposure (the
 /// startup banner already warns "no authentication"), so only the cross-origin
 /// check applies there.
+fn header_authority(s: &str) -> &str {
+    let no_scheme = s.split("://").nth(1).unwrap_or(s);
+    no_scheme.split('/').next().unwrap_or(no_scheme)
+}
+
 fn guard_local(req: &Request, bind_host: &str) -> bool {
     let bound_loopback = is_loopback_host(bind_host);
     if bound_loopback {
@@ -2030,8 +2107,12 @@ fn guard_local(req: &Request, bind_host: &str) -> bool {
     }
     if let Some(o) = req.origin.as_deref() {
         let oh = header_host(o);
-        let same_as_host = req.host.as_deref().map(header_host) == Some(oh);
-        if !(is_loopback_host(oh) || oh == bind_host || same_as_host) {
+        let same_origin = req
+            .host
+            .as_deref()
+            .map(|h| header_authority(h).eq_ignore_ascii_case(header_authority(o)))
+            .unwrap_or(false);
+        if !(same_origin || (!bound_loopback && oh == bind_host)) {
             return false;
         }
     }
@@ -2510,17 +2591,21 @@ fn oidc_route(req: &Request, state: &State) -> Reply {
         // saying "unauthorised" would suggest there is one to get past.
         return respond_err("404 Not Found", "this server has no OIDC login configured");
     };
-    // Discovered lazily and cached, so a provider that is briefly unavailable
-    // delays a login rather than preventing the server from starting.
-    let endpoints = {
-        let mut slot = state.oidc_endpoints.lock().unwrap_or_else(|p| p.into_inner());
-        if slot.is_none() {
-            match crate::oidc::discover(&cfg.issuer) {
-                Ok(e) => *slot = Some(e),
-                Err(e) => return respond_err("502 Bad Gateway", &e),
+    // Discovered lazily and cached, without holding the mutex across network I/O.
+    let cached = state
+        .oidc_endpoints
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    let endpoints = match cached {
+        Some(e) => e,
+        None => match crate::oidc::discover(&cfg.issuer) {
+            Ok(e) => {
+                let mut slot = state.oidc_endpoints.lock().unwrap_or_else(|p| p.into_inner());
+                slot.get_or_insert(e).clone()
             }
-        }
-        slot.clone().expect("just discovered")
+            Err(e) => return respond_err("502 Bad Gateway", &e),
+        },
     };
 
     if req.path == OIDC_LOGIN_PATH {
@@ -5870,14 +5955,22 @@ async fn console_authed(
     request: axum::extract::Request,
 ) -> axum::response::Response {
     let (parts, body) = request.into_parts();
-    let bytes = axum::body::to_bytes(body, MAX_BODY).await.unwrap_or_default();
+    let bytes = match axum::body::to_bytes(body, MAX_BODY).await {
+        Ok(b) => b,
+        Err(_) => {
+            return respond_err("413 Payload Too Large", "request body exceeds maximum size")
+                .into_response();
+        }
+    };
     let req = request_from_parts(&parts, bytes.to_vec());
     // A handler can run a pipeline, which blocks for as long as the pipeline takes, so it
     // does not belong on a thread the runtime needs for accepting connections.
     match tokio::task::spawn_blocking(move || dispatch_console(&req, &state, caller.0)).await {
         Ok(reply) => reply.into_response(),
-        Err(e) => respond_err("500 Internal Server Error", &format!("handler panicked: {e}"))
-            .into_response(),
+        Err(e) => {
+            eprintln!("console handler panicked: {e}");
+            respond_err("500 Internal Server Error", "request failed").into_response()
+        }
     }
 }
 
@@ -5888,7 +5981,13 @@ async fn console_public(
     request: axum::extract::Request,
 ) -> axum::response::Response {
     let (parts, body) = request.into_parts();
-    let bytes = axum::body::to_bytes(body, MAX_BODY).await.unwrap_or_default();
+    let bytes = match axum::body::to_bytes(body, MAX_BODY).await {
+        Ok(b) => b,
+        Err(_) => {
+            return respond_err("413 Payload Too Large", "request body exceeds maximum size")
+                .into_response();
+        }
+    };
     let req = request_from_parts(&parts, bytes.to_vec());
     match authorize(&req, &state) {
         Access::Refused(reply) => reply.into_response(),
@@ -7753,6 +7852,10 @@ mod tests {
             ".duckle/keys",
             ".duckle/secrets/git.json",
             "pipelines/../.duckle/keys/secret.key",
+            ".duckle/console.db",
+            ".duckle/console.db-wal",
+            ".duckle/console.db-shm",
+            ".duckle/accounts.json",
         ] {
             assert!(
                 confine_to_workspace(&ws, path).is_err(),
@@ -7773,6 +7876,27 @@ mod tests {
             confine_to_workspace(&ws, &sibling).is_err(),
             "a sibling directory sharing the workspace name prefix was accepted"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_cannot_escape_workspace_or_reach_key_material() {
+        use std::os::unix::fs::symlink;
+        let outer = tempfile::tempdir().unwrap();
+        let ws = outer.path().join("ws");
+        std::fs::create_dir_all(ws.join(".duckle/keys")).unwrap();
+        let secret = outer.path().join("outside.txt");
+        std::fs::write(&secret, "secret").unwrap();
+        let key = ws.join(".duckle/keys/secret.key");
+        std::fs::write(&key, "key").unwrap();
+        symlink(&secret, ws.join("escape.txt")).unwrap();
+        symlink(&key, ws.join("key-link.txt")).unwrap();
+        let dangling_target = outer.path().join("new-outside.txt");
+        symlink(&dangling_target, ws.join("dangling.txt")).unwrap();
+        let ws = ws.canonicalize().unwrap();
+        assert!(confine_to_workspace(&ws, "escape.txt").is_err());
+        assert!(confine_to_workspace(&ws, "key-link.txt").is_err());
+        assert!(confine_to_workspace(&ws, "dangling.txt").is_err());
     }
 
     /// `/api/run_stream` executes a pipeline supplied in the request body, and
