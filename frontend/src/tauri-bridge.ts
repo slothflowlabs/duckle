@@ -447,63 +447,16 @@ export async function externalComponents(
     }
 }
 
-export async function workspaceCatalog(workspace: string): Promise<CatalogView> {
-    return await invoke<CatalogView>('workspace_catalog', { workspace });
-}
-
-export async function workspaceCatalogRebuild(workspace: string): Promise<CatalogView> {
-    return await invoke<CatalogView>('workspace_catalog_rebuild', { workspace });
-}
-
-export async function workspaceCatalogAnnotate(args: {
-    workspace: string;
-    pipelines: boolean;
-    name: string;
-    owner?: string | null;
-    contact?: string | null;
-    description?: string | null;
-    tags?: string[] | null;
-}): Promise<CatalogView> {
-    return await invoke<CatalogView>('workspace_catalog_annotate', args);
-}
-
-/// Reads the LIVE schema, which opens the source - so it is only ever called
-/// when somebody asks for it, never on render.
-export async function workspaceCatalogInspect(
-    workspace: string,
-    asset: string,
-): Promise<string[]> {
-    return await invoke<string[]>('workspace_catalog_inspect', { workspace, asset });
-}
+export {
+    workspaceCatalog,
+    workspaceCatalogRebuild,
+    workspaceCatalogAnnotate,
+    workspaceCatalogInspect,
+} from './bridge/catalog';
 
 // ---- Pipeline tests: tests/<id>.test.json, the file `duckle test` runs ---
 
-export type TestReport = {
-    results: CaseResult[];
-    /** The suite as it now stands on disk, when the run recorded expected rows. */
-    suite?: TestSuite | null;
-};
-
-export async function testsLoad(workspacePath: string, pipelineId: string): Promise<TestSuite | null> {
-    return await invoke<TestSuite | null>('tests_load', { workspacePath, pipelineId });
-}
-
-export async function testsSave(workspacePath: string, pipelineId: string, suite: TestSuite): Promise<void> {
-    await invoke('tests_save', { workspacePath, pipelineId, suite });
-}
-
-export async function testsRun(
-    workspacePath: string,
-    pipelineId: string,
-    options: { record?: boolean; caseName?: string },
-): Promise<TestReport> {
-    return await invoke<TestReport>('tests_run', {
-        workspacePath,
-        pipelineId,
-        record: options.record ?? false,
-        caseName: options.caseName ?? null,
-    });
-}
+export { testsLoad, testsSave, testsRun, type TestReport } from './bridge/tests';
 
 export async function runHistory(
     workspacePath: string,
