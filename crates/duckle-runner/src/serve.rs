@@ -1874,11 +1874,12 @@ const MAX_BODY: usize = 32 << 20;
 fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
     // Both directions: a client that stops reading must not pin the thread on
     // a blocked write either.
-    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(READ_TIMEOUT));
+    stream.set_read_timeout(Some(READ_TIMEOUT)).map_err(|e| e.to_string())?;
+    stream.set_write_timeout(Some(READ_TIMEOUT)).map_err(|e| e.to_string())?;
     // Read until the end of headers (\r\n\r\n), then the body by Content-Length.
     let mut buf = Vec::with_capacity(2048);
     let mut tmp = [0u8; 2048];
+    let mut scanned = 0usize;
     let header_end;
     loop {
         let n = stream.read(&mut tmp).map_err(|e| e.to_string())?;
@@ -1886,11 +1887,13 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
             return Err("connection closed before request".into());
         }
         buf.extend_from_slice(&tmp[..n]);
-        if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
-            header_end = pos;
+        let start = scanned.saturating_sub(3);
+        if let Some(rel) = find_subslice(&buf[start..], b"\r\n\r\n") {
+            header_end = start + rel;
             break;
         }
-        if buf.len() > 1 << 20 {
+        scanned = buf.len();
+        if buf.len() > 64 * 1024 {
             return Err("request headers too large".into());
         }
     }
@@ -1903,6 +1906,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
     let (path, query) = split_query(&raw_target);
 
     let mut content_length = 0usize;
+    let mut saw_content_length = false;
     let mut origin = None;
     let mut host = None;
     let mut authorization = None;
@@ -1911,8 +1915,17 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             let key = k.trim();
-            if key.eq_ignore_ascii_case("content-length") {
-                content_length = v.trim().parse().unwrap_or(0);
+            if key.eq_ignore_ascii_case("transfer-encoding") {
+                return Err("Transfer-Encoding is not supported".into());
+            } else if key.eq_ignore_ascii_case("content-length") {
+                if saw_content_length {
+                    return Err("duplicate Content-Length header".into());
+                }
+                saw_content_length = true;
+                content_length = v
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| "invalid Content-Length header".to_string())?;
             } else if key.eq_ignore_ascii_case("origin") {
                 origin = Some(v.trim().to_string());
             } else if key.eq_ignore_ascii_case("host") {

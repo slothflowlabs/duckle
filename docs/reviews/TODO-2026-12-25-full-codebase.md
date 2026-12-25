@@ -73,7 +73,7 @@
   - **Action**: Apply `guard_local` to all loopback requests (including `GET` and `/mcp`), and compare full host+port against `req.host`.
   - **Verify**: Unit-test `route_web` with `GET /api/...` + foreign `Host`, `POST /mcp` + foreign `Origin`, and `Origin: http://127.0.0.1:9999` vs `Host: 127.0.0.1:8080`; all return `403`.
 
-- [ ] **[SEC-09]** `crates/duckle-runner/src/serve.rs:1834-1901` — Custom HTTP parser smuggling & quadratic header scan in `read_request`
+- [x] **[SEC-09]** `crates/duckle-runner/src/serve.rs:1834-1901` — Custom HTTP parser smuggling & quadratic header scan in `read_request`
   - **Pillar**: Secure by Design
   - **Issue**: `read_request` ignores `Transfer-Encoding: chunked`, silently coerces invalid `Content-Length` to `0` (`unwrap_or(0)`), uses last-wins on duplicate `Content-Length`, swallows timeout errors (`let _ =`), and calls `find_subslice(&buf, b"\r\n\r\n")` from byte 0 on every 2 KiB read up to 1 MiB (O(n²) CPU DoS).
   - **Action**: Migrate `run_web()` to `axum` like `run()`, or reject `Transfer-Encoding`, invalid/duplicate `Content-Length`, scan only newly read bytes (with 3-byte overlap), and lower the header limit (e.g., 16–64 KiB).
