@@ -964,7 +964,20 @@ fn mine(conn: &Conn, infos: &[TableInfo], at: Position, max: u64) -> Result<(Vec
     for row in set {
         let row = row.map_err(|e| format!("reading the redo: {e}"))?;
         let cell = |i: usize| row.get::<usize, Option<String>>(i).map_err(|e| e.to_string());
-        let num = |i: usize| -> Result<u64, String> { Ok(cell(i)?.and_then(|t| t.trim().parse().ok()).unwrap_or(0)) };
+        let num = |i: usize| -> Result<u64, String> {
+            match cell(i)? {
+                None => Ok(0),
+                Some(t) => {
+                    let s = t.trim();
+                    if s.is_empty() {
+                        Ok(0)
+                    } else {
+                        s.parse::<u64>()
+                            .map_err(|e| format!("reading the redo: invalid numeric column {i} ('{s}'): {e}"))
+                    }
+                }
+            }
+        };
         // A change too long for one row goes on in the next ones.
         let csf = num(10)? == 1;
         if continued {

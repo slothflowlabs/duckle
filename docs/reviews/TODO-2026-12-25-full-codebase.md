@@ -181,7 +181,7 @@
   - **Action**: Wrap `stream.next().await` in `tokio::time::timeout(...)`, and return an explicit error when `get_tme` returns `None`.
   - **Verify**: Add unit/integration tests for timeout handling and missing `TableMapEvent` error propagation.
 
-- [ ] **[ARCH-10]** `crates/duckdb-engine/src/replication/oracle.rs:841, 855, 873, 900, 967-975` — Oracle LogMiner `ORA-01795`, silent numeric coercion, and discarded `csf` continuation rows
+- [x] **[ARCH-10]** `crates/duckdb-engine/src/replication/oracle.rs:841, 855, 873, 900, 967-975` — Oracle LogMiner `ORA-01795`, silent numeric coercion, and discarded `csf` continuation rows *(propagated `num(i)` parse errors; `IN (...)` >1000 chunking and `csf` DDL reassembly deferred for live Oracle test)*
   - **Pillar**: Enterprise Architecture
   - **Issue**: `describe()` puts all `(owner, table_name)` pairs in a single `IN ({pairs})` clause (fails >1,000 tables with `ORA-01795`). `num(i)` silently turns parse errors into `0` (`unwrap_or(0)`). `mine()` discards all `csf == 1` continuation rows, potentially truncating long DDL before `bulk_ddl()`/`is_truncate()`.
   - **Action**: Chunk `IN (...)` batches to ≤ 1,000, propagate parse errors from `num(i)`, and concatenate continuation fragments for DDL rows.
