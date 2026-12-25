@@ -276,7 +276,7 @@
   - **Issue**: Three crates contain only 6–8 lines of doc comments claiming ownership of runtime/workflow/execution layers that actually live in `duckle-runner` and `duckle-duckdb-engine`.
   - **Action**: Update doc headers to mark them as reserved stubs (or align with `ARCHITECTURE.md`).
 
-- [ ] **[CLEAN-05]** `crates/duckle-runner/src/serve.rs:724-730` — Web editor routes console-only `PUBLIC_ROUTES` to `web_sign_in`
+- [x] **[CLEAN-05]** `crates/duckle-runner/src/serve.rs:724-730` — Web editor routes console-only `PUBLIC_ROUTES` to `web_sign_in`
   - **Pillar**: Clean Code
   - **Issue**: `GET /setup`, `POST /setup/claim`, `GET /auth/oidc/login`, and `GET /auth/oidc/callback` match `is_public_route` and fall through to `web_sign_in` instead of returning 404.
   - **Action**: Match only `POST /api/session` for `web_sign_in` in `route_web`.

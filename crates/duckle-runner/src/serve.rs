@@ -725,7 +725,10 @@ fn route_web(req: &Request, state: &WebState) -> Reply {
         if let Some(reply) = probe_reply(&req.path, &state.workspace, None) {
             return reply;
         }
-        return web_sign_in(state, &req);
+        if req.method == "POST" && req.path == "/api/session" {
+            return web_sign_in(state, &req);
+        }
+        return respond_err("404 Not Found", "not found");
     }
     // Parse the route ONCE, here, and let both the gate and the dispatcher use
     // the result. They used to parse the path separately - the gate with
