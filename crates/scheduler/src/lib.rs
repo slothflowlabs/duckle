@@ -325,7 +325,7 @@ impl Scheduler {
     /// Switch to a different workspace path. Loads schedules from the
     /// new path; computes next-run times for each; rebuilds watchers.
     pub fn set_workspace(&self, path: Option<PathBuf>) {
-        let mut g = self.inner.lock().expect("scheduler poisoned");
+        let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         g.workspace_path = path;
         // Another workspace, another ledger.
         g.idle.clear();
@@ -423,7 +423,7 @@ impl Scheduler {
     /// is enough to recover without restarting the app. A healthy store is
     /// served from memory and costs nothing.
     pub fn list(&self) -> Result<Vec<Schedule>, String> {
-        let mut g = self.inner.lock().expect("scheduler poisoned");
+        let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         if g.load_error.is_some() {
             self.reload(&mut g);
         }
@@ -439,7 +439,7 @@ impl Scheduler {
             schedule.id = uuid::Uuid::new_v4().to_string();
         }
         compute_next_run(&mut schedule);
-        let mut g = self.inner.lock().expect("scheduler poisoned");
+        let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let saved = schedule.clone();
         self.commit(&mut g, move |list| {
             schedules::merge_saved(list, saved)
@@ -449,7 +449,7 @@ impl Scheduler {
     }
 
     pub fn delete(&self, id: &str) -> Result<(), String> {
-        let mut g = self.inner.lock().expect("scheduler poisoned");
+        let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         g.watchers.remove(id);
         let id = id.to_string();
         self.commit(&mut g, move |list| list.retain(|s| s.id != id))
@@ -515,7 +515,7 @@ impl Scheduler {
     /// gets the safe one by default.
     pub async fn run_now(&self, id: &str) -> Result<RunResult, String> {
         let (workspace, key) = {
-            let g = self.inner.lock().expect("scheduler poisoned");
+            let g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
             let s = g
                 .schedules
                 .iter()
@@ -549,7 +549,7 @@ impl Scheduler {
     /// the run lock. Private: see the note there on why the order matters.
     async fn run_now_claimed(&self, id: &str, scheduled: bool) -> Result<RunResult, String> {
         let (workspace, sched) = {
-            let g = self.inner.lock().expect("scheduler poisoned");
+            let g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
             let s = g
                 .schedules
                 .iter()
@@ -831,7 +831,7 @@ impl Scheduler {
     }
 
     fn record_run(&self, id: &str, started: DateTime<Utc>, result: &RunResult) {
-        let mut g = self.inner.lock().expect("scheduler poisoned");
+        let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         // A plan schedule has no run history of its own: `run_plan` already wrote one entry
         // per pipeline it actually ran, and adding another under the schedule's label would
         // put a run in the history of a pipeline that never executed.
@@ -893,7 +893,7 @@ impl Scheduler {
 
         // File-watch fire listener - drains the channel watchers post to.
         let rx = {
-            let mut g = self.inner.lock().expect("scheduler poisoned");
+            let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
             g.fire_rx.take()
         };
         if let Some(mut rx) = rx {
@@ -906,7 +906,7 @@ impl Scheduler {
                         // watching one folder both see the same file land and
                         // both fire. Same clash as a cron tick, same guard.
                         let (workspace, pipeline_id) = {
-                            let g = me2.inner.lock().expect("scheduler poisoned");
+                            let g = me2.inner.lock().unwrap_or_else(|p| p.into_inner());
                             let pipeline_id = g
                                 .schedules
                                 .iter()
@@ -949,7 +949,7 @@ impl Scheduler {
     fn overlapped(&self, id: &str, pipeline_id: &str, due: DateTime<Utc>) -> bool {
         use duckle_duckdb_engine::occurrences::{self, Decision, OnOverlap};
         let (policy, ws) = {
-            let g = self.inner.lock().expect("scheduler poisoned");
+            let g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
             let Some(policy) = g.schedules.iter().find(|s| s.id == id).map(|s| s.overlap) else {
                 return false;
             };
@@ -984,12 +984,12 @@ impl Scheduler {
                 // and a newer occurrence takes the run it was waiting for. Cleared
                 // again below, for a tick that read the ledger empty and marked
                 // it idle while the entry was being written.
-                self.inner.lock().expect("scheduler poisoned").idle.remove(id);
+                self.inner.lock().unwrap_or_else(|p| p.into_inner()).idle.remove(id);
                 // In the ledger rather than in memory, so it outlives the app.
                 if let Err(e) = occurrences::record(&ws, &queued) {
                     warn!("Schedule {}: the occurrence left waiting was not recorded: {}", id, e);
                 }
-                let mut g = self.inner.lock().expect("scheduler poisoned");
+                let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
                 g.idle.remove(id);
                 if stop_running {
                     for (pipeline, run) in g.scheduled_runs.values() {
@@ -1018,7 +1018,7 @@ impl Scheduler {
     fn start_waiting(&self, now: DateTime<Utc>) {
         use duckle_duckdb_engine::occurrences::{self, Decision};
         let (ws, candidates) = {
-            let g = self.inner.lock().expect("scheduler poisoned");
+            let g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
             let Some(ws) = g.workspace_path.clone() else { return };
             let candidates: Vec<(String, String)> = g
                 .schedules
@@ -1030,7 +1030,7 @@ impl Scheduler {
         };
         for (id, pipeline_id) in candidates {
             if occurrences::waiting(&ws, &id).is_empty() {
-                self.inner.lock().expect("scheduler poisoned").idle.insert(id);
+                self.inner.lock().unwrap_or_else(|p| p.into_inner()).idle.insert(id);
                 continue;
             }
             let lock = match claim_run(Some(&ws), &pipeline_id) {
@@ -1049,7 +1049,7 @@ impl Scheduler {
             // Again, now the pipeline is held: another scheduler on the workspace may
             // have started it meanwhile.
             let Some(next) = occurrences::waiting(&ws, &id).into_iter().next() else {
-                self.inner.lock().expect("scheduler poisoned").idle.insert(id);
+                self.inner.lock().unwrap_or_else(|p| p.into_inner()).idle.insert(id);
                 continue;
             };
             let fired = occurrences::decided(&next, Decision::Fired, &now.to_rfc3339());
@@ -1075,7 +1075,7 @@ impl Scheduler {
     /// schedule is what came due but the pipeline is what gets locked, and the
     /// instant it came due.
     fn claim_due(&self, now: DateTime<Utc>) -> Vec<(String, Option<String>, DateTime<Utc>)> {
-        let mut g = self.inner.lock().expect("scheduler poisoned");
+        let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let due: Vec<(String, Option<String>, DateTime<Utc>)> = g
             .schedules
             .iter()
@@ -1145,7 +1145,7 @@ impl Scheduler {
         let now = Utc::now();
         // Read the workspace under the same lock as the due list, so the path
         // used for the run lock is the one this tick actually decided against.
-        let workspace = { self.inner.lock().expect("scheduler poisoned").workspace_path.clone() };
+        let workspace = { self.inner.lock().unwrap_or_else(|p| p.into_inner()).workspace_path.clone() };
         // #296: what came due while nothing was ticking, decided before this tick
         // moves on the occurrences it has armed.
         self.catch_up(now);
@@ -1232,7 +1232,7 @@ impl Scheduler {
     fn catch_up(&self, now: DateTime<Utc>) {
         use duckle_duckdb_engine::{cronzone, occurrences};
         let (workspace, list) = {
-            let g = self.inner.lock().expect("scheduler poisoned");
+            let g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
             (g.workspace_path.clone(), g.schedules.clone())
         };
         // What was taken is kept in the workspace: with none there is nothing to measure from.

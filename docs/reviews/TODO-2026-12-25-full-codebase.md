@@ -199,7 +199,7 @@
   - **Action**: Split `tauri-bridge.ts` by domain (`runs`, `git`, `catalog`, `settings`, `deploy`) and extract workspace/persistence/modal hooks out of `App.tsx`.
   - **Verify**: Each extracted module has cohesive single-domain exports and `tsc --noEmit && vite build` passes.
 
-- [ ] **[CLEAN-01]** `crates/scheduler/src/lib.rs:328, 426, 442, 452, 518, 552, 834, 896, 909, 952, 987, 992, 1021, 1033, 1052, 1078, 1148, 1235` — 18 `.expect("scheduler poisoned")` calls cascade panics
+- [x] **[CLEAN-01]** `crates/scheduler/src/lib.rs:328, 426, 442, 452, 518, 552, 834, 896, 909, 952, 987, 992, 1021, 1033, 1052, 1078, 1148, 1235` — 18 `.expect("scheduler poisoned")` calls cascade panics
   - **Pillar**: Clean Code
   - **Issue**: A single panic while holding `self.inner` poisons the mutex and permanently crashes every subsequent scheduler operation (inconsistent with `pool_permits` at line 1390).
   - **Action**: Introduce a `lock_inner(&self)` helper that recovers or returns a structured `Err` consistently.
