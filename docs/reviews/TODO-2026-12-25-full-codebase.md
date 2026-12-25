@@ -79,7 +79,7 @@
   - **Action**: Migrate `run_web()` to `axum` like `run()`, or reject `Transfer-Encoding`, invalid/duplicate `Content-Length`, scan only newly read bytes (with 3-byte overlap), and lower the header limit (e.g., 16–64 KiB).
   - **Verify**: Unit-test `read_request` with `Content-Length: abc`, duplicate `Content-Length`, and `Transfer-Encoding: chunked`; all return `Err`.
 
-- [ ] **[SEC-10]** `crates/duckle-runner/src/selfextract.rs:346-350` — Unbounded ZIP entry allocation (OOM / zip-bomb)
+- [x] **[SEC-10]** `crates/duckle-runner/src/selfextract.rs:346-350` — Unbounded ZIP entry allocation (OOM / zip-bomb)
   - **Pillar**: Secure by Design
   - **Issue**: `Vec::with_capacity(entry.size() as usize)` trusts the ZIP header verbatim, `entry.read_to_end(&mut bytes)` has no decompression cap, and directory entries (`entry.is_dir()`) are not skipped.
   - **Action**: Skip directory entries, enforce per-entry and total extracted byte caps, and stream via `std::io::copy` with `.take(MAX_ENTRY_BYTES)`.
