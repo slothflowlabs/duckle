@@ -169,7 +169,7 @@
   - **Action**: Wrap SQL Server truncate + inserts in `BEGIN TRANSACTION ... COMMIT`. On auto-commit DDL engines, stage into a temp table and swap atomically where supported (or document the non-atomic contract).
   - **Verify**: Fault-inject failure on chunk 2 and verify SQL Server rolls back instead of leaving the table truncated/partial.
 
-- [ ] **[ARCH-08]** `crates/duckdb-engine/src/replication/cycle.rs:1954-1982`, `crates/duckdb-engine/src/replication/apply.rs:565` — MySQL replication coerces `TEXT`/`BLOB` PKs to `VARCHAR(255)`/`VARBINARY(255)` post-copy
+- [x] **[ARCH-08]** `crates/duckdb-engine/src/replication/cycle.rs:1954-1982`, `crates/duckdb-engine/src/replication/apply.rs:565` — MySQL replication coerces `TEXT`/`BLOB` PKs to `VARCHAR(255)`/`VARBINARY(255)` post-copy *(added InnoDB 3072-byte composite index budget guard in `prefix_keyed`)*
   - **Pillar**: Enterprise Architecture
   - **Issue**: `ALTER TABLE ... MODIFY` converts `TEXT`/`BLOB` primary key columns to `VARCHAR(255)`/`VARBINARY(255) NOT NULL` after copying rows. Keys > 255 bytes fail or silently truncate in non-strict mode, 4+ `utf8mb4` `VARCHAR(255)` columns exceed InnoDB's 3072-byte index limit, and failures leave the copied table without a PK.
   - **Action**: Check actual max length and composite index byte budget before `MODIFY`, returning a clear diagnostic error if exceeded.
