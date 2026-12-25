@@ -23,7 +23,7 @@
   - **Action**: Define a restrictive `csp` in `tauri.conf.json` (blocking inline/eval scripts and restricting `connect-src`/`img-src`) and narrow `fs:scope` to explicit workspace/app directories (or move file I/O behind validated Rust IPC commands).
   - **Verify**: Confirm `apps/desktop/tauri.conf.json` sets a non-null `csp` string and `apps/desktop/capabilities/default.json` removes `"path": "**"`; run a desktop smoke test opening and saving a pipeline.
 
-- [ ] **[SEC-02]** `crates/duckle-runner/src/serve.rs:857-905` — Symlink escape bypasses `confine_to_workspace`
+- [x] **[SEC-02]** `crates/duckle-runner/src/serve.rs:857-905` — Symlink escape bypasses `confine_to_workspace`
   - **Pillar**: Secure by Design
   - **Issue**: `confine_to_workspace` performs only lexical normalization of `.` and `..`; symlinks inside the workspace are not resolved. `dispatch_fs` (`serve.rs:802-852`) follows symlinks on `read`/`write`/`remove`, allowing escape outside the workspace or access to `.duckle/keys` and `.duckle/secrets`.
   - **Action**: Canonicalize existing targets (or the longest existing ancestor for writes) and verify the canonical path remains inside canonical `workspace` and does not enter protected `.duckle/` paths.

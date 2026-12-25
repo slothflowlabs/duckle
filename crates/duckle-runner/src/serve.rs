@@ -852,8 +852,8 @@ fn dispatch_fs(state: &WebState, op: &str, body: &[u8]) -> Reply {
 }
 
 /// Resolve `path` (absolute or relative) and ensure it stays inside the
-/// workspace. Lexical normalization (no symlink follow needed) is enough since
-/// we only ever read/write plain files the editor created.
+/// workspace even after following symlinks (including for not-yet-existing
+/// write targets via their longest existing ancestor).
 pub(crate) fn confine_to_workspace(workspace: &Path, path: &str) -> Result<PathBuf, String> {
     if path.is_empty() {
         return Err("path required".into());
@@ -872,6 +872,37 @@ pub(crate) fn confine_to_workspace(workspace: &Path, path: &str) -> Result<PathB
             other => normalized.push(other.as_os_str()),
         }
     }
+    // Resolve symlinks: canonicalize the longest existing ancestor and re-join
+    // the non-existing tail. Reject dangling symlinks (symlink_metadata ok,
+    // canonicalize err) because writing through one could create a file outside
+    // the workspace.
+    let canon_ws = workspace.canonicalize().unwrap_or_else(|_| workspace.to_path_buf());
+    let mut cur = normalized.clone();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let resolved = loop {
+        match cur.canonicalize() {
+            Ok(mut base) => {
+                for part in tail.into_iter().rev() {
+                    base.push(part);
+                }
+                break base;
+            }
+            Err(_) => {
+                if cur.symlink_metadata().is_ok() {
+                    return Err("path escapes the workspace".into());
+                }
+                match cur.file_name() {
+                    Some(name) => {
+                        tail.push(name.to_os_string());
+                        if !cur.pop() {
+                            break normalized.clone();
+                        }
+                    }
+                    None => break normalized.clone(),
+                }
+            }
+        }
+    };
     // Compare normalized strings: tolerate \ vs /, the \\?\ prefix, and (on
     // Windows) case so the browser-built path matches the server workspace.
     let norm = |p: &Path| {
@@ -884,7 +915,7 @@ pub(crate) fn confine_to_workspace(workspace: &Path, path: &str) -> Result<PathB
     // A plain prefix test lets a SIBLING through: with a workspace of `/srv/duckle`,
     // the string `/srv/duckle-backup/x` starts with it. Require the boundary to fall
     // on a separator, or the paths to be equal.
-    let (n, w) = (norm(&normalized), norm(workspace));
+    let (n, w) = (norm(&resolved), norm(&canon_ws));
     if !(n == w || n.starts_with(&format!("{w}/"))) {
         return Err("path escapes the workspace".into());
     }
@@ -901,7 +932,7 @@ pub(crate) fn confine_to_workspace(workspace: &Path, path: &str) -> Result<PathB
     {
         return Err("that path holds key material and is not reachable through the file API".into());
     }
-    Ok(normalized)
+    Ok(resolved)
 }
 
 /// The body of the two connection-secret commands, split out from the socket
@@ -7773,6 +7804,27 @@ mod tests {
             confine_to_workspace(&ws, &sibling).is_err(),
             "a sibling directory sharing the workspace name prefix was accepted"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_cannot_escape_workspace_or_reach_key_material() {
+        use std::os::unix::fs::symlink;
+        let outer = tempfile::tempdir().unwrap();
+        let ws = outer.path().join("ws");
+        std::fs::create_dir_all(ws.join(".duckle/keys")).unwrap();
+        let secret = outer.path().join("outside.txt");
+        std::fs::write(&secret, "secret").unwrap();
+        let key = ws.join(".duckle/keys/secret.key");
+        std::fs::write(&key, "key").unwrap();
+        symlink(&secret, ws.join("escape.txt")).unwrap();
+        symlink(&key, ws.join("key-link.txt")).unwrap();
+        let dangling_target = outer.path().join("new-outside.txt");
+        symlink(&dangling_target, ws.join("dangling.txt")).unwrap();
+        let ws = ws.canonicalize().unwrap();
+        assert!(confine_to_workspace(&ws, "escape.txt").is_err());
+        assert!(confine_to_workspace(&ws, "key-link.txt").is_err());
+        assert!(confine_to_workspace(&ws, "dangling.txt").is_err());
     }
 
     /// `/api/run_stream` executes a pipeline supplied in the request body, and
