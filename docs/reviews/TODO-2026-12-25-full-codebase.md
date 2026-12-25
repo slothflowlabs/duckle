@@ -35,7 +35,7 @@
   - **Action**: Refuse any path matching `.duckle/console.db*` and `.duckle/accounts.json*` (or block sensitive `.duckle/` state files via an allowlist/denylist) in `confine_to_workspace`.
   - **Verify**: Assert `confine_to_workspace(ws, ".duckle/console.db")`, `".duckle/console.db-wal"`, and `".duckle/accounts.json"` all return `Err`.
 
-- [ ] **[SEC-04]** `crates/duckle-secrets/src/lib.rs:331-332` — Path traversal in `load_connection`
+- [x] **[SEC-04]** `crates/duckle-secrets/src/lib.rs:331-332` — Path traversal in `load_connection`
   - **Pillar**: Secure by Design
   - **Issue**: `let path = workspace.join("connections").join(format!("{}.json", id));` accepts `id` from `connectionRef` (`resolve_connection_ref_props`, line 377) and `transportRef` (`resolve_transport_ref`, line 521) without validation. In Rust, `Path::join` permits `../` traversal and replaces the base path entirely on absolute paths, letting a crafted pipeline JSON read and attempt to decrypt arbitrary `.json` files outside `<workspace>/connections/`.
   - **Action**: Validate `id` (reject empty, `/`, `\`, `..`, and non-allowlisted characters) before joining, and canonicalize/verify the resolved path remains inside `workspace.join("connections")`.
