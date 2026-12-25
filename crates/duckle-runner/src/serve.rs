@@ -645,7 +645,7 @@ fn web_gate(
     needed: console_auth::Role,
     action: &str,
 ) -> Result<console_auth::Identity, Reply> {
-    if req.method == "POST" && req.path.starts_with("/api/") && !guard_local(req, &state.host) {
+    if !guard_local(req, &state.host) {
         return Err(respond_403("blocked: cross-origin or non-local request"));
     }
     let Some(who) = state.console.identify(req.authorization.as_deref(), req.cookie.as_deref())
@@ -700,8 +700,10 @@ fn handle_web(mut stream: TcpStream, state: &WebState) -> Result<(), String> {
 
 /// Decide what the editor answers, without touching a socket.
 fn route_web(req: &Request, state: &WebState) -> Reply {
-    // Block cross-origin / non-local state-changing POSTs (CSRF + DNS-rebind).
-    if req.method == "POST" && req.path.starts_with("/api/") && !guard_local(&req, &state.host) {
+    // Block cross-origin / non-local requests (CSRF + DNS-rebind) across API and MCP.
+    if (req.path.starts_with("/api/") || req.path == crate::mcp_http::PATH)
+        && !guard_local(&req, &state.host)
+    {
         return respond_403("blocked: cross-origin or non-local request");
     }
     // The editor's MCP endpoint, behind the editor's own gate: an operator's, and an
@@ -2057,6 +2059,11 @@ fn is_loopback_host(h: &str) -> bool {
 /// guarded; a 0.0.0.0 / explicit-IP bind is an opted-in remote exposure (the
 /// startup banner already warns "no authentication"), so only the cross-origin
 /// check applies there.
+fn header_authority(s: &str) -> &str {
+    let no_scheme = s.split("://").nth(1).unwrap_or(s);
+    no_scheme.split('/').next().unwrap_or(no_scheme)
+}
+
 fn guard_local(req: &Request, bind_host: &str) -> bool {
     let bound_loopback = is_loopback_host(bind_host);
     if bound_loopback {
@@ -2068,8 +2075,12 @@ fn guard_local(req: &Request, bind_host: &str) -> bool {
     }
     if let Some(o) = req.origin.as_deref() {
         let oh = header_host(o);
-        let same_as_host = req.host.as_deref().map(header_host) == Some(oh);
-        if !(is_loopback_host(oh) || oh == bind_host || same_as_host) {
+        let same_origin = req
+            .host
+            .as_deref()
+            .map(|h| header_authority(h).eq_ignore_ascii_case(header_authority(o)))
+            .unwrap_or(false);
+        if !(same_origin || (!bound_loopback && oh == bind_host)) {
             return false;
         }
     }

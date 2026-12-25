@@ -67,7 +67,7 @@
   - **Action**: When a workspace is configured, canonicalize `path` and enforce containment within `<workspace>/pipelines/`. Prefer `workspace` + `plain_id(id)`.
   - **Verify**: Add tests in `crates/duckle-mcp/src/tools.rs` asserting paths outside the workspace are rejected.
 
-- [ ] **[SEC-08]** `crates/duckle-runner/src/serve.rs:642-665, 702-710, 2022-2040, 2456` — Inconsistent CSRF / DNS-rebinding guard on web editor & loopback Origin wildcard
+- [x] **[SEC-08]** `crates/duckle-runner/src/serve.rs:642-665, 702-710, 2022-2040, 2456` — Inconsistent CSRF / DNS-rebinding guard on web editor & loopback Origin wildcard
   - **Pillar**: Secure by Design
   - **Issue**: `web_gate` and `route_web` only call `guard_local` for `POST /api/...`, leaving `GET` endpoints and `POST /mcp` exposed in loopback mode. `guard_local` (`serve.rs:2035`) also allows any loopback `Origin` regardless of port (`is_loopback_host(oh)`), letting another local port bypass CSRF checks.
   - **Action**: Apply `guard_local` to all loopback requests (including `GET` and `/mcp`), and compare full host+port against `req.host`.
