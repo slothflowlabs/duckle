@@ -47,7 +47,7 @@
   - **Action**: Resolve `claude.cmd`/`claude.exe` directly and pass arguments via `Command::args(...)` without `cmd /C` `raw_arg`, or strictly reject paths containing `"`, `%`, `\r`, `\n`, and shell metacharacters (`&`, `|`, `<`, `>`, `^`).
   - **Verify**: Add a unit test ensuring paths containing `" & echo PWNED` or `%PATH%` are rejected or passed literally without invoking a second command.
 
-- [ ] **[DATA-01]** `crates/duckle-lance/src/main.rs:106-112` — Non-atomic drop-before-create destroys existing LanceDB table on write failure
+- [x] **[DATA-01]** `crates/duckle-lance/src/main.rs:106-112` — Non-atomic drop-before-create destroys existing LanceDB table on write failure
   - **Pillar**: Enterprise Architecture
   - **Issue**: Overwrite mode runs `let _ = db.drop_table(table, &[]).await;` (swallowing errors) before `db.create_table(table, reader).execute().await`. If `create_table` fails (schema error, disk full, network blip, invalid batch), the existing table is permanently destroyed.
   - **Action**: Replace drop-then-create with LanceDB's atomic overwrite mode (`CreateTableMode::Overwrite`) or write to a staging table/version and swap atomically.

@@ -103,9 +103,9 @@ async fn run_write(args: HashMap<String, String>) -> Result<(), String> {
             .await
             .map_err(|e| format!("add: {e}"))?;
     } else {
-        // create = overwrite: drop any existing table first (best-effort).
-        let _ = db.drop_table(table, &[]).await;
+        // Atomic overwrite so a failed write never destroys the existing table.
         db.create_table(table, reader)
+            .mode(lancedb::database::CreateTableMode::Overwrite)
             .execute()
             .await
             .map_err(|e| format!("create_table {table}: {e}"))?;
