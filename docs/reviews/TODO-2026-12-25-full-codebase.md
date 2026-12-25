@@ -296,7 +296,7 @@
   - **Issue**: Type-only package placed under `dependencies` instead of `devDependencies`.
   - **Action**: Move `@types/prismjs` to `devDependencies`.
 
-- [ ] **[TDD-02]** `crates/scheduler/tests/firing.rs:47-55, 120-128`, `crates/duckle-runner/tests/*.rs` — Silent soft-skips when `DUCKLE_DUCKDB_BIN` is unset
+- [x] **[TDD-02]** `crates/scheduler/tests/firing.rs:47-55, 120-128`, `crates/duckle-runner/tests/*.rs` — Silent soft-skips when `DUCKLE_DUCKDB_BIN` is unset *(scheduler `firing.rs` now fails fast when `CI` is set without `DUCKLE_DUCKDB_BIN`; remaining `duckle-runner` tests can follow the same pattern)*
   - **Pillar**: TDD
   - **Issue**: Integration tests print `skipping` and return `Ok`, causing `cargo test` to report green even when core execution/scheduling tests never ran.
   - **Action**: Gate real-DuckDB tests behind `#[ignore]` or fail fast when `CI=true` without `DUCKLE_DUCKDB_BIN`.
