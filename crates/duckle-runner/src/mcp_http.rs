@@ -521,8 +521,10 @@ fn workspace_file(workspace: &Path, given: &str) -> Result<String, String> {
     };
     let path = crate::serve::confine_to_workspace(workspace, &expanded)
         .map_err(|e| format!("{given}: {e}"))?;
+    let canon_ws = workspace.canonicalize().unwrap_or_else(|_| workspace.to_path_buf());
     let rel = path
-        .strip_prefix(workspace)
+        .strip_prefix(&canon_ws)
+        .or_else(|_| path.strip_prefix(workspace))
         .map_err(|_| format!("{given}: give it relative to the workspace"))?;
     let parts: Vec<String> = rel
         .components()
@@ -534,7 +536,7 @@ fn workspace_file(workspace: &Path, given: &str) -> Result<String, String> {
     if state {
         return Err(format!("{given} holds this server's own state or credentials"));
     }
-    Ok(path.to_string_lossy().into_owned())
+    Ok(workspace.join(rel).to_string_lossy().into_owned())
 }
 
 /// A saved pipeline, and the pool its runs take.
