@@ -590,8 +590,31 @@ fn child(mount: &Mount, rpc: &Value) -> Result<Value, String> {
             .write_all(format!("{rpc}\n").as_bytes())
             .map_err(|e| format!("writing to duckle-mcp: {e}"))?;
     }
-    let out = proc.wait_with_output().map_err(|e| format!("waiting for duckle-mcp: {e}"))?;
-    let line = out.stdout.split(|b| *b == b'\n').next().unwrap_or_default();
+    const MAX_MCP_STDOUT: u64 = 16 * 1024 * 1024;
+    const MCP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+    let mut stdout = proc.stdout.take().ok_or("duckle-mcp stdout unavailable")?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut stdout, MAX_MCP_STDOUT), &mut buf);
+        buf
+    });
+    let deadline = std::time::Instant::now() + MCP_TIMEOUT;
+    loop {
+        match proc.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Ok(None) => {
+                let _ = proc.kill();
+                let _ = proc.wait();
+                return Err("duckle-mcp timed out".to_string());
+            }
+            Err(e) => return Err(format!("waiting for duckle-mcp: {e}")),
+        }
+    }
+    let out_bytes = reader.join().map_err(|_| "reading duckle-mcp stdout failed".to_string())?;
+    let line = out_bytes.split(|b| *b == b'\n').next().unwrap_or_default();
     serde_json::from_slice(line).map_err(|e| format!("reading duckle-mcp's answer: {e}"))
 }
 

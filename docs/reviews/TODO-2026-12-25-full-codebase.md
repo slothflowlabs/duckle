@@ -139,7 +139,7 @@
   - **Action**: Return `413 Payload Too Large` on `to_bytes` error, and log internal `JoinError` server-side while returning a generic 500 message.
   - **Verify**: Send a body > `MAX_BODY` to an authenticated endpoint; assert `413`.
 
-- [ ] **[ARCH-03]** `crates/duckle-runner/src/mcp_http.rs:572-598`, `crates/duckle-runner/src/quack_serve.rs:265-279` — Child processes awaited with no timeout or stdout cap
+- [x] **[ARCH-03]** `crates/duckle-runner/src/mcp_http.rs:572-598`, `crates/duckle-runner/src/quack_serve.rs:265-279` — Child processes awaited with no timeout or stdout cap
   - **Pillar**: Enterprise Architecture
   - **Issue**: Both call `wait_with_output()` with no deadline and unbounded stdout buffering. A hung `duckle-mcp` or DuckDB probe pins the thread / readiness loop forever.
   - **Action**: Poll `try_wait()` with a deadline (killing and reaping on timeout) and read stdout with a bounded reader.
