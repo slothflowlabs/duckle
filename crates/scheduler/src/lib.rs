@@ -1383,11 +1383,13 @@ fn pool_permits(workspace: &std::path::Path, pool: &str) -> std::sync::Arc<tokio
         return run_permits().clone();
     }
     static POOLS: std::sync::OnceLock<
-        std::sync::Mutex<HashMap<String, std::sync::Arc<tokio::sync::Semaphore>>>,
+        std::sync::Mutex<HashMap<(std::path::PathBuf, String), std::sync::Arc<tokio::sync::Semaphore>>>,
     > = std::sync::OnceLock::new();
+    let ws_key = workspace.canonicalize().unwrap_or_else(|_| workspace.to_path_buf());
+    let key = (ws_key, pool.to_string());
     let map = POOLS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
     let mut map = map.lock().unwrap_or_else(|p| p.into_inner());
-    map.entry(pool.to_string())
+    map.entry(key)
         .or_insert_with(|| {
             let n = duckle_duckdb_engine::pools::Pools::load(workspace).limit(pool);
             std::sync::Arc::new(tokio::sync::Semaphore::new(n))

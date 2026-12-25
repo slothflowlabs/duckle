@@ -145,7 +145,7 @@
   - **Action**: Poll `try_wait()` with a deadline (killing and reaping on timeout) and read stdout with a bounded reader.
   - **Verify**: Unit-test against a sleeping stub binary and assert a timely timeout plus child reaping.
 
-- [ ] **[ARCH-04]** `crates/scheduler/src/lib.rs:1380-1396` — Global pool semaphore map keyed only by pool name
+- [x] **[ARCH-04]** `crates/scheduler/src/lib.rs:1380-1396` — Global pool semaphore map keyed only by pool name
   - **Pillar**: Enterprise Architecture
   - **Issue**: `static OnceLock<Mutex<HashMap<String, Arc<Semaphore>>>>` keys only by `pool`, not `(workspace, pool)`. Multiple workspaces in one process collide on the same semaphore, and edited pool limits do not take effect until restart.
   - **Action**: Store pool semaphores on `SchedulerInner` (per workspace) or key by `(canonical_workspace, pool)`.
