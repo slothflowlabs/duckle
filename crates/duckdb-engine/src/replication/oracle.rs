@@ -62,10 +62,7 @@ pub(crate) fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-/// An Oracle string literal.
-fn lit(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
-}
+use super::sql_util::lit;
 
 /// Where a task has read to. Every transaction committed at or before
 /// `committed` is stored; every one committed after it made its first change
