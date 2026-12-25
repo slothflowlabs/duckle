@@ -133,7 +133,7 @@
   - **Action**: Replace the raw accept loop with `axum::serve` or bound concurrent connections with a semaphore/thread pool.
   - **Verify**: Confirm `run_web` bounds concurrency (e.g., `tower::limit::ConcurrencyLimitLayer` or semaphore).
 
-- [ ] **[ARCH-02]** `crates/duckle-runner/src/serve.rs:5872, 5878, 5891` — Oversized console bodies turned into empty `Vec` and panic text leaked to clients
+- [x] **[ARCH-02]** `crates/duckle-runner/src/serve.rs:5872, 5878, 5891` — Oversized console bodies turned into empty `Vec` and panic text leaked to clients
   - **Pillar**: Enterprise Architecture
   - **Issue**: `axum::body::to_bytes(body, MAX_BODY).await.unwrap_or_default()` silently replaces >32 MiB or broken bodies with `vec![]` and dispatches the handler. `console_authed:5878` also returns `handler panicked: {e}` directly to clients.
   - **Action**: Return `413 Payload Too Large` on `to_bytes` error, and log internal `JoinError` server-side while returning a generic 500 message.

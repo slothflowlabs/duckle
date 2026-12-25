@@ -5905,14 +5905,22 @@ async fn console_authed(
     request: axum::extract::Request,
 ) -> axum::response::Response {
     let (parts, body) = request.into_parts();
-    let bytes = axum::body::to_bytes(body, MAX_BODY).await.unwrap_or_default();
+    let bytes = match axum::body::to_bytes(body, MAX_BODY).await {
+        Ok(b) => b,
+        Err(_) => {
+            return respond_err("413 Payload Too Large", "request body exceeds maximum size")
+                .into_response();
+        }
+    };
     let req = request_from_parts(&parts, bytes.to_vec());
     // A handler can run a pipeline, which blocks for as long as the pipeline takes, so it
     // does not belong on a thread the runtime needs for accepting connections.
     match tokio::task::spawn_blocking(move || dispatch_console(&req, &state, caller.0)).await {
         Ok(reply) => reply.into_response(),
-        Err(e) => respond_err("500 Internal Server Error", &format!("handler panicked: {e}"))
-            .into_response(),
+        Err(e) => {
+            eprintln!("console handler panicked: {e}");
+            respond_err("500 Internal Server Error", "request failed").into_response()
+        }
     }
 }
 
@@ -5923,7 +5931,13 @@ async fn console_public(
     request: axum::extract::Request,
 ) -> axum::response::Response {
     let (parts, body) = request.into_parts();
-    let bytes = axum::body::to_bytes(body, MAX_BODY).await.unwrap_or_default();
+    let bytes = match axum::body::to_bytes(body, MAX_BODY).await {
+        Ok(b) => b,
+        Err(_) => {
+            return respond_err("413 Payload Too Large", "request body exceeds maximum size")
+                .into_response();
+        }
+    };
     let req = request_from_parts(&parts, bytes.to_vec());
     match authorize(&req, &state) {
         Access::Refused(reply) => reply.into_response(),
