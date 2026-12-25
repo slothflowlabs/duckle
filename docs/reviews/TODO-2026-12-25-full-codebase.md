@@ -236,7 +236,7 @@
   - **Issue**: `ci.yml` inherits default repository token permissions, and actions across `ci.yml`, `supply-chain.yml`, `release.yml`, and `delta-sidecar.yml` pin mutable tags (`@v4`, `@v7`, `@v8`, `@stable`) instead of commit SHAs.
   - **Action**: Add `permissions: contents: read` to `ci.yml` and pin third-party actions to full commit SHAs with version comments.
 
-- [ ] **[SEC-19]** `.github/workflows/ci.yml:134-137, 369, 443, 493, 563, 608, 646, 706, 749` — Unverified DuckDB CLI downloads in CI
+- [x] **[SEC-19]** `.github/workflows/ci.yml:134-137, 369, 443, 493, 563, 608, 646, 706, 749` — Unverified DuckDB CLI downloads in CI
   - **Pillar**: Secure by Design
   - **Issue**: CI downloads `duckdb-cli-*.tar.gz` via `curl -fL` with no SHA-256 verification.
   - **Action**: Verify `sha256sum` against pinned hashes after each download.
