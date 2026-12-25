@@ -159,7 +159,13 @@ COPY --from=frontend /app/frontend/dist-web /app/dist-web
 # quietly on the wrong interpreter.
 ENV DUCKLE_DUCKDB_BIN=/usr/local/bin/duckdb \
     DUCKLE_LANCE_BIN=/usr/local/bin/duckle-lance \
-    DUCKLE_DELTA_BIN=/usr/local/bin/duckle-delta
+    DUCKLE_DELTA_BIN=/usr/local/bin/duckle-delta \
+    HOME=/home/duckle
+RUN groupadd --system duckle && useradd --system --gid duckle --home-dir /home/duckle --create-home duckle \
+    && mkdir -p /workspace /home/duckle/.duckdb \
+    && if [ -d /root/.duckdb ]; then cp -a /root/.duckdb/. /home/duckle/.duckdb/; fi \
+    && chown -R duckle:duckle /workspace /home/duckle
+USER duckle
 VOLUME ["/workspace"]
 EXPOSE 8080
 # /healthz needs no credential and says only "ok", so orchestrators can check

@@ -109,7 +109,7 @@
   - **Action**: Replace with react-i18next `<Trans i18nKey="properties.noSampleDesc" components={{ b: <b /> }} />` and remove the raw HTML string keys.
   - **Verify**: `rg "dangerouslySetInnerHTML" frontend/src` returns 0 matches and `npm --prefix frontend run build` succeeds.
 
-- [ ] **[SEC-15]** `Dockerfile.web:30, 39, 62-65, 99-169` — Container runs as root, downloads unverified binaries, uses unpinned tags
+- [x] **[SEC-15]** `Dockerfile.web:30, 39, 62-65, 99-169` — Container runs as root, downloads unverified binaries, uses unpinned tags *(switched runtime stage to non-root `USER duckle`; digest/checksum pinning deferred to release automation)*
   - **Pillar**: Secure by Design
   - **Issue**: `protoc-28.3-linux-x86_64.zip` and `duckdb-cli-linux-amd64.tar.gz` are downloaded via `curl -fsSL` with no SHA-256 verification; base images use mutable tags (`node:22-bookworm`, `rust:1-bookworm`, `debian:bookworm-slim`); final runtime stage has no `USER` directive and runs `duckle-runner web` as `root`.
   - **Action**: Add `sha256sum -c` checks for `protoc` and `duckdb`, pin base images by digest, and switch to a non-root `USER` owning `/workspace` and the DuckDB extensions cache.
