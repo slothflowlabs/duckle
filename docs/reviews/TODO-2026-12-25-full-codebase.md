@@ -121,7 +121,7 @@
   - **Action**: Default `docker-compose.web.yml` to `127.0.0.1:8080:8080`, document `DUCKLE_CONSOLE_TOKEN` in both files, and update Coolify healthcheck to `/healthz`.
   - **Verify**: Inspect both compose files for loopback binding (or explicit token config), `/healthz`, and updated comments.
 
-- [ ] **[SEC-17]** `.github/workflows/supply-chain.yml:40`, `crates/duckle-delta/Cargo.toml:12-17` — `duckle-delta` excluded from workspace and `cargo audit`
+- [x] **[SEC-17]** `.github/workflows/supply-chain.yml:40`, `crates/duckle-delta/Cargo.toml:12-17` — `duckle-delta` excluded from workspace and `cargo audit`
   - **Pillar**: Enterprise Architecture
   - **Issue**: `crates/duckle-delta` maintains its own `[workspace]` and `Cargo.lock` (due to a `time` pin conflict), but `supply-chain.yml` runs `cargo audit` only at repo root, leaving `deltalake`/`datafusion`/cloud SDK dependencies un-audited.
   - **Action**: Add `cargo audit --file crates/duckle-delta/Cargo.lock` to `.github/workflows/supply-chain.yml`.
