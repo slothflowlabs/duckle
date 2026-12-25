@@ -14,9 +14,9 @@
 #      over HTTPS. Open it and you are in the Duckle studio.
 #
 # Notes
-#   - Single-tenant, no built-in login. Coolify terminates HTTPS at its proxy;
-#     turn on Coolify's Basic Auth (or put an auth middleware in front) before
-#     exposing it to the public internet.
+#   - Set DUCKLE_CONSOLE_TOKEN in Coolify's environment variables (or claim the
+#     one-time setup code logged on first start) before exposing to the public
+#     internet. Coolify terminates HTTPS at its proxy.
 #   - Local-first: your data + pipelines live in the `duckle-workspace` volume on
 #     your own server. Nothing is sent to any Duckle-hosted service.
 #   - To pin a version, replace `:latest` with a release tag, e.g. `:v0.5.3`.
@@ -29,13 +29,14 @@ services:
     # you). The service name (DUCKLE) and port (8080) are encoded in the name.
     environment:
       - SERVICE_FQDN_DUCKLE_8080
+      # - DUCKLE_CONSOLE_TOKEN=replace-with-a-strong-token
     expose:
       - "8080"
     volumes:
       - duckle-workspace:/workspace
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/ >/dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/healthz >/dev/null 2>&1 || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 5

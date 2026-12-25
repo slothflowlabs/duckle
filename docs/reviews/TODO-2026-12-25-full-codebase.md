@@ -115,7 +115,7 @@
   - **Action**: Add `sha256sum -c` checks for `protoc` and `duckdb`, pin base images by digest, and switch to a non-root `USER` owning `/workspace` and the DuckDB extensions cache.
   - **Verify**: Confirm `Dockerfile.web` contains `sha256sum -c`, digest-pinned `FROM` lines, and a non-root `USER` before `ENTRYPOINT`.
 
-- [ ] **[SEC-16]** `docker-compose.web.yml:1-16`, `docker-compose.coolify.yml:26-41` — Compose defaults expose editor without auth & use stale docs/healthcheck
+- [x] **[SEC-16]** `docker-compose.web.yml:1-16`, `docker-compose.coolify.yml:26-41` — Compose defaults expose editor without auth & use stale docs/healthcheck
   - **Pillar**: Secure by Design
   - **Issue**: `docker-compose.web.yml` binds `"8080:8080"` on all interfaces without `DUCKLE_CONSOLE_TOKEN`. `docker-compose.coolify.yml` uses mutable `:latest`, claims `"no built-in login"` (contradicting `Dockerfile.web:5-11`), and healthchecks `/` instead of `/healthz`.
   - **Action**: Default `docker-compose.web.yml` to `127.0.0.1:8080:8080`, document `DUCKLE_CONSOLE_TOKEN` in both files, and update Coolify healthcheck to `/healthz`.
