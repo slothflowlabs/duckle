@@ -15485,16 +15485,29 @@ impl DuckdbEngine {
                     .await
                     .map_err(|e| format!("create table: {}", e))?;
                 // Truncate + insert write mode (#138): clear rows, keep the
-                // table. Non-upsert only; upsert MERGEs below.
-                if !is_upsert && spec.mode == "truncate" {
+                // table. SQL Server TRUNCATE TABLE is transactional, so wrap
+                // truncate + chunked inserts in a single transaction to avoid
+                // leaving the target empty/partial on failure or cancel.
+                let in_txn = !is_upsert && spec.mode == "truncate";
+                if in_txn {
                     client
+                        .execute("BEGIN TRANSACTION;", &[])
+                        .await
+                        .map_err(|e| format!("begin transaction: {}", e))?;
+                    if let Err(e) = client
                         .execute(format!("TRUNCATE TABLE {}", qualified).as_str(), &[])
                         .await
-                        .map_err(|e| format!("truncate table: {}", e))?;
+                    {
+                        let _ = client.execute("ROLLBACK;", &[]).await;
+                        return Err(format!("truncate table: {}", e));
+                    }
                 }
                 let mut total = 0_usize;
                 for chunk in rows.chunks(spec.batch_size) {
                     if cancel.load(Ordering::Relaxed) {
+                        if in_txn {
+                            let _ = client.execute("ROLLBACK;", &[]).await;
+                        }
                         return Err("cancelled".to_string());
                     }
                     let values: Vec<String> = chunk
@@ -15552,11 +15565,19 @@ impl DuckdbEngine {
                             values.join(", ")
                         )
                     };
-                    client
-                        .execute(stmt, &[])
-                        .await
-                        .map_err(|e| format!("execute: {}", e))?;
+                    if let Err(e) = client.execute(stmt, &[]).await {
+                        if in_txn {
+                            let _ = client.execute("ROLLBACK;", &[]).await;
+                        }
+                        return Err(format!("execute: {}", e));
+                    }
                     total += chunk.len();
+                }
+                if in_txn {
+                    client
+                        .execute("COMMIT;", &[])
+                        .await
+                        .map_err(|e| format!("commit transaction: {}", e))?;
                 }
                 Ok::<usize, String>(total)
             })

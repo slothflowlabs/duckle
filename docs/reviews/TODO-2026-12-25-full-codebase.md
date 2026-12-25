@@ -163,7 +163,7 @@
   - **Action**: Stream rows in bounded batches (e.g., DuckDB Parquet export + chunked reader, or cursor pagination).
   - **Verify**: Test sink writes with row counts exceeding a single batch size under bounded memory.
 
-- [ ] **[ARCH-07]** `crates/duckdb-engine/src/connectors.rs:1941, 1965, 2195, 15464, 15484, 19536` — Non-atomic `TRUNCATE TABLE` before chunked inserts
+- [x] **[ARCH-07]** `crates/duckdb-engine/src/connectors.rs:1941, 1965, 2195, 15464, 15484, 19536` — Non-atomic `TRUNCATE TABLE` before chunked inserts *(SQL Server truncate + chunked inserts now wrapped in `BEGIN TRANSACTION` / `COMMIT` / `ROLLBACK`; auto-commit DDL engines deferred)*
   - **Pillar**: Enterprise Architecture
   - **Issue**: Snowflake, Oracle, SQL Server, and Databricks sinks execute `TRUNCATE TABLE` outside any transaction before looping through insert chunks. Mid-load failures leave the target empty or partially populated.
   - **Action**: Wrap SQL Server truncate + inserts in `BEGIN TRANSACTION ... COMMIT`. On auto-commit DDL engines, stage into a temp table and swap atomically where supported (or document the non-atomic contract).
