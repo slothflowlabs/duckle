@@ -303,7 +303,7 @@
 
 ## Nits
 
-- [ ] **[NIT-01]** `frontend/src/accounts.ts:56` — Use `crypto.randomUUID()` instead of `Math.random().toString(36)` for account IDs.
+- [x] **[NIT-01]** `frontend/src/accounts.ts:56` — Use `crypto.randomUUID()` instead of `Math.random().toString(36)` for account IDs.
 
 ## Verification Gaps & Unchecked Assumptions
 
