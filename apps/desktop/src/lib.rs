@@ -2701,6 +2701,37 @@ fn mcp_connection_info(app: tauri::AppHandle) -> Result<McpConnInfo, String> {
     })
 }
 
+/// Build the `/C claude mcp add ...` argument string for Windows `cmd.exe`,
+/// rejecting any path containing quotes, env-expansion `%`, control chars, or
+/// shell metacharacters so `raw_arg` cannot inject extra commands or arguments.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn build_windows_claude_mcp_add_arg(
+    duckdb: &str,
+    runner: &str,
+    mcp: &str,
+) -> Result<String, String> {
+    for (label, val) in [
+        ("DUCKLE_DUCKDB_BIN", duckdb),
+        ("DUCKLE_RUNNER_BIN", runner),
+        ("duckle-mcp", mcp),
+    ] {
+        if val.chars().any(|c| {
+            matches!(
+                c,
+                '"' | '%' | '&' | '|' | '<' | '>' | '^' | '\r' | '\n' | '\0'
+            )
+        }) {
+            return Err(format!(
+                "refusing to run `claude mcp add`: unsafe character in {label} path"
+            ));
+        }
+    }
+    Ok(format!(
+        "/C claude mcp add duckle --env \"DUCKLE_DUCKDB_BIN={}\" --env \"DUCKLE_RUNNER_BIN={}\" -- \"{}\"",
+        duckdb, runner, mcp
+    ))
+}
+
 /// Run `claude mcp add duckle ...` so the user is connected to Claude Code in
 /// one click. Returns the CLI output on success; errors (with a hint to copy
 /// the command) when the CLI is missing or the add fails.
@@ -2716,19 +2747,18 @@ async fn connect_claude_code(app: tauri::AppHandle) -> Result<String, String> {
     let runner_s = runner_path.to_string_lossy().to_string();
     let duckdb_s = duckdb.to_string_lossy().to_string();
 
+    #[cfg(windows)]
+    let cmd_line = build_windows_claude_mcp_add_arg(&duckdb_s, &runner_s, &mcp_s)?;
+
     let output = tokio::task::spawn_blocking(move || {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             // raw_arg so cmd resolves the claude.cmd npm shim and our quoting
-            // survives; each path is wrapped so spaces do not split args.
-            let line = format!(
-                "/C claude mcp add duckle --env \"DUCKLE_DUCKDB_BIN={}\" --env \"DUCKLE_RUNNER_BIN={}\" -- \"{}\"",
-                duckdb_s, runner_s, mcp_s
-            );
+            // survives; each path was validated above against cmd metacharacters.
             std::process::Command::new("cmd")
                 .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-                .raw_arg(line)
+                .raw_arg(cmd_line)
                 .output()
         }
         #[cfg(not(windows))]
@@ -3175,5 +3205,42 @@ mod fs_scope_tests {
         let _ = std::fs::remove_dir_all(&base);
         assert_eq!(reached, [true, true, true], "a workspace pipeline, the bin, an entry in it");
         assert!(!star_only, "`**` alone reached .duckle/trash, so the two entries are not needed");
+    }
+}
+
+#[cfg(test)]
+mod claude_mcp_cmd_tests {
+    use super::*;
+
+    #[test]
+    fn windows_claude_mcp_add_arg_rejects_metacharacters() {
+        let ok = build_windows_claude_mcp_add_arg(
+            r"C:\Program Files\Duckle\duckdb.exe",
+            r"C:\Users\Me\AppData\Local\duckle-runner.exe",
+            r"C:\Users\Me\AppData\Local\duckle-mcp.exe",
+        );
+        assert!(ok.is_ok(), "normal paths with spaces should be accepted");
+        for bad in [
+            r#"C:\bad" & echo PWNED"#,
+            r"C:\bad%PATH%\duckdb.exe",
+            "C:\\bad\r\nwhoami",
+            "C:\\bad|calc.exe",
+            "C:\\bad^whoami",
+            "C:\\bad<in>out",
+            "C:\\bad\0null",
+        ] {
+            assert!(
+                build_windows_claude_mcp_add_arg(bad, "runner.exe", "mcp.exe").is_err(),
+                "expected rejection for {bad:?}"
+            );
+            assert!(
+                build_windows_claude_mcp_add_arg("duckdb.exe", bad, "mcp.exe").is_err(),
+                "expected rejection for {bad:?}"
+            );
+            assert!(
+                build_windows_claude_mcp_add_arg("duckdb.exe", "runner.exe", bad).is_err(),
+                "expected rejection for {bad:?}"
+            );
+        }
     }
 }

@@ -41,7 +41,7 @@
   - **Action**: Validate `id` (reject empty, `/`, `\`, `..`, and non-allowlisted characters) before joining, and canonicalize/verify the resolved path remains inside `workspace.join("connections")`.
   - **Verify**: Add unit tests asserting `load_connection(ws, "../secret")`, `load_connection(ws, "/etc/passwd")`, and traversal `connectionRef`/`transportRef` values return `Err`.
 
-- [ ] **[SEC-05]** `apps/desktop/src/lib.rs:2725-2732` — Windows `cmd.exe /C` command injection surface in `connect_claude_code`
+- [x] **[SEC-05]** `apps/desktop/src/lib.rs:2725-2732` — Windows `cmd.exe /C` command injection surface in `connect_claude_code`
   - **Pillar**: Secure by Design
   - **Issue**: `duckdb_s` (honoring `DUCKLE_DUCKDB_BIN` env override via `pick_duckdb_bin` at line 344), `runner_s`, and `mcp_s` are interpolated directly into `raw_arg(format!("/C claude mcp add duckle --env \"DUCKLE_DUCKDB_BIN={}\" --env \"DUCKLE_RUNNER_BIN={}\" -- \"{}\"", duckdb_s, runner_s, mcp_s))`. Double quotes do not neutralize embedded `"` or `%VAR%` expansion under `cmd.exe`.
   - **Action**: Resolve `claude.cmd`/`claude.exe` directly and pass arguments via `Command::args(...)` without `cmd /C` `raw_arg`, or strictly reject paths containing `"`, `%`, `\r`, `\n`, and shell metacharacters (`&`, `|`, `<`, `>`, `^`).
