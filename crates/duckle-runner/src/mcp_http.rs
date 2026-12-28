@@ -516,9 +516,10 @@ fn has_placeholder(value: &Value) -> bool {
 /// A file or folder in the workspace a caller may name, as an absolute path.
 ///
 /// `${workspace}/...` is accepted the way a pipeline writes it. Never the
-/// server's own state: `.duckle` holds the accounts and the keys, and
-/// `connections` and `secrets.env` hold credentials. Those are reached through
-/// the tools made for them, at the role made for them.
+/// server's own state: `.duckle` holds the accounts and the keys,
+/// `connections` and `secrets.env` hold credentials, and `logs` holds the
+/// audit log. Those are reached through the tools made for them, at the role
+/// made for them.
 fn workspace_file(workspace: &Path, given: &str) -> Result<String, String> {
     let expanded = match given.strip_prefix("${workspace}") {
         Some(rest) => workspace.join(rest.trim_start_matches(['/', '\\'])).to_string_lossy().into_owned(),
@@ -536,7 +537,7 @@ fn workspace_file(workspace: &Path, given: &str) -> Result<String, String> {
         .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
         .collect();
     let state = parts.iter().any(|p| p.starts_with('.'))
-        || parts.first().is_some_and(|p| p == "connections")
+        || parts.first().is_some_and(|p| p == "connections" || p == "logs")
         || matches!(parts.as_slice(), [one] if one == "secrets.env" || one == "secrets.enc");
     if state {
         return Err(format!("{given} holds this server's own state or credentials"));
@@ -673,6 +674,31 @@ mod tests {
 
     fn mount<'a>(ws: &'a Path, gates: &'a Gates, author: Role) -> Mount<'a> {
         Mount { workspace: ws, duckdb: Path::new("duckdb"), gates, author }
+    }
+
+    /// GHSA-x8hc-gmmf-56gq: names that reach the server's own files without naming them.
+    /// logs/ holds the audit log, which is Admin's to read. And Windows opens
+    /// the same file for a trailing dot or space, or a stream suffix, which
+    /// elsewhere are names of their own.
+    #[test]
+    fn an_alias_or_the_logs_do_not_reach_the_servers_own_files() {
+        let (_tmp, ws) = workspace();
+        std::fs::create_dir_all(ws.join("logs")).unwrap();
+        std::fs::write(ws.join("logs").join("audit.ndjson"), "{}\n").unwrap();
+        let gates = gates();
+        let console = mount(&ws, &gates, Role::Admin);
+        let mut paths = vec!["logs/audit.ndjson", "LOGS/audit.ndjson"];
+        if cfg!(windows) {
+            paths.extend(["secrets.env.", "secrets.env ", "secrets.env::$DATA", "connections./pg.json", "connections /pg.json"]);
+        }
+        let reached = paths
+            .into_iter()
+            .filter(|path| {
+                let (_, body, seen) = post(&console, Role::Operator, call("inspect_source", json!({ "path": path })));
+                body["result"]["isError"] != json!(true) || !tools_called(&seen).is_empty()
+            })
+            .collect::<Vec<_>>();
+        assert!(reached.is_empty(), "reached duckle-mcp: {reached:?}");
     }
 
     /// A workspace holding a pipeline and some data, beside the server's own
