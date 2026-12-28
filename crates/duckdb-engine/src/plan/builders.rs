@@ -121,10 +121,12 @@ pub(crate) fn preview_source_query(format: &str, props: &JsonValue, n: usize) ->
         .filter(|s| !s.is_empty());
     // Match each connector's own qualification (see the src.* arms in compile()).
     let qualified = match format {
-        "sqlserver" | "synapse" => format!("[{}].[{}]", schema.unwrap_or("dbo"), table),
+        "sqlserver" | "synapse" => {
+            format!("{}.{}", crate::ss_quote_ident(schema.unwrap_or("dbo")), crate::ss_quote_ident(table))
+        }
         "oracle" => match schema {
-            Some(s) => format!("\"{}\".\"{}\"", s, table),
-            None => format!("\"{}\"", table),
+            Some(s) => format!("{}.{}", quote_ident(s), quote_ident(table)),
+            None => quote_ident(table),
         },
         _ => match schema {
             Some(s) => format!("{}.{}", s, table),

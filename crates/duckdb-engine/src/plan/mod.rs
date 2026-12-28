@@ -5604,8 +5604,8 @@ fn build_stage(
                 let table = string_prop(&props, "tableName").filter(|s| !s.is_empty())?;
                 let schema = string_prop(&props, "schema").filter(|s| !s.is_empty());
                 let qualified = match schema {
-                    Some(s) => format!("\"{}\".\"{}\"", s, table),
-                    None => format!("\"{}\"", table),
+                    Some(s) => format!("{}.{}", quote_ident(&s), quote_ident(&table)),
+                    None => quote_ident(&table),
                 };
                 Some(format!("SELECT * FROM {}", qualified))
             })
@@ -6992,7 +6992,7 @@ fn build_stage(
             .or_else(|| {
                 let table = string_prop(&props, "tableName").filter(|s| !s.is_empty())?;
                 let schema = string_prop(&props, "schema").unwrap_or_else(|| "dbo".into());
-                Some(format!("SELECT * FROM [{}].[{}]", schema, table))
+                Some(format!("SELECT * FROM {}.{}", crate::ss_quote_ident(&schema), crate::ss_quote_ident(&table)))
             })
             .ok_or_else(|| EngineError::Config(format!("{}: query or tableName required", component_id)))?;
         sqlserver_source = Some(SqlServerSourceSpec {
@@ -7607,8 +7607,8 @@ fn build_stage(
             .or_else(|| {
                 let table = string_prop(&props, "tableName").filter(|s| !s.is_empty())?;
                 let qualified = match &database {
-                    Some(d) => format!("`{}`.`{}`", d, table),
-                    None => format!("`{}`", table),
+                    Some(d) => format!("{}.{}", crate::ch_quote_ident(d), crate::ch_quote_ident(&table)),
+                    None => crate::ch_quote_ident(&table),
                 };
                 Some(format!("SELECT * FROM {}", qualified))
             })
@@ -8108,8 +8108,10 @@ fn build_stage(
                 let db = database.clone()?;
                 let sch = schema.clone().unwrap_or_else(|| "PUBLIC".into());
                 Some(format!(
-                    "SELECT * FROM \"{}\".\"{}\".\"{}\"",
-                    db, sch, table
+                    "SELECT * FROM {}.{}.{}",
+                    crate::sf_quote_ident(&db),
+                    crate::sf_quote_ident(&sch),
+                    crate::sf_quote_ident(&table)
                 ))
             })
             .ok_or_else(|| EngineError::Config(format!("{}: query or (database+schema+tableName) required", component_id)))?;
@@ -8143,9 +8145,14 @@ fn build_stage(
             .or_else(|| {
                 let table = string_prop(&props, "tableName").filter(|s| !s.is_empty())?;
                 let qualified = match (&catalog, &schema) {
-                    (Some(c), Some(s)) => format!("`{}`.`{}`.`{}`", c, s, table),
-                    (None, Some(s)) => format!("`{}`.`{}`", s, table),
-                    _ => format!("`{}`", table),
+                    (Some(c), Some(s)) => format!(
+                        "{}.{}.{}",
+                        crate::db_quote_ident(c),
+                        crate::db_quote_ident(s),
+                        crate::db_quote_ident(&table)
+                    ),
+                    (None, Some(s)) => format!("{}.{}", crate::db_quote_ident(s), crate::db_quote_ident(&table)),
+                    _ => crate::db_quote_ident(&table),
                 };
                 Some(format!("SELECT * FROM {}", qualified))
             })

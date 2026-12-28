@@ -15761,8 +15761,8 @@ impl DuckdbEngine {
             ));
         }
         let qualified = match &spec.database {
-            Some(d) => format!("{}.{}", db_quote_ident(d), db_quote_ident(&spec.table)),
-            None => db_quote_ident(&spec.table),
+            Some(d) => format!("{}.{}", ch_quote_ident(d), ch_quote_ident(&spec.table)),
+            None => ch_quote_ident(&spec.table),
         };
         let base = format!(
             "{}/?query={}",

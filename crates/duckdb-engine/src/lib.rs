@@ -6927,6 +6927,14 @@ fn ss_quote_ident(s: &str) -> String {
     format!("[{}]", s.replace(']', "]]"))
 }
 
+/// ClickHouse identifier quoting: backticks, with a backslash or a backtick
+/// inside escaped by a backslash. ClickHouse reads backslash escapes in a
+/// quoted name, so doubling the backtick alone leaves a name that ends in a
+/// backslash free to swallow the closing one.
+fn ch_quote_ident(s: &str) -> String {
+    format!("`{}`", s.replace('\\', "\\\\").replace('`', "\\`"))
+}
+
 /// Convert a two's-complement big-endian byte string (CQL varint encoding)
 /// to an exact base-10 string. Arbitrary precision - varints and the
 /// unscaled part of decimals can exceed i64/i128, so we do the base-256
@@ -8292,7 +8300,10 @@ fn build_native_upsert_sql(
                 Some(
                     set_cols
                         .iter()
-                        .map(|c| format!("`{c}` = VALUES(`{c}`)"))
+                        .map(|c| {
+                            let q = format!("`{}`", c.replace('`', "``"));
+                            format!("{q} = VALUES({q})")
+                        })
                         .collect::<Vec<_>>()
                         .join(", "),
                 )
@@ -8435,6 +8446,23 @@ mod native_upsert_tests {
         // Without soft-delete columns a flagged row is still deleted.
         let hard = build_native_upsert_sql(&spec(plan::UpsertFamily::Postgres, &[]), &set, &data, "\"app\".\"people\"", "public.stage");
         assert!(hard[0].starts_with("DELETE FROM \"app\".\"people\""), "{}", hard[0]);
+    }
+
+    /// GHSA-4v3p-f96j-26qp: a column's name comes from the data upstream (a
+    /// CSV header, say), so a backtick in it is doubled in the update list too.
+    #[test]
+    fn a_backtick_in_a_column_name_is_doubled_in_the_update_list() {
+        let cols: Vec<String> = ["id", "na`me"].iter().map(|s| s.to_string()).collect();
+        let data: Vec<&String> = cols.iter().collect();
+        let set: Vec<&String> = cols[1..].iter().collect();
+        let mut plain = spec(plan::UpsertFamily::MySql, &[]);
+        plain.delete_column = None;
+        let my = build_native_upsert_sql(&plain, &set, &data, "", "stage");
+        assert_eq!(
+            my[0],
+            "INSERT INTO `app`.`people` (`id`, `na``me`) SELECT `id`, `na``me` FROM stage \
+             ON DUPLICATE KEY UPDATE `na``me` = VALUES(`na``me`)"
+        );
     }
 }
 

@@ -3791,6 +3791,71 @@
         .is_none());
     }
 
+    /// GHSA-4v3p-f96j-26qp: a ctl.foreach child can take its table name from a
+    /// row of data, so the SELECT a source builds from it keeps each part one
+    /// quoted name, whatever characters it holds.
+    #[test]
+    fn a_source_table_name_stays_one_quoted_name_whatever_it_holds() {
+        let query_of = |component: &str, props: serde_json::Value| -> String {
+            let doc = pipeline_from_json(
+                &serde_json::json!({
+                    "nodes": [{"id": "r", "position": {"x": 0, "y": 0},
+                               "data": {"label": "r", "componentId": component, "properties": props}}],
+                    "edges": []
+                })
+                .to_string(),
+            );
+            let c = compile(&doc).unwrap();
+            let r = c.stages.iter().find(|s| s.node_id == "r").unwrap();
+            match r.runtime.as_ref() {
+                Some(RuntimeSpec::SqlserverSource(s)) => s.query.clone(),
+                Some(RuntimeSpec::OracleSource(s)) => s.query.clone(),
+                Some(RuntimeSpec::SnowflakeSource(s)) => s.query.clone(),
+                Some(RuntimeSpec::DatabricksSource(s)) => s.query.clone(),
+                Some(RuntimeSpec::ClickhouseSource(s)) => s.query.clone(),
+                other => panic!("{component}: {other:?}"),
+            }
+        };
+        let ss = serde_json::json!({"host": "h", "user": "u", "database": "d", "schema": "s]x", "tableName": "t]y"});
+        assert_eq!(query_of("src.sqlserver", ss), "SELECT * FROM [s]]x].[t]]y]");
+
+        let ora = serde_json::json!({"connect": "c", "user": "u", "schema": "s\"x", "tableName": "t\"y"});
+        assert_eq!(query_of("src.oracle", ora), "SELECT * FROM \"s\"\"x\".\"t\"\"y\"");
+        let ora = serde_json::json!({"connect": "c", "user": "u", "tableName": "t\"y"});
+        assert_eq!(query_of("src.oracle", ora), "SELECT * FROM \"t\"\"y\"");
+
+        let sf = serde_json::json!({"account": "a", "pat": "p", "database": "d\"b", "schema": "s\"x", "tableName": "t\"y"});
+        assert_eq!(query_of("src.snowflake", sf), "SELECT * FROM \"d\"\"b\".\"s\"\"x\".\"t\"\"y\"");
+
+        let db = |extra: serde_json::Value| {
+            let mut p = serde_json::json!({"workspace": "w", "pat": "p", "warehouseId": "x", "tableName": "t`y"});
+            p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            query_of("src.databricks", p)
+        };
+        assert_eq!(db(serde_json::json!({"catalog": "c`a", "schema": "s`x"})), "SELECT * FROM `c``a`.`s``x`.`t``y`");
+        assert_eq!(db(serde_json::json!({"schema": "s`x"})), "SELECT * FROM `s``x`.`t``y`");
+        assert_eq!(db(serde_json::json!({})), "SELECT * FROM `t``y`");
+
+        // ClickHouse reads a backslash escape inside a quoted name, so a name
+        // that ends in a backslash must not swallow the closing backtick.
+        let ch = serde_json::json!({"endpoint": "http://ch", "database": "d`b", "tableName": "t\\"});
+        assert_eq!(query_of("src.clickhouse", ch), "SELECT * FROM `d\\`b`.`t\\\\`");
+        let ch = serde_json::json!({"endpoint": "http://ch", "tableName": "t\\"});
+        assert_eq!(query_of("src.clickhouse", ch), "SELECT * FROM `t\\\\`");
+    }
+
+    /// GHSA-4v3p-f96j-26qp: the preview rebuilds the name the run reads, so it
+    /// quotes it the same way.
+    #[test]
+    fn a_preview_quotes_a_table_name_the_way_the_run_does() {
+        let ss = preview_source_query("sqlserver", &serde_json::json!({"tableName": "t]y", "schema": "s]x"}), 100);
+        assert_eq!(ss.unwrap(), "SELECT TOP 100 * FROM (SELECT * FROM [s]]x].[t]]y]) q");
+        let ora = preview_source_query("oracle", &serde_json::json!({"tableName": "t\"y", "schema": "s\"x"}), 100);
+        assert_eq!(ora.unwrap(), "SELECT * FROM (SELECT * FROM \"s\"\"x\".\"t\"\"y\") WHERE ROWNUM <= 100");
+        let ora = preview_source_query("oracle", &serde_json::json!({"tableName": "t\"y"}), 100);
+        assert_eq!(ora.unwrap(), "SELECT * FROM (SELECT * FROM \"t\"\"y\") WHERE ROWNUM <= 100");
+    }
+
     #[test]
     fn text_template_renders_row_placeholders() {
         // #147: ${column} placeholders are filled from the row; missing keys and

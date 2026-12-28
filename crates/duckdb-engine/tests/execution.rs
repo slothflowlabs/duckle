@@ -7049,6 +7049,70 @@ fn snk_clickhouse_emits_jsoneachrow_to_insert_endpoint() {
     assert!(body.contains("{\"id\":2,\"name\":\"bob\"}"), "expected bob row: {}", body);
 }
 
+/// GHSA-4v3p-f96j-26qp: a ctl.foreach child can take the table it writes from
+/// a row of data. ClickHouse reads a backslash escape inside a quoted name, so a
+/// name ending in a backslash must not swallow the closing backtick.
+#[test]
+fn snk_clickhouse_keeps_a_table_name_one_quoted_name() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let engine = engine_or_skip!();
+    let (tx, rx) = mpsc::channel::<String>();
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().unwrap().port();
+    let handle = std::thread::spawn(move || {
+        for stream in incoming_bounded(&listener, 2) {
+            let mut stream = match stream { Ok(s) => s, Err(_) => break };
+            stream.set_read_timeout(Some(Duration::from_millis(250))).ok();
+            let mut buf = Vec::with_capacity(8192);
+            let mut chunk = [0u8; 4096];
+            for _ in 0..16 {
+                match stream.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    Err(_) => break,
+                }
+            }
+            let line = String::from_utf8_lossy(&buf).lines().next().unwrap_or("").to_string();
+            let _ = tx.send(line);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            let _ = stream.flush();
+            let _ = stream.shutdown(std::net::Shutdown::Write);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+
+    let tmp = tempfile::tempdir().unwrap();
+    let csv = write_file(tmp.path(), "in.csv", "id\n1\n");
+    let endpoint = format!("http://127.0.0.1:{}", port);
+    // The statement rides URL-encoded: %60 is a backtick, %5C a backslash.
+    for (database, expected) in [
+        // INSERT INTO `d\`b`.`t\\` FORMAT JSONEachRow
+        (Some("d`b"), "INSERT%20INTO%20%60d%5C%60b%60.%60t%5C%5C%60%20FORMAT%20JSONEachRow"),
+        // INSERT INTO `t\\` FORMAT JSONEachRow
+        (None, "INSERT%20INTO%20%60t%5C%5C%60%20FORMAT%20JSONEachRow"),
+    ] {
+        let mut props = json!({ "endpoint": endpoint, "tableName": "t\\" });
+        if let Some(d) = database {
+            props["database"] = json!(d);
+        }
+        let r = engine.execute_pipeline(&doc(
+            json!([
+                node("s", "src.csv", json!({ "path": csv, "hasHeader": true })),
+                node("c", "snk.clickhouse", props),
+            ]),
+            json!([main_edge("e", "s", "c")]),
+        ));
+        assert_eq!(r.status, "ok", "clickhouse sink failed: {:?}", r.error);
+        let line = rx.recv_timeout(Duration::from_secs(5)).expect("a ClickHouse request");
+        assert!(line.contains(&format!("/?query={expected} ")), "{database:?}: {line}");
+    }
+    let _ = handle.join();
+}
+
 #[test]
 fn snk_and_src_mongodb_roundtrip_via_real_uri() {
     // Env-gated like the postgres / mysql / minio tests. Set
