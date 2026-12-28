@@ -1084,6 +1084,30 @@ mod tests {
         );
     }
 
+    /// GHSA-ph66-vv9f-874v: a session kept the role it was signed in with, whatever
+    /// became of the account. A person removed, or given a lower role, kept
+    /// the old one in their browser for the rest of the session, across
+    /// restarts.
+    #[test]
+    fn removing_or_demoting_an_account_ends_its_sessions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let console = Console::configure(tmp.path(), "0.0.0.0", Some("s3cret-token")).expect("starts");
+        let signed_in = |token: &str| {
+            let (sid, _) = console.sign_in(token).unwrap().expect("signs in");
+            format!("{SESSION_COOKIE}={sid}")
+        };
+        let role = |cookie: &str| console.identify(None, Some(cookie)).map(|i| i.role);
+        let bob = signed_in(&console.create_account("bob", Role::Operator).unwrap());
+        let carol = signed_in(&console.create_account("carol", Role::Admin).unwrap());
+        assert_eq!((role(&bob), role(&carol)), (Some(Role::Operator), Some(Role::Admin)));
+
+        assert!(console.remove_account("bob").unwrap());
+        assert_eq!(role(&bob), None, "a removed account's session still works");
+
+        console.create_account("carol", Role::Viewer).unwrap();
+        assert_eq!(role(&carol), None, "a demoted account's session kept its old role");
+    }
+
     /// An existing deployment has a console-users.json written by the previous version.
     /// Moving the store must carry those accounts across, not orphan them: the people who
     /// have those tokens are the ones who would be locked out.

@@ -151,6 +151,7 @@ impl AuthStore {
     // ---- accounts ----------------------------------------------------------------
 
     pub fn add_account(&self, label: &str, role: Role, token_hash: &str) -> Result<(), String> {
+        self.end_sessions_of(label)?;
         self.conn
             .execute(
                 "INSERT OR REPLACE INTO accounts (label, role, token_hash, created_at)
@@ -179,10 +180,21 @@ impl AuthStore {
     }
 
     pub fn remove_account(&self, label: &str) -> Result<bool, String> {
+        self.end_sessions_of(label)?;
         self.conn
             .execute("DELETE FROM accounts WHERE label = ?1", params![label])
             .map(|n| n > 0)
             .map_err(|e| format!("remove account: {e}"))
+    }
+
+    /// A session holds the role it was signed in with, so an account replaced
+    /// or removed ends every session signed in as it. First, so that a failure
+    /// after it leaves a sign-in to repeat rather than an old role in force.
+    fn end_sessions_of(&self, label: &str) -> Result<(), String> {
+        self.conn
+            .execute("DELETE FROM sessions WHERE label = ?1", params![label])
+            .map(|_| ())
+            .map_err(|e| format!("end sessions: {e}"))
     }
 
     // ---- sessions ----------------------------------------------------------------
