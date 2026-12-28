@@ -39,6 +39,8 @@ const SETUP_HTML: &str = include_str!("setup.html");
 /// The page that claims an unclaimed console, and the request behind it.
 const SETUP_PATH: &str = "/setup";
 const SETUP_CLAIM_PATH: &str = "/api/setup/claim";
+/// What an unclaimed server answers, the console and the editor alike.
+const NOT_SET_UP: &str = "this server has not been set up yet. Open /setup to claim it";
 
 use crate::audit;
 use crate::console_auth;
@@ -94,9 +96,10 @@ fn parse_serve_args() -> Result<ServeArgs, String> {
                      --token <secret>       Shared sign-in token (also DUCKLE_CONSOLE_TOKEN)\n\n\
                      On 127.0.0.1 with no accounts the console is open, because reaching it\n\
                      means already being on the machine. On any other --host with no credential\n\
-                     it starts UNCLAIMED: for 15 minutes anyone who can reach it can claim\n\
-                     it and become its administrator. Supply --token, DUCKLE_CONSOLE_TOKEN,\n\
-                     or `duckle-runner console add-user <name> --role ...` to skip that.\n\
+                     it starts UNCLAIMED: for 15 minutes whoever holds the setup code it prints\n\
+                     to its own output can claim it and become its administrator. Supply\n\
+                     --token, DUCKLE_CONSOLE_TOKEN, or `duckle-runner console add-user <name>\n\
+                     --role ...` to skip that.\n\
                      Put it behind a reverse proxy if you need TLS."
                 );
                 std::process::exit(0);
@@ -446,9 +449,10 @@ fn parse_web_args() -> Result<WebArgs, String> {
                     "duckle-runner web - serve the Duckle editor as a web app (spike)\n\n\
                      USAGE:\n    duckle-runner web --dist <dir> [--host <ip>] [--port <n>] [--workspace <dir>] [--token <secret>]\n\n\
                      Same accounts and roles as `duckle-runner serve`: open on 127.0.0.1\n\
-                     with no accounts, and UNCLAIMED on any other --host without a credential,\n\
-                     claimable by anyone who reaches it for 15 minutes. Supply --token,\n\
-                     DUCKLE_CONSOLE_TOKEN, or `console add-user` to skip that window)."
+                     with no accounts, and UNCLAIMED on any other --host without a credential:\n\
+                     for 15 minutes it can be claimed at /setup with the setup code it prints.\n\
+                     Supply --token, DUCKLE_CONSOLE_TOKEN, or `console add-user` to skip that\n\
+                     window."
                 );
                 std::process::exit(0);
             }
@@ -545,7 +549,8 @@ pub fn run_web() -> Result<(), String> {
     reconcile_at_startup(&workspace);
     // The editor writes files, edits connections and runs pipelines, so it is
     // at least as powerful as the console and gets the same rule: loopback is
-    // open, anything else needs a credential before the socket is bound.
+    // open, and anything else needs a credential, or is set up in a browser
+    // with the code it prints, as the console is.
     let token =
         supplied_console_token(args.token.clone(), std::env::var("DUCKLE_CONSOLE_TOKEN").ok())?;
     let console = console_auth::Console::configure(&workspace, &args.host, token.as_deref())?;
@@ -751,6 +756,9 @@ fn route_web(req: &Request, state: &WebState) -> Reply {
         if let Some(reply) = probe_reply(&req.path, &state.workspace, None) {
             return reply;
         }
+        if let Some(reply) = setup_route(req, &state.console, &state.workspace) {
+            return reply;
+        }
         if req.method == "POST" && req.path == "/api/session" {
             return web_sign_in(state, &req);
         }
@@ -799,6 +807,11 @@ fn route_web(req: &Request, state: &WebState) -> Reply {
     let action = if req.path.starts_with("/api/") { "editor.api" } else { "editor.open" };
     let who = state.console.identify(req.authorization.as_deref(), req.cookie.as_deref());
     let Some(who) = who else {
+        // As on the console: until somebody sets the server up there is no
+        // account to sign in with, so a sign-in page would be a dead end.
+        if state.console.mode() == console_auth::Mode::Unclaimed {
+            return respond_err("503 Service Unavailable", NOT_SET_UP);
+        }
         audit::record(&state.workspace, None, action, &req.path, audit::Outcome::Unauthenticated);
         if req.method == "GET" && !req.path.starts_with("/api/") {
             return respond("401 Unauthorized", "text/html; charset=utf-8", SIGNIN_HTML.as_bytes());
@@ -2533,10 +2546,7 @@ fn authorize(req: &Request, state: &State) -> Access {
             || (req.method == "POST" && req.path == SETUP_CLAIM_PATH)
             || (req.method == "GET" && req.path == HEALTH_PATH);
         if !setting_up {
-            return Access::Refused(respond_err(
-                "503 Service Unavailable",
-                "this server has not been set up yet. Open /setup to claim it",
-            ));
+            return Access::Refused(respond_err("503 Service Unavailable", NOT_SET_UP));
         }
         return Access::Public;
     }
@@ -2778,13 +2788,22 @@ fn public_route(req: &Request, state: &State) -> Reply {
     if req.path == OIDC_LOGIN_PATH || req.path == OIDC_CALLBACK_PATH {
         return oidc_route(req, state);
     }
+    if let Some(reply) = setup_route(req, &state.console, &state.workspace) {
+        return reply;
+    }
+    sign_in(state, req)
+}
+
+/// The setup page and the claim behind it. Whichever server an unclaimed one is,
+/// the console or the editor, it printed a setup code and said to open it.
+fn setup_route(req: &Request, console: &console_auth::Console, workspace: &Path) -> Option<Reply> {
     if req.method == "GET" && req.path == SETUP_PATH {
         // A console that is already set up has no setup page, and saying so is friendlier
         // than serving a form that will refuse whatever is typed into it.
-        if state.console.mode() != console_auth::Mode::Unclaimed {
-            return respond_err("410 Gone", "this server has already been set up");
+        if console.mode() != console_auth::Mode::Unclaimed {
+            return Some(respond_err("410 Gone", "this server has already been set up"));
         }
-        return respond("200 OK", "text/html; charset=utf-8", SETUP_HTML.as_bytes());
+        return Some(respond("200 OK", "text/html; charset=utf-8", SETUP_HTML.as_bytes()));
     }
     if req.method == "POST" && req.path == SETUP_CLAIM_PATH {
         let body: Value = serde_json::from_slice(&req.body).unwrap_or(json!({}));
@@ -2793,11 +2812,11 @@ fn public_route(req: &Request, state: &State) -> Reply {
         // Reaching the port is not enough; reading the log is what proves the
         // claimant is the operator.
         let code = body.get("code").and_then(|v| v.as_str()).unwrap_or("");
-        return match state.console.claim(label, code) {
+        return Some(match console.claim(label, code) {
             Ok(token) => {
                 // Worth an audit line of its own: this is the moment the server acquired
                 // an owner, and it is the one event with nobody to attribute it to yet.
-                audit::record(&state.workspace, None, "console.claimed", label, audit::Outcome::Allowed);
+                audit::record(workspace, None, "console.claimed", label, audit::Outcome::Allowed);
                 eprintln!("duckle-runner: claimed by '{label}'; setup is closed");
                 respond_json(&json!({ "token": token, "label": label, "role": "admin" }))
             }
@@ -2806,7 +2825,7 @@ fn public_route(req: &Request, state: &State) -> Reply {
             // would want to see in the audit log rather than infer from silence.
             Err(e) => {
                 audit::record(
-                    &state.workspace,
+                    workspace,
                     None,
                     "console.claim_refused",
                     label,
@@ -2814,9 +2833,9 @@ fn public_route(req: &Request, state: &State) -> Reply {
                 );
                 respond_err("409 Conflict", &e)
             }
-        };
+        });
     }
-    sign_in(state, req)
+    None
 }
 
 #[allow(dead_code)]
@@ -11151,5 +11170,109 @@ mod operator_runs_what_is_saved {
         let text = body["result"]["content"][0]["text"].as_str().unwrap_or_default();
         assert!(text.contains("needs the admin role"), "{body}");
         assert!(!ws.join("pipelines/probe.json").exists());
+    }
+}
+
+/// Reachable off the machine with no token and no accounts, a server starts
+/// unclaimed, prints a setup code and says to open it and finish setup. The
+/// image starts the editor that way, on 0.0.0.0.
+#[cfg(test)]
+mod an_unclaimed_server {
+    use super::{console_auth, route_console, route_web, Request, State, WebState};
+    use serde_json::{json, Value};
+    use std::sync::Mutex;
+
+    fn request(method: &str, path: &str, auth: Option<&str>, body: &Value) -> Request {
+        Request {
+            method: method.into(),
+            path: path.into(),
+            query: Default::default(),
+            origin: None,
+            host: Some("127.0.0.1:8080".into()),
+            authorization: auth.map(String::from),
+            cookie: None,
+            forwarded_proto: None,
+            body: if body.is_null() { Vec::new() } else { body.to_string().into_bytes() },
+        }
+    }
+
+    fn gates() -> duckle_duckdb_engine::pools::Gates {
+        duckle_duckdb_engine::pools::Gates::new(duckle_duckdb_engine::pools::Pools::from_limits(
+            Default::default(),
+        ))
+    }
+
+    #[test]
+    fn the_editor_is_set_up_in_a_browser_with_the_code_it_printed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().canonicalize().unwrap();
+        let state = WebState {
+            workspace: ws.clone(),
+            duckdb: std::path::PathBuf::from("duckdb"),
+            dist: ws.clone(),
+            host: "0.0.0.0".into(),
+            run_lock: gates(),
+            console: console_auth::Console::configure(&ws, "0.0.0.0", None).unwrap(),
+            editor_runs: Default::default(),
+        };
+        assert_eq!(state.console.mode(), console_auth::Mode::Unclaimed);
+        let get = |path: &str| route_web(&request("GET", path, None, &Value::Null), &state);
+        let claim = |code: &str| {
+            let body = json!({ "label": "ops", "code": code });
+            route_web(&request("POST", "/api/setup/claim", None, &body), &state)
+        };
+
+        // Whoever opens the address is told what is wrong and where to go: a
+        // sign-in page here would ask for an account that does not exist.
+        let opened = get("/");
+        assert_eq!(opened.code(), 503, "{}", String::from_utf8_lossy(&opened.body));
+        assert!(String::from_utf8_lossy(&opened.body).contains("/setup"));
+        let page = get("/setup");
+        assert_eq!(page.code(), 200, "{}", String::from_utf8_lossy(&page.body));
+
+        // Reaching the port is not enough (GHSA-x7pg-4h32-8r25), and a wrong
+        // code leaves the window open for the operator.
+        assert_eq!(claim("not-the-code").code(), 409);
+        let reply = claim(&state.console.setup_code().unwrap());
+        assert_eq!(reply.code(), 200, "{}", String::from_utf8_lossy(&reply.body));
+        let body: Value = serde_json::from_slice(&reply.body).unwrap();
+        let key = format!("Bearer {}", body["token"].as_str().unwrap());
+
+        // The key it hands back opens the editor, and setup is over.
+        let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+        let mcp = route_web(&request("POST", crate::mcp_http::PATH, Some(&key), &ping), &state);
+        assert_eq!(mcp.code(), 200, "{}", String::from_utf8_lossy(&mcp.body));
+        assert_eq!(get("/").code(), 401, "now it asks to sign in");
+        assert_eq!(get("/setup").code(), 410);
+        assert_eq!(claim(&state.console.setup_code().unwrap()).code(), 409, "a second claim");
+    }
+
+    /// The console's setup, which the editor now shares.
+    #[test]
+    fn the_console_is_set_up_the_same_way() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().canonicalize().unwrap();
+        let state = std::sync::Arc::new(State {
+            workspace: ws.clone(),
+            duckdb: std::path::PathBuf::from("duckdb"),
+            run_lock: gates(),
+            running: Mutex::new(Default::default()),
+            runs: Mutex::new(Default::default()),
+            console: console_auth::Console::configure(&ws, "0.0.0.0", None).unwrap(),
+            host: "0.0.0.0".into(),
+            tick_interval: std::time::Duration::from_secs(15),
+            oidc: None,
+            oidc_endpoints: Mutex::new(None),
+            oidc_logins: Mutex::new(Default::default()),
+            unrecorded_deliveries: Mutex::new(Default::default()),
+            scheduler_heartbeat: std::sync::atomic::AtomicU64::new(crate::serve::unix_millis()),
+        });
+        let get = |path: &str| route_console(&request("GET", path, None, &Value::Null), &state);
+        assert_eq!(get("/").code(), 503);
+        assert_eq!(get("/setup").code(), 200);
+        let body = json!({ "label": "ops", "code": state.console.setup_code().unwrap() });
+        let reply = route_console(&request("POST", "/api/setup/claim", None, &body), &state);
+        assert_eq!(reply.code(), 200, "{}", String::from_utf8_lossy(&reply.body));
+        assert_eq!(get("/setup").code(), 410);
     }
 }

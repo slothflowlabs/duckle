@@ -119,4 +119,16 @@ uid=$(docker run --rm -v "$run-readonly:/workspace:ro" --entrypoint duckle-entry
 start serve --entrypoint duckle-entrypoint -- duckle-runner serve --host 0.0.0.0 --port 8080 --workspace /workspace
 [ "$(uid_of serve)" = "$duckle_uid" ] || fail "serve: the server runs as uid $(uid_of serve), not duckle ($duckle_uid)"
 
+# 8. The editor, started as the image starts it with no token, is set up in a
+#    browser with the code it printed: the setup page answers and the code
+#    claims it.
+start setup
+code=$(docker logs "$run-setup" 2>&1 | sed -n 's/^ *setup code: //p')
+[ -n "$code" ] || fail "setup: the editor printed no setup code"
+docker exec "$run-setup" curl -fsS -o /dev/null http://127.0.0.1:8080/setup ||
+    fail "setup: the editor serves no setup page"
+docker exec "$run-setup" curl -fsS -o /dev/null -H 'Content-Type: application/json' \
+    -d "{\"label\":\"smoke\",\"code\":\"$code\"}" http://127.0.0.1:8080/api/setup/claim ||
+    fail "setup: the code it printed did not claim the editor"
+
 echo "smoke test passed: $image"
