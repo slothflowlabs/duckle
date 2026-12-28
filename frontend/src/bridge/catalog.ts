@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { CatalogView } from '../catalog';
+import type { CatalogView } from '../tauri-bridge';
 
 export async function workspaceCatalog(workspace: string): Promise<CatalogView> {
     return await invoke<CatalogView>('workspace_catalog', { workspace });

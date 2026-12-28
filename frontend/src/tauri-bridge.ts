@@ -8,7 +8,6 @@ import type { Column } from './pipeline-types';
 import type { Edge, Node } from '@xyflow/react';
 import type { DuckleNodeData } from './pipeline-types';
 import type { PipelineRunFields } from './run-resolve';
-import type { CaseResult, TestSuite } from './test-cases';
 
 /**
  * #317: what a run carries besides its graph - the pipeline's own top-level
