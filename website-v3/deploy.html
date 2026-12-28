@@ -405,7 +405,7 @@
     <div class="dep-grid">
       <div class="dep-card">
         <h4>1. Without a credential it starts claimable</h4>
-        <p>On <code>127.0.0.1</code> the console is open, because reaching it means already being on the machine. Bind to any other address with no credential and it starts <b>unclaimed</b>: for fifteen minutes anyone who reaches it can claim administrator. Pass <code>--token</code>, set <code>DUCKLE_CONSOLE_TOKEN</code>, or create accounts first. An empty value is refused rather than treated as absent, so an unresolved secret fails loudly instead of opening that window<code>DUCKLE_CONSOLE_TOKEN</code>, or create accounts. That is deliberate: a bind that cannot be authenticated should fail rather than serve and warn.</p>
+        <p>On <code>127.0.0.1</code> the console is open, because reaching it means already being on the machine. Bind to any other address with no credential and it starts <b>unclaimed</b>: for fifteen minutes it can be claimed by whoever holds the setup code it prints to its own output, which is what proves they run it rather than merely reach it. Pass <code>--token</code>, set <code>DUCKLE_CONSOLE_TOKEN</code>, or create accounts first to skip that window. An empty value is refused rather than treated as absent, so an unresolved secret fails loudly instead of opening it.</p>
       </div>
       <div class="dep-card">
         <h4>2. Your proxy terminates TLS</h4>
@@ -439,8 +439,8 @@
     <h3 class="dep-h3">Part 2: connect the studio to it</h3>
     <div class="ladder">
       <div class="rung"><b>Step 4</b><span><em>Finish the wizard.</em> In the studio, choose where the server runs and give it the address, <code>http://&lt;host&gt;:8095</code>. The studio checks it answers before it offers to claim it.</span></div>
-      <div class="rung"><b>Step 5</b><span><em>Claim it, within 15 minutes.</em> The server hands back a token exactly once and stores only a hash. The studio keeps it encrypted, so you never paste it again. Miss the window and you restart the server to reopen it.</span></div>
-      <div class="rung"><b>Step 6</b><span><em>Check it locked itself down.</em> Reload <code>/setup</code> in a browser. It must answer <code>410 Gone</code>. If it still shows the claim page, it is still claimable by anyone who can reach the port.</span></div>
+      <div class="rung"><b>Step 5</b><span><em>Claim it, within 15 minutes.</em> Give the setup code from the server's output. The server hands back a token exactly once and stores only a hash. The studio keeps it encrypted, so you never paste it again. Miss the window and you restart the server to reopen it.</span></div>
+      <div class="rung"><b>Step 6</b><span><em>Check it locked itself down.</em> Reload <code>/setup</code> in a browser. It must answer <code>410 Gone</code>. If it still shows the claim page, it is not set up, and whoever reads its setup code can still claim it.</span></div>
     </div>
 
     <h3 class="dep-h3">Part 3: publish a pipeline</h3>
