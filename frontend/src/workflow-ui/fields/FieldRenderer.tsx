@@ -28,8 +28,9 @@ import { FieldContext } from './FieldContext';
 import { buildContextVars, builtinVars } from '../../run-resolve';
 import type { ContextPayload } from '../../repo-types';
 
-/** Fields whose text is SQL, and therefore worth completing (#314). */
-const SQL_KEYS = new Set(['sql', 'query', 'code']);
+/** Fields whose text is SQL, and therefore worth completing (#314). Not
+ *  `code`: that is a script's source, in Python or another language (#425). */
+const SQL_KEYS = new Set(['sql', 'query']);
 
 type Props = {
     field: Field;
