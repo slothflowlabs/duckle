@@ -37,8 +37,11 @@ macro_rules! ready_or_skip {
 }
 
 fn unique() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    format!("{}", nanos % 1_000_000_000_000)
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{seq}", nanos % 1_000_000_000_000)
 }
 
 fn attr(name: &str, values: &[&[u8]]) -> (Vec<u8>, HashSet<Vec<u8>>) {

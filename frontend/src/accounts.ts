@@ -53,6 +53,9 @@ export function saveActiveAccountId(id: string | null): void {
 }
 
 export function newAccountId(): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return 'acc_' + crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+    }
     return 'acc_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 }
 

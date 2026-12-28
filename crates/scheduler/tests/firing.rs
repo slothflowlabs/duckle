@@ -48,6 +48,9 @@ async fn run_now_executes_pipeline_from_disk_and_records_history() {
         Some(bin) if std::path::Path::new(&bin).exists() => {
             DuckdbEngine::new(std::path::PathBuf::from(bin))
         }
+        _ if std::env::var("CI").is_ok() => {
+            panic!("CI is set but DUCKLE_DUCKDB_BIN is missing or does not exist");
+        }
         _ => {
             eprintln!("skipping: set DUCKLE_DUCKDB_BIN to a duckdb CLI to run");
             return;
@@ -120,6 +123,9 @@ async fn run_now_is_refused_while_the_pipeline_is_already_running() {
     let engine = match std::env::var("DUCKLE_DUCKDB_BIN").ok() {
         Some(bin) if std::path::Path::new(&bin).exists() => {
             DuckdbEngine::new(std::path::PathBuf::from(bin))
+        }
+        _ if std::env::var("CI").is_ok() => {
+            panic!("CI is set but DUCKLE_DUCKDB_BIN is missing or does not exist");
         }
         _ => {
             eprintln!("skipping: set DUCKLE_DUCKDB_BIN to a duckdb CLI to run");

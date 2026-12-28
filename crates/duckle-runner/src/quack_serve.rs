@@ -272,11 +272,31 @@ fn ask(bin: &std::path::Path, sql: &str) -> Option<String> {
         .spawn()
         .ok()?;
     child.stdin.take()?.write_all(sql.as_bytes()).ok()?;
-    let out = child.wait_with_output().ok()?;
-    if !out.status.success() {
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut stdout, 1024 * 1024), &mut buf);
+        buf
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    if !status.success() {
         return None;
     }
-    out.stdout.as_slice().lines().map_while(Result::ok).map(|l| l.trim().to_string()).find(|l| !l.is_empty())
+    let out = reader.join().ok()?;
+    out.as_slice().lines().map_while(Result::ok).map(|l| l.trim().to_string()).find(|l| !l.is_empty())
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 // a dive stay never-stale cheaply. vega-embed is lazy-imported so the editor hot
 // path pays nothing until a dive opens. See docs/design/dives.md.
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { Result, VisualizationSpec } from 'vega-embed';
 
 interface VegaChartProps {
@@ -31,7 +31,7 @@ function vegaConfig(theme: 'light' | 'dark') {
 export function VegaChart({ spec, rows, theme = 'dark' }: VegaChartProps) {
     const elRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<Result['view'] | null>(null);
-    const specKey = JSON.stringify(spec);
+    const specKey = useMemo(() => JSON.stringify(spec), [spec]);
 
     // (Re)embed only when the spec or theme changes.
     useEffect(() => {
@@ -73,7 +73,10 @@ export function VegaChart({ spec, rows, theme = 'dark' }: VegaChartProps) {
         const v = viewRef.current;
         if (!v) return;
         v.data(DATASET, rows);
-        void v.runAsync();
+        void v.runAsync().catch((e) => {
+            const el = elRef.current;
+            if (el) el.textContent = `Chart error: ${String(e)}`;
+        });
     }, [rows]);
 
     return <div ref={elRef} className="dive-chart" />;

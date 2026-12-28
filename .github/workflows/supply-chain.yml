@@ -43,6 +43,9 @@ jobs:
       - name: Rust dependency advisories
         run: cargo audit
 
+      - name: Rust dependency advisories (duckle-delta sidecar)
+        run: cargo audit --file crates/duckle-delta/Cargo.lock
+
       - uses: actions/setup-node@v7
         with:
           node-version: 22

@@ -1301,8 +1301,25 @@ fn deep_merge(base: &mut Value, patch: &Value) {
     }
 }
 
+fn ensure_within_workspace_pipelines(workspace: &str, path: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let ws_pipes = std::path::Path::new(workspace).join("pipelines");
+    let canon_pipes = ws_pipes
+        .canonicalize()
+        .map_err(|e| format!("workspace pipelines dir unavailable: {e}"))?;
+    let canon_path = path
+        .canonicalize()
+        .map_err(|e| format!("resolve {}: {e}", path.display()))?;
+    if !canon_path.starts_with(&canon_pipes) {
+        return Err(format!(
+            "path '{}' is outside workspace pipelines directory",
+            path.display()
+        ));
+    }
+    Ok(canon_path)
+}
+
 fn t_update_pipeline(args: &Value) -> Result<Value, String> {
-    let _workspace = call_workspace(args);
+    let _call_ws = call_workspace(args);
     let patch = args
         .get("patch")
         .filter(|v| v.is_object())
@@ -1312,7 +1329,12 @@ fn t_update_pipeline(args: &Value) -> Result<Value, String> {
     let workspace = arg_str(args, "workspace");
     let id = arg_str(args, "id");
     let path: std::path::PathBuf = if let Some(p) = arg_str(args, "path") {
-        std::path::PathBuf::from(p)
+        let candidate = std::path::PathBuf::from(p);
+        if let Some(ws) = workspace {
+            ensure_within_workspace_pipelines(ws, &candidate)?
+        } else {
+            candidate
+        }
     } else if let (Some(ws), Some(id)) = (workspace, id) {
         std::path::Path::new(ws).join("pipelines").join(format!("{}.json", plain_id(id)?))
     } else {
@@ -1749,7 +1771,14 @@ fn t_list_pipelines(args: &Value) -> Result<Value, String> {
 
 fn t_read_pipeline(args: &Value) -> Result<Value, String> {
     let path = arg_str(args, "path").ok_or("missing 'path'")?;
-    let text = std::fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?;
+    let candidate = std::path::PathBuf::from(path);
+    let _call_ws = call_workspace(args);
+    let resolved = if let Some(ws) = arg_str(args, "workspace") {
+        ensure_within_workspace_pipelines(ws, &candidate)?
+    } else {
+        candidate
+    };
+    let text = std::fs::read_to_string(&resolved).map_err(|e| format!("read {path}: {e}"))?;
     let mut v: Value =
         serde_json::from_str(strip_bom(&text)).map_err(|e| format!("parse {path}: {e}"))?;
     mask_pipeline_secrets(&mut v);
@@ -2033,12 +2062,11 @@ fn t_build_pipeline(args: &Value) -> Result<Value, String> {
     )?;
 
     // Synthesize the minimal workspace layout `duckle-runner build` understands.
-    let ws = std::env::temp_dir().join(format!(
-        "duckle-mcp-build-{}-{}",
-        sanitize_filename(&name),
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&ws);
+    let tmp = tempfile::Builder::new()
+        .prefix("duckle-mcp-build-")
+        .tempdir()
+        .map_err(|e| format!("tempdir: {e}"))?;
+    let ws = tmp.path();
     std::fs::create_dir_all(ws.join("pipelines")).map_err(|e| format!("mkdir: {e}"))?;
     let pid = "p1";
     let repo = json!([{ "id": pid, "name": name, "type": "pipeline" }]);
@@ -2072,7 +2100,7 @@ fn t_build_pipeline(args: &Value) -> Result<Value, String> {
         cmd.arg("--duckdb").arg(d);
     }
     let output = cmd.output().map_err(|e| format!("spawn duckle-runner: {e}"))?;
-    let _ = std::fs::remove_dir_all(&ws);
+    drop(tmp);
 
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
