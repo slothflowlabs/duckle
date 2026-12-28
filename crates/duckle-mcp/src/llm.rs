@@ -485,6 +485,18 @@ impl OpenAiCompatible {
         }
         body
     }
+
+    fn headers(&self) -> Vec<(String, String)> {
+        let mut headers = vec![("content-type".to_string(), "application/json".to_string())];
+        if let Some(key) = &self.api_key {
+            headers.push(("authorization".to_string(), format!("Bearer {key}")));
+        }
+        // TrustedRouter shows which app a request came from by this name.
+        if host_of(&self.base_url) == "api.trustedrouter.com" {
+            headers.push(("x-title".to_string(), "Duckle".to_string()));
+        }
+        headers
+    }
 }
 
 impl Model for OpenAiCompatible {
@@ -497,10 +509,7 @@ impl Model for OpenAiCompatible {
         cancel: &AtomicBool,
     ) -> Result<Turn, String> {
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
-        let mut headers = vec![("content-type".to_string(), "application/json".to_string())];
-        if let Some(key) = &self.api_key {
-            headers.push(("authorization".to_string(), format!("Bearer {key}")));
-        }
+        let headers = self.headers();
         let (turn, message) = loop {
             let body = self.body(system, tools, history).to_string();
             let answer = with_retries(cancel, on, |on| {
@@ -1292,6 +1301,34 @@ mod tests {
             cap_refused: false,
         };
         assert_eq!(open.body("s", &[], &[])["max_tokens"], json!(16_384));
+    }
+
+    #[test]
+    fn only_trustedrouter_is_told_the_apps_name() {
+        let headers = |base_url: &str| {
+            OpenAiCompatible {
+                base_url: base_url.into(),
+                model: "m".into(),
+                api_key: Some("k".into()),
+                usage_refused: false,
+                cap_refused: false,
+            }
+            .headers()
+        };
+        let plain = vec![
+            ("content-type".to_string(), "application/json".to_string()),
+            ("authorization".to_string(), "Bearer k".to_string()),
+        ];
+        for other in [
+            "https://openrouter.ai/api/v1",
+            "https://api.openai.com/v1",
+            "https://api.trustedrouter.com.example/v1",
+        ] {
+            assert_eq!(headers(other), plain, "{other}");
+        }
+        let mut named = plain;
+        named.push(("x-title".to_string(), "Duckle".to_string()));
+        assert_eq!(headers("https://api.trustedrouter.com/v1"), named);
     }
 
     /// A Chat Completions server on this machine that refuses the first request with

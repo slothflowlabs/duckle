@@ -39,6 +39,7 @@ import {
     type SwarmKind,
     type SwarmState,
 } from './swarm-state';
+import { listToolModels } from './swarm-models';
 import { swarmRun, swarmStatus, swarmStop, type SwarmProvider, type SwarmStatus } from './swarm-api';
 import { replicationList } from '../tauri-bridge';
 import { isWebBackend } from '../web-fs';
@@ -52,6 +53,7 @@ type Source =
     | 'huggingface'
     | 'openai'
     | 'openrouter'
+    | 'trustedrouter'
     | 'ollama'
     | 'lmstudio'
     | 'custom';
@@ -64,6 +66,8 @@ type SourceDef = {
     keyEnv?: string;
     local?: boolean;
     models: string[];
+    /** A public list of the endpoint's models, offered as suggestions. Read without a key. */
+    modelsUrl?: string;
     hint: string;
 };
 
@@ -90,6 +94,16 @@ const SOURCES: SourceDef[] = [
         keyEnv: 'OPENROUTER_API_KEY',
         models: [],
         hint: 'a model id from openrouter.ai/models',
+    },
+    {
+        id: 'trustedrouter',
+        label: 'TrustedRouter',
+        sub: 'any model, one key',
+        base: 'https://api.trustedrouter.com/v1',
+        keyEnv: 'TRUSTEDROUTER_API_KEY',
+        models: [],
+        modelsUrl: 'https://api.trustedrouter.com/v1/models?output_modalities=text',
+        hint: 'a model id from trustedrouter.com/models',
     },
     { id: 'ollama', label: 'Ollama', sub: 'on this machine', base: 'http://localhost:11434/v1', local: true, models: [], hint: 'a pulled model with tool calling' },
     { id: 'lmstudio', label: 'LM Studio', sub: 'on this machine', base: 'http://localhost:1234/v1', local: true, models: [], hint: 'the loaded model' },
@@ -753,6 +767,19 @@ function ModelTab({
 }) {
     const source = SOURCES.find(s => s.id === prefs.source) ?? SOURCES[0];
     const model = prefs.models[prefs.source] ?? '';
+    const [listed, setListed] = useState<{ url: string; ids: string[] } | null>(null);
+    const modelsUrl = source.modelsUrl;
+    useEffect(() => {
+        if (!modelsUrl) return;
+        let live = true;
+        listToolModels(modelsUrl)
+            .then(ids => live && setListed({ url: modelsUrl, ids }))
+            .catch(() => undefined); // No suggestions: an id can still be typed.
+        return () => {
+            live = false;
+        };
+    }, [modelsUrl]);
+    const models = modelsUrl && listed?.url === modelsUrl ? listed.ids : source.models;
     const takesKey = !!source.keyEnv || source.id === 'custom';
     const envHasKey = !!(source.keyEnv && status?.keys?.[source.keyEnv]);
     const where = isWebBackend() ? 'on the server' : 'on this computer';
@@ -770,7 +797,11 @@ function ModelTab({
                             aria-checked={prefs.source === s.id}
                             disabled={locked}
                             className={`sw-provider${prefs.source === s.id ? ' is-on' : ''}`}
-                            onClick={() => setPrefs({ ...prefs, source: s.id })}
+                            onClick={() => {
+                                // A key is for the source it was typed for: never send it to another.
+                                if (s.id !== prefs.source) setApiKey('');
+                                setPrefs({ ...prefs, source: s.id });
+                            }}
                         >
                             <Icon size={14} />
                             <span>
@@ -788,15 +819,15 @@ function ModelTab({
             <input
                 id="sw-model-id"
                 className="sw-input"
-                list={source.models.length ? `sw-models-${source.id}` : undefined}
+                list={models.length ? `sw-models-${source.id}` : undefined}
                 value={model}
                 disabled={locked}
                 placeholder={source.hint}
                 onChange={e => setPrefs({ ...prefs, models: { ...prefs.models, [prefs.source]: e.target.value } })}
             />
-            {source.models.length ? (
+            {models.length ? (
                 <datalist id={`sw-models-${source.id}`}>
-                    {source.models.map(m => (
+                    {models.map(m => (
                         <option key={m} value={m} />
                     ))}
                 </datalist>

@@ -472,6 +472,7 @@ const ENV_KEYS: &[(&str, &str)] = &[
     ("OPENAI_API_KEY", "api.openai.com"),
     ("HF_TOKEN", "router.huggingface.co"),
     ("OPENROUTER_API_KEY", "openrouter.ai"),
+    ("TRUSTEDROUTER_API_KEY", "api.trustedrouter.com"),
     ("GROQ_API_KEY", "api.groq.com"),
     ("MISTRAL_API_KEY", "api.mistral.ai"),
     ("DEEPSEEK_API_KEY", "api.deepseek.com"),
@@ -2725,6 +2726,11 @@ mod tests {
         assert_eq!(
             env_key_for("https://ROUTER.huggingface.co:443/v1").as_deref(),
             Some("hf_secret")
+        );
+        std::env::set_var("TRUSTEDROUTER_API_KEY", "tr_secret");
+        assert_eq!(
+            env_key_for("https://api.trustedrouter.com/v1").as_deref(),
+            Some("tr_secret")
         );
         assert_eq!(env_key_for("https://attacker.example/v1"), None);
         assert_eq!(

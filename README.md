@@ -272,12 +272,12 @@ Every step is a call to Duckle's own MCP tools, so a swarm can do nothing an age
 Any model that can call tools:
 
 - **Claude**, through **your Anthropic account** or an **API key**. The account route uses Anthropic's own sign-in, [`ant auth login`](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart) (Windows builds on [the releases page](https://github.com/anthropics/anthropic-cli/releases)): no key to paste, and Duckle never sees or stores a credential. Use is billed to your Claude Console organization; Max, Ultra and Team plans include monthly API credits you can claim for it. Claude runs with adaptive thinking, whose summaries stream into the swarm view, and with Anthropic's server-side fallback for a declined turn.
-- **OpenAI, Hugging Face** (its router), **OpenRouter**, or **any OpenAI-compatible endpoint**.
+- **OpenAI, Hugging Face** (its router), **OpenRouter**, **[TrustedRouter](https://trustedrouter.com?utm_source=duckle)**, or **any OpenAI-compatible endpoint**.
 - **A local model** through **Ollama** or **LM Studio**: no key, and nothing leaves the machine.
 
 A model that stalls cannot hang a run. An agent whose turn comes back with nothing in it is asked again, in smaller steps, and two such turns in a row end its part; a turn of an OpenAI-compatible model is capped at 16,384 tokens, and three cut off in a row fail the agent. How far a local model gets depends on the model and the machine: qwen3 8B on a 6 GB laptop GPU read the data every time, built the pipeline in one run of four, and finished none.
 
-A key you paste is used for that run only and never saved. A key in the environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `HF_TOKEN`, `OPENROUTER_API_KEY` and others) is only ever sent to its own provider, so a custom endpoint needs a key of its own.
+A key you paste is used for that run only and never saved. A key in the environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `HF_TOKEN`, `OPENROUTER_API_KEY`, `TRUSTEDROUTER_API_KEY` and others) is only ever sent to its own provider, so a custom endpoint needs a key of its own.
 
 The desktop app and the web editor both have it; the work runs in `duckle-mcp swarm`, which the Docker image now ships beside the runner. `ant` is found on `PATH`, in `%LOCALAPPDATA%\Programs\anthropic-cli`, `~/go/bin`, `~/.local/bin` or Homebrew, or wherever `DUCKLE_ANT_BIN` points.
 
