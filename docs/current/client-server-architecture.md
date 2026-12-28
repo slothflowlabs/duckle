@@ -165,6 +165,8 @@ The line that matters: **deploying needs `admin`, enabling a schedule needs `ope
 
 A refusal says which role was needed and which you have.
 
+The web editor (`duckle-runner web`, the Docker image) draws its line at what the page hands the server. An operator opens pipelines and runs them as they are saved: the server runs the saved file, never the page's copy. Writing the workspace's files, schedules or plans, and anything that runs or connects to what the page sends (an edited pipeline, Autodetect, Browse, a live drift check, an agent swarm, pipeline code over MCP) needs `admin`. On the console, switching a schedule on stays an operator's.
+
 ---
 
 ## 6. Deployed code cannot start itself

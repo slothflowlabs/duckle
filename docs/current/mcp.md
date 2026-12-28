@@ -209,8 +209,8 @@ does, whatever the agent sends:
 | `operator` | All of the above, plus run saved pipelines and read their data: `run_pipeline`, `run_tests`, `backfill`, `backfill_set`, `backfill_clear`, `baseline_accept`, `baseline_clear`, `inspect_source`, `pipeline_lineage`, `verify_pipeline`, `check_node_sql`, `complete_node_sql`, `suggest_contracts`, `pipeline_impact`, `trust_report`, `schema_drift` |
 | `admin` | All of the above, plus land pipeline code: `create_pipeline`, `update_pipeline` and a pipeline passed inline to any tool; and `list_connections`, `create_connection` |
 
-On `duckle-runner web` the least role is `operator`, as it is for the editor, and an
-`operator` may create and update pipelines there, as saving one in the editor allows.
+On `duckle-runner web` the least role is `operator`, as it is for the editor, and
+landing pipeline code there takes `admin`, as saving a pipeline in the editor does.
 `build_pipeline` is never offered over HTTPS: it writes a file to any path. Each agent
 is shown only the tools, and the arguments, its role may use.
 

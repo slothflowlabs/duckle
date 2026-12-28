@@ -246,6 +246,8 @@ Open `http://127.0.0.1:8095` and sign in with that token.
 
 The split follows what an action can destroy rather than which screen it lives on. It is why **deploying needs `admin` while switching a schedule on needs `operator`**: shipping code to a host and deciding when trusted code runs are different sizes of decision.
 
+The web editor (`duckle-runner web`, the Docker image) draws its line at what the page hands the server. An operator opens pipelines and runs them as they are saved: the server runs the saved file, never the page's copy. Writing the workspace's files, schedules or plans, and anything that runs or connects to what the page sends (an edited pipeline, Autodetect, Browse, a live drift check, an agent swarm, pipeline code over MCP) needs `admin`. On the console, switching a schedule on stays an operator's.
+
 ---
 
 ## If something goes wrong

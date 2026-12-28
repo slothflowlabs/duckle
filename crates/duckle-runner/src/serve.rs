@@ -690,10 +690,11 @@ fn handle_web(mut stream: TcpStream, state: &WebState) -> Result<(), String> {
     let req = read_request(&mut stream)?;
     // Server-Sent Events keep the socket: there is no finished response to hand
     // back, so this route is dispatched here rather than through `route_web`.
-    // It is gated FIRST, with the same checks `route_web` applies - running a
-    // caller-supplied pipeline needs at least the operator role.
+    // It is gated FIRST, with the same checks `route_web` applies, and the same
+    // rule for who may run what.
     if req.method == "POST" && req.path == "/api/run_stream" {
-        let who = match web_gate(&req, state, console_auth::Role::Operator, "editor.api") {
+        let needed = editor_run_requirement(&state.workspace, &req.body);
+        let who = match web_gate(&req, state, needed, "editor.api") {
             Ok(w) => w,
             Err(reply) => return write_reply(&mut stream, &reply),
         };
@@ -728,8 +729,9 @@ fn route_web(req: &Request, state: &WebState) -> Reply {
     {
         return respond_403("blocked: cross-origin or non-local request");
     }
-    // The editor's MCP endpoint, behind the editor's own gate: an operator's, and an
-    // operator may save a pipeline here.
+    // The editor's MCP endpoint, behind the editor's own gate: an operator's. Landing
+    // pipeline code here is an administrator's, as deploying it is on the console
+    // (GHSA-62j4).
     if req.path == crate::mcp_http::PATH {
         return match web_gate(req, state, console_auth::Role::Operator, "mcp") {
             Ok(who) => {
@@ -737,7 +739,7 @@ fn route_web(req: &Request, state: &WebState) -> Reply {
                     workspace: &state.workspace,
                     duckdb: &state.duckdb,
                     gates: &state.run_lock,
-                    author: console_auth::Role::Operator,
+                    author: console_auth::Role::Admin,
                 };
                 crate::mcp_http::serve(&req.method, &req.body, &who, &mount)
             }
@@ -766,14 +768,32 @@ fn route_web(req: &Request, state: &WebState) -> Reply {
     let cmd = req.path.strip_prefix("/api/cmd/");
     let fs_op = req.path.strip_prefix("/api/fs/");
 
-    // The editor has no read-only mode: opening it means loading a workspace to
-    // change it, so the whole surface needs operator. Anything touching
-    // connections, which is to say credentials, needs admin.
+    // Opening the editor needs operator, and an operator runs what is saved, as on
+    // the console (GHSA-62j4). Handing the server something new to run, to dial or
+    // to keep is an author's act, which needs admin, as deploying does there.
+    // Anything touching connections, which is to say credentials, needs admin.
     let needed = match cmd {
         Some(c) if c.starts_with("connection") => console_auth::Role::Admin,
         // A replication definition holds connection details, and a reset or
         // remove throws away what a task captured: admin, as on the console.
         Some("replication_save" | "replication_destroy") => console_auth::Role::Admin,
+        Some("run_pipeline") => editor_run_requirement(&state.workspace, &req.body),
+        // What fires, the plans a schedule fires, and the SQL a test case
+        // asserts with.
+        Some("schedule_upsert" | "schedule_delete" | "plans_save" | "plans_delete" | "tests_save") => {
+            console_auth::Role::Admin
+        }
+        // Binding a node's SQL runs it in DuckDB, and Browse and a live drift
+        // check connect to whatever the node names, with secrets this server
+        // resolves.
+        Some("analyze_node_sql" | "source_tables") => console_auth::Role::Admin,
+        Some("pipeline_trust_report") if checks_drift(&req.body) => console_auth::Role::Admin,
+        // Every file in the workspace is part of what runs: its pipelines,
+        // connections and tests, and the settings whose context file every run
+        // reads (#424). Reading them is an operator's; changing them is not.
+        _ if matches!(fs_op, Some("write" | "mkdir" | "remove")) => console_auth::Role::Admin,
+        // Inspecting a source runs the query it is given.
+        _ if req.path == "/api/inspect" => console_auth::Role::Admin,
         _ => console_auth::Role::Operator,
     };
     let action = if req.path.starts_with("/api/") { "editor.api" } else { "editor.open" };
@@ -1073,6 +1093,12 @@ fn dispatch_cmd(state: &WebState, who: &console_auth::Identity, cmd: &str, body:
                 Ok(d) => d,
                 Err(e) => return respond_err("400 Bad Request", &format!("bad pipeline: {}", e)),
             };
+            if !who.role.allows(console_auth::Role::Admin) {
+                match saved_run_of(&state.workspace, &args) {
+                    Some(saved) => doc = saved,
+                    None => return respond_403(SAVED_RUNS_ONLY),
+                }
+            }
             // Saved Salesforce connection refs resolve server-side against this
             // workspace (#166 stage 2) - the browser never sees the secret.
             if let Err(e) = duckle_secrets::resolve_connection_refs(&state.workspace, &mut doc.nodes) {
@@ -1447,7 +1473,7 @@ fn dispatch_cmd(state: &WebState, who: &console_auth::Identity, cmd: &str, body:
         "pipeline_trust_report" => {
             let args: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
             let pipeline = args.get("pipeline").cloned().unwrap_or(Value::Null);
-            let check_drift = args.get("checkDrift").and_then(|v| v.as_bool()).unwrap_or(false);
+            let check_drift = checks_drift(body);
             if check_drift {
                 if let Ok(mut doc) = serde_json::from_value::<PipelineDoc>(pipeline.clone()) {
                     duckle_duckdb_engine::context::apply_workspace_context_then_time(&mut doc, &state.workspace);
@@ -1605,6 +1631,69 @@ fn editor_state_name(workspace: &Path, args: &Value) -> Option<String> {
     )
 }
 
+/// GHSA-62j4: the role an editor run needs. Running a pipeline as it is saved is
+/// an operator's, as it is on the console. Any other run hands the server steps
+/// to execute, and every step is code - a query, a sink's path, a command - so
+/// it is an author's act, which on this server is an administrator's.
+fn editor_run_requirement(workspace: &Path, body: &[u8]) -> console_auth::Role {
+    let args: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    match saved_run_of(workspace, &args) {
+        Some(_) => console_auth::Role::Operator,
+        None => console_auth::Role::Admin,
+    }
+}
+
+/// Why an operator's editor run was refused, when the page and the saved file
+/// stopped agreeing between the gate and the run.
+const SAVED_RUNS_ONLY: &str =
+    "an operator runs a pipeline as it is saved; running an unsaved or edited one needs the admin role";
+
+/// The saved pipeline an editor run is a run of: the file its id names, when the
+/// page shows the same steps and links. The page's copy is never what runs for an
+/// operator. The editor fills its placeholders in before sending it, so a step's
+/// settings cannot be compared, and the saved file is resolved here instead, as
+/// a console run is. None for a pipeline never saved, or one whose steps or links
+/// have changed since.
+fn saved_run_of(workspace: &Path, args: &Value) -> Option<PipelineDoc> {
+    let id = args.get("pipelineId").and_then(Value::as_str).filter(|id| plain_file_name(id))?;
+    let text = std::fs::read_to_string(workspace.join("pipelines").join(format!("{id}.json"))).ok()?;
+    let saved: PipelineDoc = serde_json::from_str(strip_bom(&text)).ok()?;
+    let sent: PipelineDoc = serde_json::from_value(args.get("pipeline")?.clone()).ok()?;
+    (graph_of(&sent) == graph_of(&saved)).then_some(saved)
+}
+
+/// Which step is which component, whether it is switched off, and what feeds
+/// what, in order, so the order the editor holds them in does not count.
+type Graph = (Vec<(String, String, bool)>, Vec<(String, String, String, String)>);
+
+fn graph_of(doc: &PipelineDoc) -> Graph {
+    let mut steps: Vec<_> = doc
+        .nodes
+        .iter()
+        .map(|n| (n.id.clone(), n.data.component_id.clone().unwrap_or_default(), n.data.disabled.unwrap_or(false)))
+        .collect();
+    let mut links: Vec<_> = doc
+        .edges
+        .iter()
+        .map(|e| {
+            let handle = |h: &Option<String>| h.clone().unwrap_or_default();
+            (e.source.clone(), handle(&e.source_handle), e.target.clone(), handle(&e.target_handle))
+        })
+        .collect();
+    steps.sort();
+    links.sort();
+    (steps, links)
+}
+
+/// Does a trust report ask for a live drift check? One reading, for the gate and
+/// the command both.
+fn checks_drift(body: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|args| args.get("checkDrift").and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
 /// A value from the browser that may name a file: not empty, not `.` or `..`,
 /// and with no separator, drive colon or NUL.
 fn plain_file_name(s: &str) -> bool {
@@ -1656,6 +1745,12 @@ fn run_stream(
             return write_reply(stream, &respond_err("400 Bad Request", &msg));
         }
     };
+    if !who.role.allows(console_auth::Role::Admin) {
+        match saved_run_of(&state.workspace, &args) {
+            Some(saved) => doc = saved,
+            None => return write_reply(stream, &respond_403(SAVED_RUNS_ONLY)),
+        }
+    }
     // Saved Salesforce connection refs resolve server-side against this
     // workspace (#166 stage 2) - the browser never sees the secret.
     if let Err(e) = duckle_secrets::resolve_connection_refs(&state.workspace, &mut doc.nodes) {
@@ -1742,19 +1837,12 @@ fn run_stream(
 ///
 /// The workspace and the DuckDB binary are this server's, whatever the request
 /// says: an editor user points the swarm at a goal, not at a folder.
-/// Who may start a swarm. Its agents build and run pipelines in this
-/// workspace, as an operator may. A replication swarm's agents also save and
-/// reset a replication task, which only an administrator may do on
-/// /api/replications/definition and /destroy. A kind this server does not
-/// know is held to that stricter rule.
+/// Who may start a swarm: an administrator, whatever its kind. A pipeline
+/// swarm's agents write pipeline files and run them, and a replication swarm's
+/// save and reset a replication task, and each of those is an author's act
+/// (GHSA-62j4), as it is on /api/deploy and /api/replications/definition.
 fn swarm_gate(req: &Request, state: &WebState) -> Result<console_auth::Identity, Reply> {
-    let kind = serde_json::from_slice::<Value>(&req.body).ok().and_then(|v| v.get("kind").cloned());
-    let needed = match kind {
-        None | Some(Value::Null) => console_auth::Role::Operator,
-        Some(Value::String(k)) if k == "pipeline" => console_auth::Role::Operator,
-        Some(_) => console_auth::Role::Admin,
-    };
-    web_gate(req, state, needed, "editor.api")
+    web_gate(req, state, console_auth::Role::Admin, "editor.api")
 }
 
 /// The request the swarm gets: the page's, run in this server's workspace with
@@ -7372,11 +7460,12 @@ mod tests {
         assert!(body["message"].as_str().unwrap_or("").contains("kafka"), "{body}");
     }
 
-    /// #413: Browse lists a source node's tables through the node's own connection,
-    /// which is what running the node does, so an operator may: unlike Test
-    /// connection, it dials nothing the pipeline does not already dial.
+    /// #413: Browse lists a source node's tables through the node's own
+    /// connection, which is what running the node does. An operator runs only
+    /// what is saved (GHSA-62j4), and Browse dials whatever the node says now,
+    /// so it is an administrator's, as running an edited node is.
     #[test]
-    fn an_operator_can_browse_a_source_nodes_tables() {
+    fn browsing_a_source_nodes_tables_is_an_administrators() {
         let tmp = tempfile::tempdir().unwrap();
         let ws = tmp.path().canonicalize().unwrap();
         let operator = {
@@ -7392,10 +7481,14 @@ mod tests {
             console: console_auth::Console::configure(&ws, "0.0.0.0", Some("s3cret")).unwrap(),
             editor_runs: Default::default(),
         };
-        let mut req = request("POST", "/api/cmd/source_tables", Some(&format!("Bearer {operator}")));
-        // A source with no catalog, so the answer needs no server to exist.
-        req.body = serde_json::to_vec(&serde_json::json!({ "component": "src.csv", "props": { "path": "x.csv" } })).unwrap();
-        let reply = route_web(&req, &state);
+        let ask = |auth: &str| {
+            let mut req = request("POST", "/api/cmd/source_tables", Some(auth));
+            // A source with no catalog, so the answer needs no server to exist.
+            req.body = serde_json::to_vec(&serde_json::json!({ "component": "src.csv", "props": { "path": "x.csv" } })).unwrap();
+            route_web(&req, &state)
+        };
+        assert_eq!(ask(&format!("Bearer {operator}")).code(), 403, "an operator browsed");
+        let reply = ask("Bearer s3cret");
         assert_eq!(reply.code(), 200, "{}", String::from_utf8_lossy(&reply.body));
         let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
         assert_eq!(body["ok"], false, "{body}");
@@ -10667,13 +10760,12 @@ mod swarm_gate_tests {
         }
     }
 
-    /// A replication swarm saves, starts and resets a replication task, and
-    /// saving or resetting one is an administrator's, as on
-    /// /api/replications/definition and /destroy. A pipeline swarm stays an
-    /// operator's. A kind this server does not know is held to the stricter
-    /// rule. The swarm acts for whoever started it, by this server's word.
+    /// A pipeline swarm's agents write pipeline files and run them, and a
+    /// replication swarm's save and reset a replication task: an author's acts,
+    /// so every swarm is an administrator's (GHSA-62j4), whatever its kind. The
+    /// swarm acts for whoever started it, by this server's word.
     #[test]
-    fn a_replication_swarm_needs_an_administrator_and_acts_for_them() {
+    fn every_swarm_needs_an_administrator_and_acts_for_them() {
         let tmp = tempfile::tempdir().unwrap();
         let ws = tmp.path().canonicalize().unwrap();
         let (operator, admin) = (key(&ws, Role::Operator), key(&ws, Role::Admin));
@@ -10693,12 +10785,8 @@ mod swarm_gate_tests {
         };
         let code = |r: Result<console_auth::Identity, Reply>| r.map(|_| 200).unwrap_or_else(|reply| reply.code());
 
-        for kind in [r#""#, r#","kind":"pipeline""#] {
+        for kind in [r#""#, r#","kind":"pipeline""#, r#","kind":"replication""#, r#","kind":7"#] {
             let body = format!(r#"{{"goal":"revenue per region"{kind}}}"#);
-            assert_eq!(code(swarm_gate(&swarm(&operator, &body), &state)), 200, "{body}");
-        }
-        for kind in [r#""replication""#, r#""Replication""#, "7"] {
-            let body = format!(r#"{{"goal":"keep orders in step","kind":{kind}}}"#);
             assert_eq!(code(swarm_gate(&swarm(&operator, &body), &state)), 403, "{body}");
             assert_eq!(code(swarm_gate(&swarm(&admin, &body), &state)), 200, "{body}");
         }
@@ -10709,5 +10797,359 @@ mod swarm_gate_tests {
         assert_eq!(sent["by"], json!(who.label));
         assert_eq!(sent["workspace"], json!(ws.to_string_lossy()));
         assert!(swarm_request(&state, &who, b"[1]").is_none());
+    }
+}
+
+/// GHSA-62j4: in the web editor an operator runs what is saved, as on the
+/// console. Everything that hands the server something new to run, to dial or
+/// to keep is an author's act, which on this server is an administrator's, as
+/// deploying a pipeline is on the console.
+#[cfg(test)]
+mod operator_runs_what_is_saved {
+    use super::{console_auth, handle_web, route_web, Request, WebState};
+    use console_auth::Role;
+    use serde_json::{json, Value};
+    use std::path::Path;
+
+    fn key(ws: &Path, role: Role) -> String {
+        let store = crate::auth_store::AuthStore::open(ws).unwrap();
+        format!("Bearer {}", store.create_api_key(role.as_str(), role, None).unwrap())
+    }
+
+    fn state(ws: &Path) -> WebState {
+        WebState {
+            workspace: ws.to_path_buf(),
+            duckdb: std::path::PathBuf::from("duckdb"),
+            dist: ws.to_path_buf(),
+            host: "127.0.0.1".into(),
+            run_lock: duckle_duckdb_engine::pools::Gates::new(duckle_duckdb_engine::pools::Pools::from_limits(
+                Default::default(),
+            )),
+            console: console_auth::Console::configure(ws, "127.0.0.1", Some("s3cret")).unwrap(),
+            editor_runs: Default::default(),
+        }
+    }
+
+    fn post(path: &str, auth: &str, body: &Value) -> Request {
+        Request {
+            method: "POST".into(),
+            path: path.into(),
+            query: Default::default(),
+            origin: None,
+            host: Some("127.0.0.1".into()),
+            authorization: Some(auth.to_string()),
+            cookie: None,
+            forwarded_proto: None,
+            body: serde_json::to_vec(body).unwrap(),
+        }
+    }
+
+    /// Where a test pipeline may write, spelled as the editor spells a path.
+    fn at(ws: &Path, rel: &str) -> String {
+        ws.join(rel).to_string_lossy().replace('\\', "/")
+    }
+
+    /// A saved pipeline that stops at planning, so running it needs no DuckDB:
+    /// its source is a component this build does not have.
+    fn save_orders(ws: &Path) -> Value {
+        let pipeline = json!({
+            "nodes": [
+                { "id": "s", "position": { "x": 0, "y": 0 },
+                  "data": { "label": "orders", "componentId": "src.not_a_component", "properties": {} } },
+                { "id": "k", "position": { "x": 240, "y": 0 },
+                  "data": { "label": "out", "componentId": "snk.csv", "properties": { "path": at(ws, "out.csv") } } }
+            ],
+            "edges": [{ "id": "e", "source": "s", "target": "k", "data": { "connectionType": "main" } }]
+        });
+        std::fs::create_dir_all(ws.join("pipelines")).unwrap();
+        std::fs::write(ws.join("pipelines/orders.json"), pipeline.to_string()).unwrap();
+        pipeline
+    }
+
+    fn run_of(pipeline: &Value, id: Value) -> Value {
+        json!({ "pipeline": pipeline, "pipelineId": id, "pipelineName": "orders" })
+    }
+
+    /// One streamed run through `handle_web`, which owns the socket, and all of
+    /// its answer.
+    fn streamed(state: &WebState, auth: &str, run: &Value) -> String {
+        let body = run.to_string();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let (stream, _) = listener.accept().unwrap();
+                let _ = handle_web(stream, state);
+            });
+            let mut conn = std::net::TcpStream::connect(addr).unwrap();
+            let head = format!(
+                "POST /api/run_stream HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: {auth}\r\n\
+                 Content-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            std::io::Write::write_all(&mut conn, head.as_bytes()).unwrap();
+            std::io::Write::write_all(&mut conn, body.as_bytes()).unwrap();
+            let mut text = String::new();
+            let _ = std::io::Read::read_to_string(&mut conn, &mut text);
+            text
+        })
+    }
+
+    /// Running the pipeline as it is saved is an operator's. Where its steps sit
+    /// on the canvas, the order the editor holds them in and the rows a preview
+    /// left on them change nothing. A step added, removed, swapped for another
+    /// component or switched off, a link moved, or a pipeline never saved, is a
+    /// run of steps the caller wrote, and so an administrator's.
+    #[test]
+    fn an_operator_runs_a_pipeline_as_it_is_saved_and_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().canonicalize().unwrap();
+        let state = state(&ws);
+        let (operator, admin) = (key(&ws, Role::Operator), key(&ws, Role::Admin));
+        let saved = save_orders(&ws);
+        let code = |auth: &str, body: &Value| route_web(&post("/api/cmd/run_pipeline", auth, body), &state).code();
+
+        let mut laid_out = saved.clone();
+        laid_out["nodes"][1]["position"] = json!({ "x": 600, "y": 90 });
+        laid_out["nodes"][0]["data"]["sampleRows"] = json!([{ "id": 1 }]);
+        laid_out["nodes"].as_array_mut().unwrap().reverse();
+        for (what, pipeline) in [("as saved", &saved), ("moved, reordered and previewed", &laid_out)] {
+            assert_eq!(code(&operator, &run_of(pipeline, json!("orders"))), 200, "{what}");
+        }
+
+        let mut shell = saved.clone();
+        shell["nodes"].as_array_mut().unwrap().push(json!({ "id": "x", "position": { "x": 0, "y": 0 },
+            "data": { "label": "x", "componentId": "code.shell", "properties": { "command": "echo probe" } } }));
+        let mut removed = saved.clone();
+        removed["nodes"].as_array_mut().unwrap().pop();
+        removed["edges"] = json!([]);
+        let mut swapped = saved.clone();
+        swapped["nodes"][1]["data"]["componentId"] = json!("snk.json");
+        let mut switched_off = saved.clone();
+        switched_off["nodes"][1]["data"]["disabled"] = json!(true);
+        let mut moved = saved.clone();
+        moved["edges"][0]["sourceHandle"] = json!("reject");
+        let edited = [
+            ("a step added", run_of(&shell, json!("orders"))),
+            ("a step removed", run_of(&removed, json!("orders"))),
+            ("a step swapped for another component", run_of(&swapped, json!("orders"))),
+            ("a step switched off", run_of(&switched_off, json!("orders"))),
+            ("a link moved", run_of(&moved, json!("orders"))),
+            ("no pipeline id", run_of(&saved, Value::Null)),
+            ("an id with no saved file", run_of(&saved, json!("nowhere"))),
+            ("an id that is a path", run_of(&saved, json!("../pipelines/orders"))),
+        ];
+        for (what, body) in &edited {
+            let reply = route_web(&post("/api/cmd/run_pipeline", &operator, body), &state);
+            let text = String::from_utf8_lossy(&reply.body);
+            assert_eq!(reply.code(), 403, "{what}: {text}");
+            assert!(text.contains("admin"), "{what}: {text}");
+            assert_eq!(code(&admin, body), 200, "{what}: an administrator authors");
+        }
+    }
+
+    /// The page's copy of a saved pipeline is never what runs for an operator.
+    /// The editor fills its placeholders in before it sends a run, so a step's
+    /// settings cannot be compared with the file's, and the saved file runs,
+    /// resolved here as a console run is. A sink pointed elsewhere on the page
+    /// still writes where the file says. An administrator's run is the page's.
+    #[test]
+    fn an_operators_run_is_the_saved_file_and_never_the_page() {
+        let Some(duckdb) = std::env::var("DUCKLE_DUCKDB_BIN").ok().filter(|b| Path::new(b).exists()) else {
+            eprintln!("skipping: set DUCKLE_DUCKDB_BIN");
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = super::plain_workspace(tmp.path());
+        let state = WebState { duckdb: std::path::PathBuf::from(duckdb), ..state(&ws) };
+        let (operator, admin) = (key(&ws, Role::Operator), key(&ws, Role::Admin));
+        std::fs::write(ws.join("in.csv"), "id\n1\n").unwrap();
+        let saved = json!({
+            "nodes": [
+                { "id": "s", "position": { "x": 0, "y": 0 }, "data": { "label": "in", "componentId": "src.csv",
+                  "properties": { "path": at(&ws, "in.csv"), "hasHeader": true } } },
+                { "id": "k", "position": { "x": 240, "y": 0 }, "data": { "label": "out", "componentId": "snk.csv",
+                  "properties": { "path": at(&ws, "saved.csv"), "hasHeader": true } } }
+            ],
+            "edges": [{ "id": "e", "source": "s", "target": "k", "data": { "connectionType": "main" } }]
+        });
+        std::fs::create_dir_all(ws.join("pipelines")).unwrap();
+        std::fs::write(ws.join("pipelines/orders.json"), saved.to_string()).unwrap();
+        let mut sent = saved.clone();
+        sent["nodes"][1]["data"]["properties"]["path"] = json!(at(&ws, "sent.csv"));
+        let run = |auth: &str| {
+            let reply = route_web(&post("/api/cmd/run_pipeline", auth, &run_of(&sent, json!("orders"))), &state);
+            let text = String::from_utf8_lossy(&reply.body).into_owned();
+            assert_eq!(reply.code(), 200, "{text}");
+            assert!(text.contains(r#""status":"ok""#), "{text}");
+        };
+
+        run(&operator);
+        assert!(ws.join("saved.csv").exists(), "an operator's run did not run the saved file");
+        assert!(!ws.join("sent.csv").exists(), "an operator's run ran the page's copy");
+        std::fs::remove_file(ws.join("saved.csv")).unwrap();
+        let events = streamed(&state, &operator, &run_of(&sent, json!("orders")));
+        assert!(events.contains(r#""status":"ok""#), "{events}");
+        assert!(ws.join("saved.csv").exists(), "an operator's streamed run did not run the saved file");
+        assert!(!ws.join("sent.csv").exists(), "an operator's streamed run ran the page's copy");
+        run(&admin);
+        assert!(ws.join("sent.csv").exists(), "an administrator's run is the page's");
+    }
+
+    /// The streaming run is the run the editor's Run button makes, and it is
+    /// dispatched before `route_web`, so it is held to the same rule on its own
+    /// socket.
+    #[test]
+    fn the_streaming_run_holds_an_operator_to_the_saved_pipeline() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().canonicalize().unwrap();
+        let state = state(&ws);
+        let operator = key(&ws, Role::Operator);
+        let saved = save_orders(&ws);
+        let mut edited = saved.clone();
+        edited["nodes"][1]["data"]["disabled"] = json!(true);
+        let status = |pipeline: &Value| {
+            let text = streamed(&state, &operator, &run_of(pipeline, json!("orders")));
+            text.lines().next().unwrap_or_default().to_string()
+        };
+        assert_eq!(status(&edited), "HTTP/1.1 403 Forbidden");
+        let line = status(&saved);
+        assert!(line.starts_with("HTTP/1.1 ") && !line.contains("403"), "{line}");
+    }
+
+    /// The audit log records what the gate decided. An operator's edited run is
+    /// refused at the gate, and logged as refused there; let through and then
+    /// turned away, the log would say the operator ran steps they wrote.
+    #[test]
+    fn an_operators_edited_run_is_logged_as_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().canonicalize().unwrap();
+        let state = state(&ws);
+        let operator = key(&ws, Role::Operator);
+        let saved = save_orders(&ws);
+        let mut edited = saved.clone();
+        edited["nodes"][1]["data"]["disabled"] = json!(true);
+        let logged = |target: &str| -> Vec<String> {
+            std::fs::read_to_string(crate::audit::audit_path(&ws))
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .filter(|entry| entry["target"] == target && entry["role"] == "operator")
+                .map(|entry| entry["outcome"].as_str().unwrap_or_default().to_string())
+                .collect()
+        };
+        let run = |pipeline: &Value| {
+            route_web(&post("/api/cmd/run_pipeline", &operator, &run_of(pipeline, json!("orders"))), &state).code()
+        };
+
+        assert_eq!(run(&edited), 403);
+        assert_eq!(logged("/api/cmd/run_pipeline"), ["denied"]);
+        assert_eq!(run(&saved), 200);
+        assert_eq!(logged("/api/cmd/run_pipeline"), ["denied", "allowed"]);
+
+        let streamed = streamed(&state, &operator, &run_of(&edited, json!("orders")));
+        assert!(streamed.starts_with("HTTP/1.1 403 Forbidden"), "{streamed}");
+        assert_eq!(logged("/api/run_stream"), ["denied"]);
+    }
+
+    /// The workspace's files are what runs: its pipelines, connections, tests and
+    /// settings, whose context file is read into every run (#424). An operator
+    /// reads them; changing any of them is an administrator's.
+    #[test]
+    fn an_operator_reads_the_workspace_and_changes_none_of_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().canonicalize().unwrap();
+        let state = state(&ws);
+        let (operator, admin) = (key(&ws, Role::Operator), key(&ws, Role::Admin));
+        save_orders(&ws);
+        let fs = |op: &str, auth: &str, body: Value| route_web(&post(&format!("/api/fs/{op}"), auth, &body), &state).code();
+
+        let settings = json!({ "path": ".duckle/settings.json", "content": "{\"contextFile\":\"x.env\"}" });
+        let pipeline = json!({ "path": "pipelines/new.json", "content": "{\"nodes\":[]}" });
+        assert_eq!(fs("write", &operator, settings.clone()), 403);
+        assert_eq!(fs("write", &operator, pipeline), 403);
+        assert_eq!(fs("mkdir", &operator, json!({ "path": "pipelines/sub" })), 403);
+        assert_eq!(fs("remove", &operator, json!({ "path": "pipelines/orders.json" })), 403);
+        assert!(!ws.join(".duckle/settings.json").exists() && !ws.join("pipelines/new.json").exists());
+        assert!(!ws.join("pipelines/sub").exists() && ws.join("pipelines/orders.json").exists());
+
+        for (op, body) in [
+            ("read", json!({ "path": "pipelines/orders.json" })),
+            ("exists", json!({ "path": "pipelines/orders.json" })),
+            ("readdir", json!({ "path": "pipelines" })),
+        ] {
+            assert_eq!(fs(op, &operator, body), 200, "{op}");
+        }
+        assert_eq!(fs("write", &admin, settings), 200);
+        assert!(ws.join(".duckle/settings.json").exists());
+    }
+
+    /// Commands that hand the server SQL to run, a source to dial or a schedule
+    /// to keep. Inspecting a source runs the query it is given, and Browse and a
+    /// live drift check dial whatever host the request names with secrets this
+    /// server resolves. Reading, compiling and a static report stay an operator's.
+    #[test]
+    fn an_operator_hands_the_server_nothing_to_run_dial_or_keep() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().canonicalize().unwrap();
+        let state = state(&ws);
+        let (operator, admin) = (key(&ws, Role::Operator), key(&ws, Role::Admin));
+        let pipeline = save_orders(&ws);
+        let schedule = json!({ "schedule": { "id": "nightly", "pipeline_id": "orders", "name": "nightly",
+                                             "kind": { "type": "interval", "seconds": 3600 } } });
+        let authoring = [
+            ("/api/cmd/schedule_upsert", schedule),
+            ("/api/cmd/schedule_delete", json!({ "id": "nightly" })),
+            ("/api/cmd/plans_save", json!({ "plan": { "id": "daily", "steps": [{ "pipelines": ["orders"] }] } })),
+            ("/api/cmd/plans_delete", json!({ "id": "daily" })),
+            ("/api/cmd/tests_save", json!({ "pipelineId": "orders", "suite": { "cases": [] } })),
+            ("/api/cmd/analyze_node_sql", json!({ "pipeline": pipeline, "nodeId": "k", "inputs": [] })),
+            ("/api/cmd/source_tables", json!({ "component": "src.csv", "props": { "path": "x.csv" } })),
+            ("/api/cmd/pipeline_trust_report", json!({ "pipeline": pipeline, "checkDrift": true })),
+            ("/api/inspect", json!({ "format": "csv", "options": { "path": "x.csv" } })),
+        ];
+        for (path, body) in &authoring {
+            let reply = route_web(&post(path, &operator, body), &state);
+            assert_eq!(reply.code(), 403, "{path}: {}", String::from_utf8_lossy(&reply.body));
+        }
+        assert!(!ws.join("tests").exists(), "a refused suite was written");
+        assert!(!ws.join("plans.json").exists(), "a refused plan was kept");
+        let listed = route_web(&post("/api/cmd/schedule_list", &operator, &json!({})), &state);
+        assert_eq!(String::from_utf8_lossy(&listed.body), "[]", "a refused schedule was kept");
+        for (path, body) in &authoring {
+            let reply = route_web(&post(path, &admin, body), &state);
+            assert_ne!(reply.code(), 403, "{path}: {}", String::from_utf8_lossy(&reply.body));
+        }
+
+        for (path, body) in [
+            ("/api/cmd/schedule_list", json!({})),
+            ("/api/cmd/plans_list", json!({})),
+            ("/api/cmd/tests_load", json!({ "pipelineId": "orders" })),
+            ("/api/cmd/pipeline_trust_report", json!({ "pipeline": pipeline, "checkDrift": false })),
+            ("/api/cmd/compile_pipeline", json!({ "pipeline": pipeline })),
+        ] {
+            let reply = route_web(&post(path, &operator, &body), &state);
+            assert_ne!(reply.code(), 403, "{path}: {}", String::from_utf8_lossy(&reply.body));
+        }
+    }
+
+    /// The editor's MCP endpoint takes pipeline code from whoever may land it,
+    /// which is what deploying needs on the console: an administrator.
+    #[test]
+    fn the_editors_agent_endpoint_takes_pipeline_code_from_an_administrator() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().canonicalize().unwrap();
+        let state = state(&ws);
+        let operator = key(&ws, Role::Operator);
+        let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "create_pipeline",
+            "arguments": { "name": "probe", "pipeline": { "nodes": [], "edges": [] } } } });
+        let reply = route_web(&post(crate::mcp_http::PATH, &operator, &call), &state);
+        assert_eq!(reply.code(), 200, "{}", String::from_utf8_lossy(&reply.body));
+        let body: Value = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!(body["result"]["isError"], json!(true), "{body}");
+        let text = body["result"]["content"][0]["text"].as_str().unwrap_or_default();
+        assert!(text.contains("needs the admin role"), "{body}");
+        assert!(!ws.join("pipelines/probe.json").exists());
     }
 }
