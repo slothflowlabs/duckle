@@ -47,6 +47,10 @@ export function VegaChart({ spec, rows, theme = 'dark' }: VegaChartProps) {
                     actions: false,
                     renderer: 'canvas',
                     config: vegaConfig(theme),
+                    // Expressions are interpreted rather than compiled with
+                    // Function(): the desktop's content security policy has no
+                    // 'unsafe-eval', and without this every chart fails there.
+                    ast: true,
                 });
                 if (cancelled) {
                     res.finalize();
