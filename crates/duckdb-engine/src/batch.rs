@@ -602,8 +602,10 @@ where
         };
         let subs: std::collections::HashMap<String, String> =
             item.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        // A refused item does not run, so like one that does not parse it names
+        // nothing it writes.
         let resolved = crate::connectors::substitute_into_child(&raw, &subs);
-        let Ok(doc) = serde_json::from_str::<serde_json::Value>(&resolved) else {
+        let Some(doc) = resolved.ok().and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok()) else {
             safety.unknown += 1;
             writes_by_item.push(Vec::new());
             continue;

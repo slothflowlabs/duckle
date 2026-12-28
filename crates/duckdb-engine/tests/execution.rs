@@ -9311,6 +9311,117 @@ fn ctl_foreach_runs_subpipeline_per_upstream_row_with_iter_item() {
     }
 }
 
+/// A For Each over the rows in `rows_csv`, running `child` once per row. The
+/// errors the run and its nodes report, in one string.
+fn for_each_over(engine: &DuckdbEngine, dir: &Path, rows_csv: &str, child: Value) -> (String, String) {
+    let rows = write_file(dir, "rows.csv", rows_csv);
+    let child_path = out_path(dir, "child.json");
+    std::fs::write(&child_path, serde_json::to_string(&child).unwrap()).unwrap();
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("s", "src.csv", json!({ "path": rows, "hasHeader": true, "delimiter": ",", "quoteChar": "\"" })),
+            node("fe", "ctl.foreach", json!({ "pipelineRef": child_path })),
+        ]),
+        json!([main_edge("e1", "s", "fe")]),
+    ));
+    let errors = format!(
+        "{:?} {:?}",
+        r.error,
+        r.nodes.values().filter_map(|n| n.error.clone()).collect::<Vec<_>>()
+    );
+    (r.status, errors)
+}
+
+/// GHSA-4v3p: a row is data, and stays data inside the child's SQL. Between
+/// single quotes each of its quotes is doubled, so a name with an apostrophe
+/// reads as that name, and a value shaped like more SQL is one string rather
+/// than a column of its own.
+#[test]
+fn a_row_value_between_quotes_stays_one_string_in_the_childs_sql() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let out = out_path(tmp.path(), "out_");
+    let child = json!({
+        "nodes": [
+            node("q", "src.sql", json!({ "sql": "SELECT '${ITER_ITEM_NAME}' AS name" })),
+            node("k", "snk.csv", json!({ "path": format!("{out}${{ITER_ITEM_ID}}.csv"), "hasHeader": true })),
+        ],
+        "edges": [main_edge("e", "q", "k")],
+    });
+    let (status, errors) =
+        for_each_over(&engine, tmp.path(), "id,name\n1,O'Brien\n2,\"a' AS name, 'b\"\n", child);
+    assert_eq!(status, "ok", "{errors}");
+    for (id, name) in [("1", "O'Brien"), ("2", "a' AS name, 'b")] {
+        let text = std::fs::read_to_string(format!("{out}{id}.csv")).unwrap();
+        let mut lines = text.lines();
+        assert_eq!(lines.next(), Some("name"), "row {id} is one column: {text}");
+        assert_eq!(lines.next().map(|l| l.trim_matches('"')), Some(name), "{text}");
+    }
+}
+
+/// Outside quotes a row value is read as SQL, so one that could act as SQL is
+/// refused, by name, before the child runs. A plain number still goes in.
+#[test]
+fn a_row_value_outside_quotes_that_could_act_as_sql_is_refused() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let out = out_path(tmp.path(), "out_");
+    let child = json!({
+        "nodes": [
+            node("q", "src.sql", json!({ "sql": "SELECT ${ITER_ITEM_N} AS n" })),
+            node("k", "snk.csv", json!({ "path": format!("{out}${{ITER_ITEM_ID}}.csv"), "hasHeader": true })),
+        ],
+        "edges": [main_edge("e", "q", "k")],
+    });
+    let (status, errors) = for_each_over(&engine, tmp.path(), "id,n\n1,7\n2,1; SELECT 2\n", child);
+    assert_eq!(status, "error", "{errors}");
+    assert!(errors.contains("ITER_ITEM_N") && errors.contains("refused"), "{errors}");
+    let first = std::fs::read_to_string(format!("{out}1.csv")).unwrap();
+    assert_eq!(first.lines().collect::<Vec<_>>(), ["n", "7"], "{first}");
+    assert!(!std::path::Path::new(&format!("{out}2.csv")).exists());
+}
+
+/// A file path is quoted by the step that writes it, so a row value goes into
+/// it as it is: the file is named O'Brien, not O''Brien.
+#[test]
+fn a_row_value_in_a_file_path_goes_in_as_it_is() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let out = out_path(tmp.path(), "out_");
+    let child = json!({
+        "nodes": [
+            node("q", "src.sql", json!({ "sql": "SELECT 1 AS v" })),
+            node("k", "snk.csv", json!({ "path": format!("{out}${{ITER_ITEM_NAME}}.csv"), "hasHeader": true })),
+        ],
+        "edges": [main_edge("e", "q", "k")],
+    });
+    let (status, errors) = for_each_over(&engine, tmp.path(), "name\nO'Brien\n", child);
+    assert_eq!(status, "ok", "{errors}");
+    assert!(std::path::Path::new(&format!("{out}O'Brien.csv")).exists());
+}
+
+/// A setting Duckle does not know how to quote a value in - here a query that
+/// pushdown hands to Postgres as written, whose escapes are its own - takes no
+/// quote from a row: the child is refused before it connects anywhere.
+#[test]
+fn a_row_value_with_a_quote_is_refused_where_the_quoting_is_not_known() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let child = json!({
+        "nodes": [
+            node("q", "src.postgres", json!({
+                "pushdown": true,
+                "query": "SELECT * FROM people WHERE name = '${ITER_ITEM_NAME}'"
+            })),
+            node("k", "snk.csv", json!({ "path": out_path(tmp.path(), "people.csv"), "hasHeader": true })),
+        ],
+        "edges": [main_edge("e", "q", "k")],
+    });
+    let (status, errors) = for_each_over(&engine, tmp.path(), "name\nO'Brien\n", child);
+    assert_eq!(status, "error", "{errors}");
+    assert!(errors.contains("ITER_ITEM_NAME") && errors.contains("'query'") && errors.contains("refused"), "{errors}");
+}
+
 /// One child pipeline, many table shapes: For Each fills the child's settings
 /// from each row, and a LIST column fills a list setting as a list. Text
 /// placeholders cannot do this - `${ITER_ITEM_COLS}` would put the text

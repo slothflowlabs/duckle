@@ -4439,6 +4439,27 @@ when each row is a different table. It is never inferred from the row's
 position, because that would move every watermark the moment the driving query
 is reordered.
 
+A row's `${ITER_ITEM_<COLUMN>}` goes into the child by where it lands, and so
+does any value from data a child is filled with: a run variable, a Run Job's
+variables, a batch item. In SQL that DuckDB reads (a SQL step, a SQL or DuckDB
+source's query, a SQL sink's statements, a filter's SQL, a HAVING, an assertion,
+a stage's SQL override, and the query of a PostgreSQL, MySQL, MariaDB,
+CockroachDB, Redshift, BigQuery, MotherDuck, DuckLake, pgvector or Quack source
+unless pushdown hands it to the database), a value between single quotes goes in
+as text with any quote in it doubled, so `WHERE name = '${ITER_ITEM_NAME}'`
+matches `O'Brien`, and a value between double quotes goes in as one name.
+Outside quotes, and in a setting whose language is not known (a query that
+pushdown hands to the database as written, a Python expression, a command), a
+value goes in as it is, and one holding a quote, `;`, `(`, `)`, `|`, `$`, a
+backtick, a bracket, `#`, a backslash, a comment marker or a control character
+is refused before the child runs, as is one that would join the text beside it
+into a comment or start a line with a dot; a command also refuses `&`, `<`, `>`,
+`{` and `}`. The error names the step, the setting and the variable, never the
+value. A path in a reader or writer that only opens the file goes in as it is,
+so a row naming `C:\in\O'Brien (1).xml` reads that file. The workspace's own
+context variables go in as written, as they always have, and each value goes in
+once: one that holds `${...}` is not filled again.
+
 Set **For Each -> Settings from columns** to fill the child's settings from each
 row, so one child pipeline loads tables of different shapes. Each pair is
 `<step>.<setting>`, the step's id or its name in the child, and the column that

@@ -824,6 +824,449 @@ fn substitute_params_deep(
     Ok(())
 }
 
+/// What a value from data may not hold where nothing quotes it: beyond
+/// [`SQL_BREAKOUT`] and [`SQL_EXPRESSION`], the quoting and comment syntax of
+/// the other languages a setting can be in. A dollar opens a quoted string in
+/// DuckDB and Postgres, a backtick a name in DuckDB and MySQL, and brackets a
+/// name in SQL Server; MySQL reads `#` as a comment and a backslash as an
+/// escape; and `*/` ends a comment the value may be sitting in.
+const UNQUOTED_REFUSED: [&str; 7] = ["$", "`", "[", "]", "#", "\\", "*/"];
+
+/// Steps whose `path` is only ever a file, each confirmed in the code that reads
+/// it: put into a SQL string the step quotes itself, or opened by Duckle's own
+/// readers and writers. A path from a row goes into these as it is, so a file
+/// named `O'Brien (1).xml`, or one under `C:\in`, is that file. Not Access: its
+/// path also goes into a connection string and a command's arguments.
+const FILE_PATH_STEPS: [&str; 38] = [
+    // Quoted into SQL.
+    "src.csv", "src.tsv", "src.parquet", "src.json", "src.jsonl", "src.excel",
+    "src.fixedwidth", "src.filelist", "src.iceberg", "src.delta", "src.spatial",
+    "snk.csv", "snk.tsv", "snk.text", "snk.parquet", "snk.json", "snk.jsonl",
+    "snk.excel", "snk.spatial", "snk.iceberg",
+    // Opened by Duckle.
+    "src.xml", "snk.xml", "src.yaml", "snk.yaml", "src.toml", "snk.toml",
+    "src.avro", "snk.avro", "src.qvd", "snk.qvd", "src.arrow", "snk.arrow",
+    "src.orc", "snk.orc", "src.edi", "src.html", "src.pdf", "src.spool",
+];
+
+/// How a step's setting takes a value from data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Setting {
+    /// SQL that DuckDB reads as written: a value goes in by where it sits.
+    DuckdbSql,
+    /// A file path, which the step quotes itself or opens.
+    FilePath,
+    /// Kept for the editor and read by no step, so left as written.
+    Unread,
+    /// Anything else, whose language is not known here.
+    Other,
+}
+
+/// Where DuckDB is, reading SQL, as far as putting a value in goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SqlAt {
+    Code,
+    /// Between single quotes, where doubling a quote keeps a value one string.
+    Literal,
+    /// Between double quotes, where doubling one keeps a value one name.
+    Name,
+    /// In a `--` comment.
+    Line,
+    /// In a `/* */` comment.
+    Block,
+    /// Past something this does not follow, so nowhere is known.
+    Lost,
+}
+
+/// Read one step of `sql` from `i` in `at`: where that leaves the reader, and
+/// the next byte to read.
+///
+/// It has to agree with DuckDB, and these were put to DuckDB 2.0.1: a
+/// backslash is plain text between single quotes; `E'...'` escapes with one,
+/// and DuckDB starts one at an `E` even straight after a digit; `$` opens a
+/// dollar quote or carries on a name; backticks quote a name; block comments
+/// nest; and a carriage return ends a `--` comment as a newline does. Only the
+/// plain cases are followed. The rest are [`SqlAt::Lost`], because reading one
+/// wrong puts a value outside the quotes it seemed to be in.
+fn sql_step(b: &[u8], i: usize, at: SqlAt) -> (SqlAt, usize) {
+    let c = b[i];
+    let next = b.get(i + 1).copied();
+    let word = |x: u8| x.is_ascii_alphanumeric() || x == b'_' || x >= 0x80;
+    match at {
+        SqlAt::Code => match c {
+            // A quote straight after a letter or digit may open an `E'...'`.
+            b'\'' if i > 0 && word(b[i - 1]) => (SqlAt::Lost, i + 1),
+            b'\'' => (SqlAt::Literal, i + 1),
+            b'"' => (SqlAt::Name, i + 1),
+            b'$' | b'`' => (SqlAt::Lost, i + 1),
+            b'-' if next == Some(b'-') => (SqlAt::Line, i + 2),
+            b'/' if next == Some(b'*') => (SqlAt::Block, i + 2),
+            _ => (SqlAt::Code, i + 1),
+        },
+        // A doubled quote reads as one closing and the next opening again,
+        // which lands a value in the same place.
+        SqlAt::Literal if c == b'\'' => (SqlAt::Code, i + 1),
+        SqlAt::Name if c == b'"' => (SqlAt::Code, i + 1),
+        SqlAt::Line if c == b'\n' || c == b'\r' => (SqlAt::Code, i + 1),
+        SqlAt::Block if c == b'*' && next == Some(b'/') => (SqlAt::Code, i + 2),
+        SqlAt::Block if c == b'/' && next == Some(b'*') => (SqlAt::Lost, i + 2),
+        other => (other, i + 1),
+    }
+}
+
+/// Where each `${...}` in `spans` sits in `sql`, read as DuckDB reads it.
+fn sql_landings(sql: &str, spans: impl Iterator<Item = std::ops::Range<usize>>) -> Vec<SqlAt> {
+    let b = sql.as_bytes();
+    let (mut at, mut i) = (SqlAt::Code, 0);
+    let mut after = None;
+    spans
+        .map(|span| {
+            while at != SqlAt::Lost && i < span.start {
+                // A quote straight after a value opens whatever the value's last
+                // character makes it, which this text cannot show.
+                (at, i) = match (at, b[i], after == Some(i)) {
+                    (SqlAt::Code, b'\'', true) => (SqlAt::Lost, i + 1),
+                    _ => sql_step(b, i, at),
+                };
+            }
+            if i != span.start {
+                at = SqlAt::Lost;
+            }
+            i = span.end;
+            after = Some(span.end);
+            at
+        })
+        .collect()
+}
+
+/// A child step, as much of it as decides how its settings are read.
+struct Step {
+    id: String,
+    component: String,
+    /// A filter's predicate mode: `rawSql` is SQL in "raw" and Python in "python".
+    filter_mode: String,
+    /// DuckDB reads this relational source's query, rather than pushdown
+    /// handing it to the source's own server as written.
+    query_in_duckdb: bool,
+}
+
+impl Step {
+    fn of(node: &JsonValue) -> Step {
+        let text = |p: &str| node.pointer(p).and_then(JsonValue::as_str).unwrap_or_default().to_string();
+        let component = text("/data/componentId");
+        let props = node.pointer("/data/properties").unwrap_or(&JsonValue::Null);
+        // A placeholder could turn pushdown on once it is filled.
+        let pushdown_unknown =
+            props.get("pushdown").and_then(JsonValue::as_str).is_some_and(|s| s.contains("${"));
+        Step {
+            id: text("/id"),
+            filter_mode: text("/data/properties/predicate/mode"),
+            query_in_duckdb: crate::plan::is_relational_source(&component)
+                && !pushdown_unknown
+                && crate::plan::remote_query_fn(&component, props).is_none(),
+            component,
+        }
+    }
+}
+
+/// How a step's setting takes a value from data, by what reads it.
+///
+/// Only settings read as SQL DuckDB runs, or as a path that is only ever a file,
+/// are named, each confirmed in the code that reads it. A setting missing
+/// from here is [`Setting::Other`], so the list being short refuses a value it
+/// could have taken, and never takes one it should not.
+fn setting_of(step: &Step, keys: &[String]) -> Setting {
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    match (step.component.as_str(), keys.as_slice()) {
+        // build_view_sql: a stage's own SQL, in place of the generated SELECT.
+        (_, ["sqlOverride"]) => Setting::DuckdbSql,
+        // build_custom_sql (Inline SQL, SQL Template, the SQL source),
+        // build_duckdb_source and build_sql_sink.
+        ("code.sql" | "code.sqltemplate" | "src.sql" | "src.duckdb" | "snk.sql", ["sql"]) => {
+            Setting::DuckdbSql
+        }
+        // build_relational_source: `sql`, or `query`, as a subquery over the
+        // attached database.
+        (_, ["sql" | "query"]) if step.query_in_duckdb => Setting::DuckdbSql,
+        // build_filter and its reject side: a predicate string, the builder's
+        // compiled `sql`, and `rawSql` in raw mode.
+        ("xf.filter", ["predicate"] | ["filterSql"] | ["predicate", "sql"]) => Setting::DuckdbSql,
+        ("xf.filter", ["predicate", "rawSql"]) if step.filter_mode == "raw" => Setting::DuckdbSql,
+        // The rows the filter builder compiles into `sql`; no step reads them.
+        ("xf.filter", ["predicate", "conditions", ..]) => Setting::Unread,
+        // build_aggregate's HAVING.
+        ("xf.agg" | "xf.groupby" | "xf.rollup" | "xf.cube", ["having" | "havingClause"]) => {
+            Setting::DuckdbSql
+        }
+        // build_assert, which aggregates the predicate with bool_and.
+        ("xf.assert", ["predicate"]) => Setting::DuckdbSql,
+        (component, ["path"]) if FILE_PATH_STEPS.contains(&component) => Setting::FilePath,
+        _ => Setting::Other,
+    }
+}
+
+/// A value from data as it goes in at `landing`, and whether it went in
+/// unquoted; or why it may not go in.
+fn as_value(
+    value: &str,
+    setting: Setting,
+    landing: SqlAt,
+    key: Option<&str>,
+) -> Result<(String, bool), String> {
+    if value.contains('\0') {
+        return Err("holds a NUL character, which cuts short whatever reads it, so it is refused".into());
+    }
+    match (setting, landing) {
+        (Setting::FilePath, _) => return Ok((value.to_string(), false)),
+        (Setting::DuckdbSql, SqlAt::Literal) => return Ok((value.replace('\'', "''"), false)),
+        (Setting::DuckdbSql, SqlAt::Name) => return Ok((value.replace('"', "\"\""), false)),
+        _ => {}
+    }
+    // A setting that is run as a command says so, as a run parameter's refusal
+    // does; one whose name is not known may be such a setting.
+    if key.map_or(true, |k| EXECUTED_PROPS.contains(&k)) {
+        if let Some(c) = value.chars().find(|c| SHELL_METACHARACTERS.contains(c)) {
+            return Err(match key {
+                Some(k) => format!("holds {c:?}, and '{k}' is run as a command, so it is refused"),
+                None => format!("holds {c:?}, which a command would read as syntax, so it is refused"),
+            });
+        }
+    }
+    let found = SQL_BREAKOUT
+        .iter()
+        .chain(&SQL_EXPRESSION)
+        .chain(&UNQUOTED_REFUSED)
+        .find(|m| value.contains(**m))
+        .map(|m| format!("{m:?}"))
+        .or_else(|| value.chars().find(|c| c.is_control()).map(|c| format!("{c:?}")));
+    match (found, setting) {
+        (None, _) => Ok((value.to_string(), true)),
+        (Some(found), Setting::DuckdbSql) => Err(format!(
+            "holds {found} outside quotes, where SQL would read it as more than a value, so it \
+             is refused. Between single quotes it goes in as text"
+        )),
+        (Some(found), _) => Err(format!(
+            "holds {found}, and how this setting quotes a value is not known, so it is \
+             refused. A value like this goes into SQL as text between single quotes in a SQL step"
+        )),
+    }
+}
+
+/// Does a value make a comment of the text either side of it? `5-` before
+/// `-1` starts one, as `-5` after a `-` does, and an empty value joins its two
+/// neighbours.
+fn makes_comment(before: Option<u8>, value: &[u8], after: Option<u8>) -> bool {
+    let pair = |a: Option<u8>, b: Option<u8>| {
+        matches!((a, b), (Some(b'-'), Some(b'-')) | (Some(b'/'), Some(b'*')) | (Some(b'*'), Some(b'/')))
+    };
+    match (value.first(), value.last()) {
+        (Some(&first), Some(&last)) => pair(before, Some(first)) || pair(Some(last), after),
+        _ => pair(before, after),
+    }
+}
+
+/// Would a value start a line with a dot? Between statements the DuckDB shell
+/// runs such a line as a command of its own: put to 2.0.1, it did after a line
+/// break, and not with a space first. A setting can start a line too, as the SQL
+/// sink's statements do, trimmed, so white space first on the line is counted as
+/// nothing. In a file's JSON text (`json`) a line break is written `\n`, and a
+/// setting starts at its opening quote.
+fn starts_a_line_with_a_dot(before: &[u8], value: &[u8], json: bool) -> bool {
+    if value.first() != Some(&b'.') {
+        return false;
+    }
+    let mut rest = before;
+    while let [head @ .., last] = rest {
+        match last {
+            b'\n' | b'\r' => return true,
+            b'"' if json => return true,
+            b'n' | b'r' if json && head.last() == Some(&b'\\') => return true,
+            c if c.is_ascii_whitespace() => rest = head,
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// The two kinds of value a child is filled with, and what finds a placeholder.
+struct ChildVars<'a> {
+    context: &'a HashMap<String, String>,
+    subs: &'a HashMap<String, String>,
+    re: &'a regex::Regex,
+}
+
+impl ChildVars<'_> {
+    /// Fill every string under `v`. `keys` is where `v` is: within `step`'s
+    /// settings when there is a step, within the file otherwise.
+    fn walk(&self, v: &mut JsonValue, keys: &mut Vec<String>, step: Option<&Step>) -> Result<(), String> {
+        let id = step.map(|s| s.id.as_str());
+        match v {
+            JsonValue::String(s) => {
+                let setting = match step {
+                    Some(st) => setting_of(st, keys),
+                    None => Setting::Other,
+                };
+                *s = self.put_in(s, setting, id, keys.last().map(String::as_str), false)?;
+            }
+            // An array is still its setting: `args: ["${x}"]` is `args`.
+            JsonValue::Array(a) => {
+                for x in a {
+                    self.walk(x, keys, step)?;
+                }
+            }
+            JsonValue::Object(m) => {
+                // A name can hold a placeholder too, filled like a setting
+                // nobody has read.
+                if m.keys().any(|k| k.contains("${")) {
+                    for (k, x) in std::mem::take(m) {
+                        let k = self.put_in(&k, Setting::Other, id, Some(k.as_str()), false)?;
+                        m.insert(k, x);
+                    }
+                }
+                for (k, x) in m.iter_mut() {
+                    keys.push(k.clone());
+                    let filled = self.walk(x, keys, step);
+                    keys.pop();
+                    filled?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// `text` with its placeholders filled: the workspace's as written, then
+    /// each from data by `setting` and where it sits. `json` puts each value in
+    /// JSON-escaped, for text that is the whole file rather than one string.
+    fn put_in(
+        &self,
+        text: &str,
+        setting: Setting,
+        step: Option<&str>,
+        key: Option<&str>,
+        json: bool,
+    ) -> Result<String, String> {
+        let encode = |v: &str| {
+            if json {
+                serde_json::to_string(v).map(|q| q[1..q.len() - 1].to_string()).unwrap_or_default()
+            } else {
+                v.to_string()
+            }
+        };
+        let text = self.re.replace_all(text, |c: &regex::Captures| match self.context.get(&c[1]) {
+            Some(v) if !self.subs.contains_key(&c[1]) => encode(v.as_str()),
+            _ => c[0].to_string(),
+        });
+        let spans: Vec<(std::ops::Range<usize>, &str, &str)> = match setting {
+            Setting::Unread => Vec::new(),
+            _ => self
+                .re
+                .captures_iter(&text)
+                .filter_map(|c| {
+                    let (name, value) = self.subs.get_key_value(&c[1])?;
+                    Some((c.get(0)?.range(), name.as_str(), value.as_str()))
+                })
+                .collect(),
+        };
+        if spans.is_empty() {
+            return Ok(text.into_owned());
+        }
+        let landings = match setting {
+            Setting::DuckdbSql => sql_landings(&text, spans.iter().map(|s| s.0.clone())),
+            _ => vec![SqlAt::Code; spans.len()],
+        };
+        let refusal = |name: &str, why: &str| {
+            let at = match (step, key) {
+                (Some(id), Some(k)) => format!("step '{id}', setting '{k}'"),
+                (None, Some(k)) => format!("setting '{k}'"),
+                _ => "the child pipeline".to_string(),
+            };
+            format!("{at}: ${{{name}}} {why}.")
+        };
+        let mut out = String::with_capacity(text.len());
+        let mut unquoted = Vec::new();
+        let mut last = 0;
+        for ((range, name, value), landing) in spans.iter().zip(landings) {
+            out.push_str(&text[last..range.start]);
+            let (value, bare) =
+                as_value(value, setting, landing, key).map_err(|why| refusal(*name, &why))?;
+            let start = out.len();
+            out.push_str(&encode(value.as_str()));
+            if bare {
+                unquoted.push((start..out.len(), *name));
+            }
+            last = range.end;
+        }
+        out.push_str(&text[last..]);
+        let b = out.as_bytes();
+        for (r, name) in unquoted {
+            if makes_comment(r.start.checked_sub(1).map(|j| b[j]), &b[r.clone()], b.get(r.end).copied()) {
+                return Err(refusal(name, "would make a comment of the text beside it, so it is refused"));
+            }
+            if starts_a_line_with_a_dot(&b[..r.start], &b[r.clone()], json) {
+                return Err(refusal(
+                    name,
+                    "would start a line with a dot, which the DuckDB shell runs as a command, so it is refused",
+                ));
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// GHSA-4v3p: put a child pipeline's variables in, each one from data by where
+/// it lands.
+///
+/// `context` is the workspace's own variables, which go in as written, as they
+/// always have. `subs` come from data - a For Each row, a run variable, a batch
+/// item - into a pipeline somebody else wrote around them, so each is held to
+/// being a value. Doubling a quote keeps a value one string only in SQL DuckDB
+/// reads, so that is the one place a quote is escaped: between single quotes
+/// there, `O'Brien` goes in as `O''Brien`. Any other setting may be Cypher, a
+/// MySQL query, a Python expression or a shell command, where doubling corrupts
+/// the value or does nothing, so the value goes in as it is, and a character in
+/// it that could act as syntax is refused.
+///
+/// Each value is put in once: what went in is not read again for placeholders.
+pub(crate) fn substitute_child_vars(
+    content: &str,
+    context: &HashMap<String, String>,
+    subs: &HashMap<String, String>,
+) -> Result<String, String> {
+    let re = regex::Regex::new(r"\$\{([^}]+)\}").map_err(|e| e.to_string())?;
+    let vars = ChildVars { context, subs, re: &re };
+    let content = strip_bom(content);
+    let Ok(mut doc) = serde_json::from_str::<JsonValue>(content) else {
+        // A placeholder outside a string (`"limit": ${N}`) makes the file JSON
+        // only once it is filled, so where a value lands cannot be read: each is
+        // held to the rule for a setting nobody has read.
+        return vars.put_in(content, Setting::Other, None, None, true);
+    };
+    // Each step's settings are read in that step's terms; the rest of the file
+    // (names, labels, the edges) as settings nobody has read.
+    let nodes = doc.get_mut("nodes").and_then(JsonValue::as_array_mut).map(std::mem::take);
+    vars.walk(&mut doc, &mut Vec::new(), None)?;
+    if let Some(nodes) = nodes {
+        let mut filled = Vec::with_capacity(nodes.len());
+        for mut node in nodes {
+            let step = Step::of(&node);
+            let props = node.pointer_mut("/data/properties").map(std::mem::take);
+            vars.walk(&mut node, &mut Vec::new(), None)?;
+            if let Some(mut props) = props {
+                vars.walk(&mut props, &mut Vec::new(), Some(&step))?;
+                if let Some(slot) = node.pointer_mut("/data/properties") {
+                    *slot = props;
+                }
+            }
+            filled.push(node);
+        }
+        if let Some(slot) = doc.get_mut("nodes") {
+            *slot = JsonValue::Array(filled);
+        }
+    }
+    serde_json::to_string(&doc).map_err(|e| e.to_string())
+}
+
 /// List the overridable `${...}` parameter names referenced anywhere in the
 /// pipeline's node properties, so a UI can offer a value for each. Excludes the
 /// date/time builtins and the `${workspace}` / `${projectroot}` path builtins
@@ -2146,5 +2589,192 @@ mod run_parameters_are_values {
         assert!(run(&mut doc, "n", "5' OR '1").is_err(), "not an integer");
         run(&mut doc, "n", "5").expect("an integer is fine");
         assert_eq!(sql_of(&doc), "SELECT * FROM t LIMIT 5");
+    }
+}
+
+/// GHSA-4v3p: a value from data - a For Each row, a run variable, a batch item -
+/// put into a child pipeline somebody else wrote around it.
+#[cfg(test)]
+mod child_values_go_in_by_where_they_land {
+    use super::*;
+    use serde_json::json;
+
+    /// The `${...}` in `sql` and where each sits.
+    fn landings_of(sql: &str) -> Vec<SqlAt> {
+        let re = regex::Regex::new(r"\$\{([^}]+)\}").unwrap();
+        sql_landings(sql, re.find_iter(sql).map(|m| m.range()))
+    }
+
+    fn vars(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    /// Every case here was put to DuckDB 2.0.1, and the reading has to agree with
+    /// what it did: a backslash is plain text between single quotes, a carriage
+    /// return ends a `--` comment, and block comments nest.
+    #[test]
+    fn a_placeholder_is_placed_where_duckdb_reads_it() {
+        use SqlAt::*;
+        for (sql, want) in [
+            ("SELECT '${X}'", vec![Literal]),
+            ("SELECT \"${X}\"", vec![Name]),
+            ("SELECT ${X}", vec![Code]),
+            ("SELECT 'a''${X}'", vec![Literal]),
+            ("SELECT 'a\\', '${X}'", vec![Literal]),
+            ("SELECT 'a' || ${X}", vec![Code]),
+            ("SELECT 1 -- ${X}", vec![Line]),
+            ("SELECT 1 -- c\r'${X}'", vec![Literal]),
+            ("SELECT 1 /* c */ '${X}'", vec![Literal]),
+            ("SELECT 1 /* a /* b */ '${X}' */", vec![Lost]),
+            ("SELECT E'${X}'", vec![Lost]),
+            ("SELECT 1E'${X}'", vec![Lost]),
+            ("SELECT $$a$$, '${X}'", vec![Lost]),
+            ("SELECT 1 AS `a`, '${X}'", vec![Lost]),
+            ("SELECT ${A}'${B}'", vec![Code, Lost]),
+            ("SELECT '${A}', ${B}, \"${C}\"", vec![Literal, Code, Name]),
+        ] {
+            assert_eq!(landings_of(sql), want, "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_value_is_escaped_between_quotes_and_refused_outside_them() {
+        let sql = Setting::DuckdbSql;
+        let put = |v: &str, s: Setting, at: SqlAt, key: &str| as_value(v, s, at, Some(key));
+        assert_eq!(put("O'Brien", sql, SqlAt::Literal, "sql").unwrap().0, "O''Brien");
+        assert_eq!(put("a\"b", sql, SqlAt::Name, "sql").unwrap().0, "a\"\"b");
+        assert_eq!(put("O'Brien.csv", Setting::FilePath, SqlAt::Code, "path").unwrap().0, "O'Brien.csv");
+        assert_eq!(put("-5", sql, SqlAt::Code, "sql").unwrap().0, "-5");
+        for v in ["1; SELECT 2", "1)", "a' OR 'b", "1 -- x", "$$", "`a`", "x\ny", "a||b"] {
+            assert!(put(v, sql, SqlAt::Code, "sql").is_err(), "{v:?}");
+        }
+        // Where how a value is quoted is not known, nothing that could act as syntax.
+        for v in ["O'Brien", "a\\", "x#", "[a]", "a */ b"] {
+            assert!(put(v, Setting::Other, SqlAt::Code, "query").is_err(), "{v:?}");
+        }
+        assert!(put("Acme Ltd, 2024-01-01", Setting::Other, SqlAt::Code, "query").is_ok());
+        assert!(put("a&b", Setting::Other, SqlAt::Code, "command").is_err());
+        assert!(put("a\0b", sql, SqlAt::Literal, "sql").is_err());
+    }
+
+    /// A value that is safe alone can still join the text beside it.
+    #[test]
+    fn a_value_that_makes_a_comment_with_its_neighbours_is_refused() {
+        let child = |sql: &str| {
+            json!({"nodes": [{"id": "q", "data": {"componentId": "code.sql", "properties": {"sql": sql}}}]})
+                .to_string()
+        };
+        let none = HashMap::new();
+        for (sql, value) in [("SELECT ${N}-1", "5-"), ("SELECT 1 -${N}", "-1"), ("SELECT 2 -${N}-1", "")] {
+            let err = substitute_child_vars(&child(sql), &none, &vars(&[("N", value)])).unwrap_err();
+            assert!(err.contains("comment"), "{sql} {value:?}: {err}");
+        }
+        assert!(substitute_child_vars(&child("SELECT 1 - ${N}"), &none, &vars(&[("N", "-5")])).is_ok());
+    }
+
+    /// Between statements the DuckDB shell runs a line that starts with a dot as
+    /// a command of its own, and the SQL sink starts its statements on a line of
+    /// their own, trimmed.
+    #[test]
+    fn a_value_that_would_start_a_line_with_a_dot_is_refused() {
+        let child = |sql: &str| {
+            json!({"nodes": [{"id": "w", "data": {"componentId": "snk.sql", "properties": {"sql": sql}}}]})
+                .to_string()
+        };
+        let none = HashMap::new();
+        for sql in ["${X}", "  ${X} FROM input", "SELECT 1;\n${X}", "SELECT 1;\r\n${X}"] {
+            let err = substitute_child_vars(&child(sql), &none, &vars(&[("X", ".print hi")])).unwrap_err();
+            assert!(err.contains("dot"), "{sql:?}: {err}");
+        }
+        // Anywhere else on a line a dot is only a dot.
+        assert!(substitute_child_vars(&child("SELECT ${X} AS n"), &none, &vars(&[("X", ".5")])).is_ok());
+        // Read as text, where a line break is written `\n` and a setting starts
+        // at its quote, the same value is refused the same way.
+        for sql in [r#""${X}""#, r#""SELECT 1;\n${X}""#] {
+            let text = format!(r#"{{"nodes": [{{"id": "w", "data": {{"componentId": "snk.sql",
+                "properties": {{"sql": {sql}}}}}}}], "limit": ${{N}}}}"#);
+            let err = substitute_child_vars(&text, &none, &vars(&[("X", ".print hi"), ("N", "5")])).unwrap_err();
+            assert!(err.contains("dot"), "{sql}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_child_is_filled_by_what_reads_each_setting() {
+        let row = vars(&[("N", "O'Brien")]);
+        let workspace = vars(&[("W", "status = 'active'")]);
+        let child = json!({"nodes": [
+            {"id": "f", "data": {"componentId": "xf.filter", "properties": {"predicate": {
+                "mode": "builder", "sql": "name = '${N}'",
+                "conditions": [{"column": "name", "value": "${N}"}]}}}},
+            {"id": "p", "data": {"componentId": "src.postgres", "properties": {
+                "query": "SELECT * FROM t WHERE n = '${N}' AND ${W}"}}},
+        ]});
+        let out: JsonValue =
+            serde_json::from_str(&substitute_child_vars(&child.to_string(), &workspace, &row).unwrap()).unwrap();
+        let at = |p: &str| out.pointer(p).and_then(JsonValue::as_str).unwrap().to_string();
+        assert_eq!(at("/nodes/0/data/properties/predicate/sql"), "name = 'O''Brien'");
+        // The builder's own rows are read by no step, so they stay as written.
+        assert_eq!(at("/nodes/0/data/properties/predicate/conditions/0/value"), "${N}");
+        // DuckDB reads a relational source's query, and the workspace's own
+        // variables go in as written, as they always have.
+        assert_eq!(at("/nodes/1/data/properties/query"), "SELECT * FROM t WHERE n = 'O''Brien' AND status = 'active'");
+
+        // With pushdown the query goes to Postgres as written, in its own dialect,
+        // and so it may when a placeholder decides pushdown. In python mode a
+        // filter's `rawSql` is Python, where `'O''Brien'` reads as `OBrien`.
+        for (id, component, props) in [
+            ("p", "src.postgres", json!({"pushdown": true, "query": "SELECT * FROM t WHERE n = '${N}'"})),
+            ("p", "src.postgres", json!({"pushdown": "${P}", "query": "SELECT * FROM t WHERE n = '${N}'"})),
+            ("f", "xf.filter", json!({"predicate": {"mode": "python", "rawSql": "name == '${N}'"}})),
+        ] {
+            let child = json!({"nodes": [{"id": id, "data": {"componentId": component, "properties": props}}]});
+            let row = vars(&[("N", "O'Brien"), ("P", "true")]);
+            let err = substitute_child_vars(&child.to_string(), &workspace, &row).unwrap_err();
+            assert!(err.contains(&format!("step '{id}', setting '")) && err.contains("${N} holds"), "{err}");
+        }
+        // In raw mode `rawSql` is the filter's SQL.
+        let raw = json!({"nodes": [{"id": "f", "data": {"componentId": "xf.filter",
+            "properties": {"predicate": {"mode": "raw", "rawSql": "name = '${N}'"}}}}]});
+        let out = substitute_child_vars(&raw.to_string(), &workspace, &row).unwrap();
+        assert!(out.contains(r#""rawSql":"name = 'O''Brien'""#), "{out}");
+    }
+
+    /// A file path from a row goes in as it is wherever the step only ever opens
+    /// it; where a path also lands somewhere else, it is held to being a value.
+    #[test]
+    fn a_path_goes_in_as_it_is_where_it_is_only_a_file() {
+        let file = r"C:\in\O'Brien (1)";
+        for (component, path) in [("src.xml", "${P}.xml"), ("snk.yaml", "${P}.yaml"), ("src.csv", "${P}.csv")] {
+            let child = json!({"nodes": [{"id": "s", "data": {"componentId": component, "properties": {"path": path}}}]});
+            let out = substitute_child_vars(&child.to_string(), &HashMap::new(), &vars(&[("P", file)])).unwrap();
+            let out: JsonValue = serde_json::from_str(&out).unwrap();
+            let want = path.replace("${P}", file);
+            assert_eq!(out.pointer("/nodes/0/data/properties/path").and_then(JsonValue::as_str), Some(&*want), "{component}");
+        }
+        // An Access file's path also goes into a connection string and a command's arguments.
+        let access = json!({"nodes": [{"id": "a", "data": {"componentId": "src.access", "properties": {"path": "${P}.accdb"}}}]});
+        assert!(substitute_child_vars(&access.to_string(), &HashMap::new(), &vars(&[("P", "a;b")])).is_err());
+    }
+
+    #[test]
+    fn each_value_goes_in_once_and_a_row_wins_over_the_workspace() {
+        let child = json!({"nodes": [{"id": "q", "data": {"componentId": "code.sql",
+            "properties": {"sql": "SELECT '${A}', '${B}'"}}}]});
+        let row = vars(&[("A", "${B}"), ("B", "row")]);
+        let out = substitute_child_vars(&child.to_string(), &vars(&[("B", "workspace")]), &row).unwrap();
+        assert!(out.contains(r#""sql":"SELECT '${B}', 'row'""#), "{out}");
+
+        // A file saved with a byte-order mark is read the same, and a name with a
+        // placeholder in it is filled as the text in it is.
+        let marked = format!("\u{feff}{}", json!({"nodes": [{"id": "q", "data": {"componentId": "code.sql",
+            "properties": {"sql": "SELECT '${B}'", "x_${B}": 1}}}]}));
+        let out = substitute_child_vars(&marked, &HashMap::new(), &row).unwrap();
+        assert!(out.contains(r#""sql":"SELECT 'row'""#) && out.contains(r#""x_row":1"#), "{out}");
+
+        // A placeholder outside a string: what the file is only shows once it is
+        // filled, so every value is held to the strictest rule.
+        let bare = r#"{"nodes": [], "limit": ${N}}"#;
+        assert_eq!(substitute_child_vars(bare, &HashMap::new(), &vars(&[("N", "5")])).unwrap(), r#"{"nodes": [], "limit": 5}"#);
+        assert!(substitute_child_vars(bare, &HashMap::new(), &vars(&[("N", "5}, \"x\": {")])).is_err());
     }
 }

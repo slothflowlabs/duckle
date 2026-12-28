@@ -253,9 +253,7 @@ pub(crate) fn build_view_sql(
             let scheme = if matches!(s, "minio" | "r2" | "b2") { "s3" } else { s };
             build_cloud_source(scheme, props, declared).map_err(|e| e.to_string())
         }
-        "src.postgres" | "src.cockroach" | "src.mysql" | "src.mariadb"
-        | "src.motherduck" | "src.ducklake" | "src.pgvector"
-        | "src.redshift" | "src.bigquery" | "src.quack" => build_relational_source(component_id, props),
+        c if is_relational_source(c) => build_relational_source(c, props),
         "src.athena" => build_athena_source(props),
         "src.avro" => Ok(build_avro_source(props)),
         "src.excel" => Ok(build_excel_source(props, declared)),
@@ -6573,6 +6571,30 @@ fn pushdown_query_fn(component_id: &str) -> Option<&'static str> {
     }
 }
 
+/// The sources build_relational_source reads: a database DuckDB attaches, read
+/// by table or by a query. One list, so what reads a source's query and what
+/// is told how it is read cannot disagree.
+pub(crate) fn is_relational_source(component_id: &str) -> bool {
+    matches!(
+        component_id,
+        "src.postgres" | "src.cockroach" | "src.mysql" | "src.mariadb"
+            | "src.motherduck" | "src.ducklake" | "src.pgvector"
+            | "src.redshift" | "src.bigquery" | "src.quack"
+    )
+}
+
+/// The function that hands a relational source's query to its own server as
+/// written, when the step asks for that: pushdown on, for a family that has
+/// one. Otherwise DuckDB reads the query, as a subquery over the attached
+/// database.
+pub(crate) fn remote_query_fn(component_id: &str, props: &JsonValue) -> Option<&'static str> {
+    if relational_pushdown_on(props) {
+        pushdown_query_fn(component_id)
+    } else {
+        None
+    }
+}
+
 /// Whether the `pushdown` toggle is on (bool true or a truthy string).
 pub(crate) fn relational_pushdown_on(props: &JsonValue) -> bool {
     props.get("pushdown").and_then(JsonValue::as_bool).unwrap_or(false)
@@ -6612,15 +6634,13 @@ pub(crate) fn build_relational_source(component_id: &str, props: &JsonValue) -> 
         // execute in-database, only the result is returned), instead of the
         // (<sql>) subquery wrap that DuckDB's scanner re-parses and re-plans.
         // Families without a passthrough, or with pushdown off, keep the wrap.
-        if relational_pushdown_on(props) {
-            if let Some(func) = pushdown_query_fn(component_id) {
-                let inner = sql.trim().trim_end_matches(';').trim();
-                return Ok(format!(
-                    "SELECT * FROM {}('duckle_src', '{}')",
-                    func,
-                    sql_escape(inner)
-                ));
-            }
+        if let Some(func) = remote_query_fn(component_id, props) {
+            let inner = sql.trim().trim_end_matches(';').trim();
+            return Ok(format!(
+                "SELECT * FROM {}('duckle_src', '{}')",
+                func,
+                sql_escape(inner)
+            ));
         }
         return Ok(format!("({})", sql));
     }

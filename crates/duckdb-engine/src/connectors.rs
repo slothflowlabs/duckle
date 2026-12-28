@@ -22393,38 +22393,15 @@ const UNNAMED_RUN_FOLDER: &str = "pipeline";
 /// inspects is what will actually execute. A second implementation here would
 /// be a check of something nobody runs.
 ///
-/// Workspace context variables are merged in first and the caller's
-/// substitutions win on a collision, so a per-row `${ITER_ITEM_*}` beats a
-/// workspace-wide value of the same name.
+/// The caller's substitutions win over a workspace context variable of the same
+/// name, so a per-row `${ITER_ITEM_*}` beats a workspace-wide value. They come
+/// from data, so each goes in by where it lands, and one that would act as more
+/// than a value there is refused ([`crate::context::substitute_child_vars`]).
 pub(crate) fn substitute_into_child(
     content: &str,
     subs: &std::collections::HashMap<String, String>,
-) -> String {
-    let mut merged = workspace_context_vars();
-    for (k, v) in subs {
-        merged.insert(k.clone(), v.clone());
-    }
-    let mut content = content.to_string();
-    for (key, val) in &merged {
-        let placeholder = format!("${{{}}}", key);
-        if content.contains(&placeholder) {
-            // JSON-escape the value before substitution so embedded quotes /
-            // backslashes don't break parsing.
-            let escaped: String = val
-                .chars()
-                .flat_map(|c| match c {
-                    '"' => vec!['\\', '"'],
-                    '\\' => vec!['\\', '\\'],
-                    '\n' => vec!['\\', 'n'],
-                    '\r' => vec!['\\', 'r'],
-                    '\t' => vec!['\\', 't'],
-                    c => vec![c],
-                })
-                .collect();
-            content = content.replace(&placeholder, &escaped);
-        }
-    }
-    content
+) -> Result<String, String> {
+    crate::context::substitute_child_vars(content, &workspace_context_vars(), subs)
 }
 
 /// Read a pipeline that runs inside another, the way every such pipeline is
@@ -22450,7 +22427,8 @@ pub(crate) fn load_child_pipeline(
     // it reaches the engine, but a child read raw from disk here is not, so
     // its context placeholders would otherwise pass through literally. Per-
     // row ITER substitutions win on any key collision.
-    let content = substitute_into_child(&content, subs);
+    let content = substitute_into_child(&content, subs)
+        .map_err(|e| EngineError::Config(format!("sub-pipeline '{}': {}", reference, e)))?;
     let mut doc: plan::PipelineDoc = serde_json::from_str(strip_bom(&content)).map_err(|e| {
         EngineError::Config(format!("sub-pipeline: parse '{}': {}", reference, e))
     })?;
