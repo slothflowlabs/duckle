@@ -31,10 +31,17 @@ prepare() {
 }
 
 # Start the image on a scenario's volume and wait until the server answers.
+# Arguments before `--` go to docker run; any after it are the command.
 start() {
     local s=$1
     shift
-    docker run -d --name "$run-$s" "$@" -v "$run-$s:/workspace" "$image" >/dev/null
+    local opts=()
+    while [ $# -gt 0 ] && [ "$1" != -- ]; do
+        opts+=("$1")
+        shift
+    done
+    [ $# -gt 0 ] && shift
+    docker run -d --name "$run-$s" ${opts[@]+"${opts[@]}"} -v "$run-$s:/workspace" "$image" "$@" >/dev/null
     for _ in $(seq 1 60); do
         if [ "$(docker inspect -f '{{.State.Running}}' "$run-$s")" != true ]; then
             docker logs "$run-$s" >&2 || true
@@ -106,5 +113,10 @@ prepare readonly 'echo "{}" > /workspace/old.json && chown -R 0:0 /workspace'
 uid=$(docker run --rm -v "$run-readonly:/workspace:ro" --entrypoint duckle-entrypoint "$image" id -u) ||
     fail "read-only volume: the entrypoint stopped when it could not change the owner"
 [ "$uid" = "$duckle_uid" ] || fail "read-only volume: the command runs as uid $uid, not duckle ($duckle_uid)"
+
+# 7. The scheduler's server, started as the deploy recipes start it: with
+#    duckle-entrypoint kept in front, `duckle-runner serve` runs as duckle too.
+start serve --entrypoint duckle-entrypoint -- duckle-runner serve --host 0.0.0.0 --port 8080 --workspace /workspace
+[ "$(uid_of serve)" = "$duckle_uid" ] || fail "serve: the server runs as uid $(uid_of serve), not duckle ($duckle_uid)"
 
 echo "smoke test passed: $image"

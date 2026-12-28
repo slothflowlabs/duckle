@@ -24,7 +24,7 @@
 #     -e DUCKLE_CONSOLE_TOKEN=<secret> --entrypoint duckle-entrypoint duckle-web \
 #     duckle-runner serve --host 0.0.0.0 --port 8080 --workspace /workspace
 #
-# See website/deploy.html for AWS, Azure and Google Cloud recipes.
+# See website-v3/deploy.html for AWS, Azure and Google Cloud recipes.
 
 # 1) Build the browser edition of the frontend (DUCKLE_WEB aliases invoke() to
 #    the HTTP command bridge and outputs to dist-web).

@@ -393,7 +393,7 @@
 
     <div class="warn">
       <b>The published image defaults to <code>web</code>, not <code>serve</code>.</b>
-      <p><code>ghcr.io/slothflowlabs/duckle-web</code> has an entrypoint of <code>duckle-runner web</code>. Run it unchanged and you get the editor with no scheduler, and every cron you configure will sit there and never fire. If you want scheduled pipelines, override the command to <code>serve</code>. Every example on this page does.</p>
+      <p><code>ghcr.io/slothflowlabs/duckle-web</code> has an entrypoint of <code>duckle-entrypoint duckle-runner web</code>. Run it unchanged and you get the editor with no scheduler, and every cron you configure will sit there and never fire. If you want scheduled pipelines, run <code>duckle-runner serve</code> instead, keeping <code>duckle-entrypoint</code> in front so the server runs as the owner of <code>/workspace</code> rather than as root. Every example on this page does.</p>
     </div>
   </div>
 </section>
@@ -689,9 +689,9 @@ ExecStart=/usr/bin/docker run --rm --name duckle \\
   -v /srv/duckle:/workspace \\
   -e DUCKLE_CONSOLE_TOKEN \\
   -e DUCKLE_MAX_CONCURRENT_RUNS \\
-  --entrypoint duckle-runner \\
+  --entrypoint duckle-entrypoint \\
   ghcr.io/slothflowlabs/duckle-web:latest \\
-  serve --host 0.0.0.0 --port 8080 --workspace /workspace
+  duckle-runner serve --host 0.0.0.0 --port 8080 --workspace /workspace
 
 [Install]
 WantedBy=multi-user.target
@@ -720,8 +720,8 @@ systemctl daemon-reload &amp;&amp; systemctl enable --now duckle</code></pre>
   "containerDefinitions": [{
     "name": "duckle",
     "image": "ghcr.io/slothflowlabs/duckle-web:latest",
-    "entryPoint": ["duckle-runner"],
-    "command": ["serve", "--host", "0.0.0.0", "--port", "8080", "--workspace", "/workspace"],
+    "entryPoint": ["duckle-entrypoint"],
+    "command": ["duckle-runner", "serve", "--host", "0.0.0.0", "--port", "8080", "--workspace", "/workspace"],
     "portMappings": [{ "containerPort": 8080 }],
     "mountPoints": [{ "sourceVolume": "workspace", "containerPath": "/workspace" }],
     "secrets": [{
@@ -753,8 +753,8 @@ spec:
       containers:
         - name: duckle
           image: ghcr.io/slothflowlabs/duckle-web:latest
-          command: ["duckle-runner"]
-          args: ["serve", "--host", "0.0.0.0", "--port", "8080", "--workspace", "/workspace"]
+          command: ["duckle-entrypoint"]
+          args: ["duckle-runner", "serve", "--host", "0.0.0.0", "--port", "8080", "--workspace", "/workspace"]
           ports: [{ containerPort: 8080 }]
           env:
             - name: DUCKLE_CONSOLE_TOKEN
@@ -811,9 +811,9 @@ docker run -d --restart=always --name duckle \
   -v /mnt/spill:/spill \
   -e DUCKLE_CONSOLE_TOKEN="$TOKEN" \
   -e DUCKLE_TEMP_DIR=/spill \
-  --entrypoint duckle-runner \
+  --entrypoint duckle-entrypoint \
   ghcr.io/slothflowlabs/duckle-web:latest \
-  serve --host 0.0.0.0 --port 8080 --workspace /workspace</code></pre>
+  duckle-runner serve --host 0.0.0.0 --port 8080 --workspace /workspace</code></pre>
     <p class="muted">Publish it through Application Gateway or an Azure Front Door origin for TLS.</p>
 
     <h3 class="dep-h3">Container Apps</h3>
@@ -829,8 +829,8 @@ docker run -d --restart=always --name duckle \
   --target-port 8080 --ingress external \
   --secrets console-token=keyvaultref:https://my-vault.vault.azure.net/secrets/duckle-console-token,identityref:system \
   --env-vars DUCKLE_CONSOLE_TOKEN=secretref:console-token DUCKLE_MAX_CONCURRENT_RUNS=4 \
-  --command duckle-runner \
-  --args serve --host 0.0.0.0 --port 8080 --workspace /workspace
+  --command duckle-entrypoint \
+  --args duckle-runner serve --host 0.0.0.0 --port 8080 --workspace /workspace
 
 # Mount an Azure Files share at /workspace so state survives a revision.
 az containerapp update --name duckle --resource-group data \
@@ -852,8 +852,8 @@ az containerapp update --name duckle --resource-group data \
     <pre><code>gcloud compute instances create-with-container duckle \
   --machine-type=c3-standard-8 \
   --container-image=ghcr.io/slothflowlabs/duckle-web:latest \
-  --container-command=duckle-runner \
-  --container-arg=serve --container-arg=--host --container-arg=0.0.0.0 \
+  --container-command=duckle-entrypoint \
+  --container-arg=duckle-runner --container-arg=serve --container-arg=--host --container-arg=0.0.0.0 \
   --container-arg=--port --container-arg=8080 \
   --container-arg=--workspace --container-arg=/workspace \
   --container-mount-disk=mount-path=/workspace,name=duckle-ws \
@@ -908,8 +908,8 @@ spec:
       containers:
         - name: worker
           image: ghcr.io/slothflowlabs/duckle-web:latest
-          command: ["duckle-runner"]
-          args: ["work", "--workspace", "/workspace"]
+          command: ["duckle-entrypoint"]
+          args: ["duckle-runner", "work", "--workspace", "/workspace"]
           volumeMounts: [{ name: workspace, mountPath: /workspace }]
       volumes:
         - name: workspace

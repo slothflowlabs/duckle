@@ -57,7 +57,7 @@ const DEPLOY_GUIDE = 'https://duckle.org/deploy.html';
  * The cloud commands run a container, so nothing has to be uploaded. Only the custom path
  * hands over a binary, and that binary comes out of this app rather than off the network.
  */
-const PROVIDERS: Record<
+export const PROVIDERS: Record<
     Provider,
     { name: string; blurb: string; runsOn: string; steps: string[]; command: string }
 > = {
@@ -86,7 +86,8 @@ const PROVIDERS: Record<
         ],
         command:
             'docker run -d --restart=always --name duckle -p 8080:8080 \\\n' +
-            '  -v /srv/duckle:/workspace ghcr.io/slothflowlabs/duckle-web:latest \\\n' +
+            '  -v /srv/duckle:/workspace --entrypoint duckle-entrypoint \\\n' +
+            '  ghcr.io/slothflowlabs/duckle-web:latest \\\n' +
             '  duckle-runner serve --host 0.0.0.0 --port 8080 --workspace /workspace',
     },
     gcp: {
@@ -102,8 +103,9 @@ const PROVIDERS: Record<
             'gcloud compute instances create-with-container duckle \\\n' +
             '  --machine-type=c3-standard-8 \\\n' +
             '  --container-image=ghcr.io/slothflowlabs/duckle-web:latest \\\n' +
-            '  --container-command=duckle-runner \\\n' +
-            '  --container-arg=serve --container-arg=--host --container-arg=0.0.0.0 \\\n' +
+            '  --container-command=duckle-entrypoint \\\n' +
+            '  --container-arg=duckle-runner --container-arg=serve \\\n' +
+            '  --container-arg=--host --container-arg=0.0.0.0 \\\n' +
             '  --container-arg=--port --container-arg=8080',
     },
     azure: {
@@ -117,7 +119,8 @@ const PROVIDERS: Record<
         ],
         command:
             'docker run -d --restart=always --name duckle -p 8080:8080 \\\n' +
-            '  -v /srv/duckle:/workspace ghcr.io/slothflowlabs/duckle-web:latest \\\n' +
+            '  -v /srv/duckle:/workspace --entrypoint duckle-entrypoint \\\n' +
+            '  ghcr.io/slothflowlabs/duckle-web:latest \\\n' +
             '  duckle-runner serve --host 0.0.0.0 --port 8080 --workspace /workspace',
     },
 };

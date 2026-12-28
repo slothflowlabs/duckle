@@ -12,6 +12,7 @@ on:
     paths:
       # Only rebuild the published image when something that lands in it changes.
       - 'Dockerfile.web'
+      - 'packaging/docker/**'
       - 'crates/**'
       - 'frontend/**'
       - '.github/workflows/docker-web.yml'
