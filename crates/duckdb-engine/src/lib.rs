@@ -177,6 +177,39 @@ pub enum EngineError {
     Other(String),
 }
 
+impl EngineError {
+    /// The same error with each secret value in its message shown as its
+    /// placeholder.
+    fn redacted(self, secrets: &[util::Secret]) -> Self {
+        let r = |m: String| redact_secret_values(&m, secrets);
+        match self {
+            EngineError::Config(m) => EngineError::Config(r(m)),
+            EngineError::Unsupported(m) => EngineError::Unsupported(r(m)),
+            EngineError::Query(m) => EngineError::Query(r(m)),
+            EngineError::Other(m) => EngineError::Other(r(m)),
+            EngineError::Cancelled => EngineError::Cancelled,
+        }
+    }
+}
+
+/// GHSA-fpvx-vmxc-wxxr: the secrets of one node's options, collected as a run of that
+/// node collects them.
+fn inspect_secrets(
+    format: &str,
+    options: &JsonValue,
+    resolved: std::collections::BTreeMap<String, String>,
+) -> Vec<util::Secret> {
+    let doc = serde_json::json!({ "nodes": [{ "id": "inspect", "position": { "x": 0, "y": 0 },
+        "data": { "label": "inspect", "componentId": format!("src.{format}"), "properties": options } }] });
+    let ws = std::env::var("DUCKLE_WORKSPACE").ok().filter(|w| !w.trim().is_empty());
+    serde_json::from_value::<PipelineDoc>(doc)
+        .map(|mut doc| {
+            doc.resolved_secrets = resolved;
+            collect_secrets(&doc, ws.as_deref().map(std::path::Path::new))
+        })
+        .unwrap_or_default()
+}
+
 impl From<EngineError> for InspectError {
     fn from(err: EngineError) -> Self {
         match err {
@@ -1198,7 +1231,16 @@ impl DuckdbEngine {
         // as ${ENV:...} reaches the ATTACH verbatim, the connection fails, and
         // autodetect falls back to a fake schema (issue #148).
         let mut options = options;
-        crate::context::apply_env_to_value(&mut options);
+        let resolved = crate::context::apply_env_to_value(&mut options);
+        // GHSA-fpvx-vmxc-wxxr: a driver's error can quote what it was given, a connection
+        // string with its password say, so an inspect's error is redacted as a
+        // run's is, whichever surface asked: the web editor, the desktop's
+        // autodetect, the catalog.
+        let secrets = inspect_secrets(format, &options, resolved);
+        self.inspect_resolved(format, &options).map_err(|e| e.redacted(&secrets))
+    }
+
+    fn inspect_resolved(&self, format: &str, options: &JsonValue) -> Result<Inspection, EngineError> {
         // SQL Server / Synapse: introspect through the catalog, never a SELECT *
         // probe. The tiberius driver panics (todo!) while parsing the result
         // COLMETADATA for a sql_variant column or a CLR UDT (geometry /
@@ -1210,11 +1252,11 @@ impl DuckdbEngine {
         // and every column type resolves. Returns None only when there is no
         // table / query to introspect, in which case we fall through.
         if matches!(format, "sqlserver" | "synapse") {
-            if let Some(insp) = self.inspect_sqlserver_catalog(format, &options)? {
+            if let Some(insp) = self.inspect_sqlserver_catalog(format, options)? {
                 return Ok(insp);
             }
         }
-        let select = match plan::source_select_for_format(format, &options) {
+        let select = match plan::source_select_for_format(format, options) {
             Some(select) => select,
             // An ATTACH-relational source (postgres/mysql/...) has a SELECT
             // builder; None here means its connection props are incomplete, not
@@ -1231,9 +1273,9 @@ impl DuckdbEngine {
             // clickhouse, ...) that only produces rows at run time. Inspect it by
             // running the same driver with a capped query into a throwaway DB
             // (issue #148).
-            None => return self.inspect_driver_source(format, &options),
+            None => return self.inspect_driver_source(format, options),
         };
-        let prelude = self.source_prelude(format, &options);
+        let prelude = self.source_prelude(format, options);
 
         // The prelude can open with a CREATE SECRET, whose own answer comes first.
         let describe_sql = format!("{}DESCRIBE {};", prelude, select);

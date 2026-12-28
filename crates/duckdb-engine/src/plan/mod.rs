@@ -51,6 +51,12 @@ pub struct PipelineDoc {
     /// passes, so a hung run cannot hold its schedule however it was started.
     #[serde(default, rename = "maxRunSeconds", skip_serializing_if = "Option::is_none")]
     pub max_run_seconds: Option<u64>,
+    /// GHSA-fpvx-vmxc-wxxr: each value a resolver put in for `${ENV:...}` or
+    /// `${VAULT:...}`, keyed by the placeholder it replaced. A value is a secret
+    /// because of where it came from, so an error that quotes one is redacted
+    /// whatever property it landed in. Never written out: it holds the values.
+    #[serde(skip)]
+    pub resolved_secrets: BTreeMap<String, String>,
 }
 
 fn is_zero(v: &u32) -> bool {
@@ -1336,6 +1342,7 @@ pub fn compile_partial(
         resource_pool: pipeline.resource_pool.clone(),
         // And the same limit: a partial run is still a run of this pipeline.
         max_run_seconds: pipeline.max_run_seconds,
+        resolved_secrets: pipeline.resolved_secrets.clone(),
         parameters: Default::default(),
         nodes: pipeline
             .nodes

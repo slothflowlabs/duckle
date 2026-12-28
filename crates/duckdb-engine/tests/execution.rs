@@ -21507,6 +21507,44 @@ fn inspect_driver_source_fails_honestly() {
     assert!(r.is_err(), "expected an honest error, got {:?}", r.ok());
 }
 
+/// GHSA-fpvx-vmxc-wxxr: a value put in for `${ENV:...}` is a secret because of where it
+/// came from, so neither a failing run nor a failing inspect quotes it, though
+/// it landed in `path`, which is not a secret-looking key. An inspect's error
+/// was returned with nothing redacted at all, so a saved connection's password,
+/// which lands under `password`, is checked there too.
+#[test]
+fn a_value_from_the_environment_is_quoted_by_neither_a_run_nor_an_inspect() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = out_path(tmp.path(), "missing-${ENV:DUCKLE_FPVX_RUN_PROBE}.csv");
+    std::env::set_var("DUCKLE_FPVX_RUN_PROBE", "fpvx-env-value");
+    let mut d = doc(
+        json!([
+            node("s", "src.csv", json!({ "path": missing, "hasHeader": true })),
+            node("k", "snk.csv", json!({ "path": out_path(tmp.path(), "out.csv") })),
+        ]),
+        json!([main_edge("e1", "s", "k")]),
+    );
+    duckle_duckdb_engine::context::apply_env(&mut d);
+    let r = engine.execute_pipeline(&d);
+    let inspected = engine.inspect("csv", json!({ "path": missing }));
+    std::env::remove_var("DUCKLE_FPVX_RUN_PROBE");
+    let with_password =
+        engine.inspect("csv", json!({ "path": out_path(tmp.path(), "fpvx-saved-pw.csv"), "password": "fpvx-saved-pw" }));
+
+    let error = r.error.clone().expect("the run reads a file that is not there");
+    assert!(!error.contains("fpvx-env-value"), "the run quoted the value: {error}");
+    assert!(error.contains("${ENV:DUCKLE_FPVX_RUN_PROBE}"), "{error}");
+    for (id, st) in &r.nodes {
+        assert!(!st.error.as_deref().unwrap_or("").contains("fpvx-env-value"), "{id}: {:?}", st.error);
+    }
+    let inspected = inspected.err().expect("the inspect reads a file that is not there").to_string();
+    assert!(!inspected.contains("fpvx-env-value"), "the inspect quoted the value: {inspected}");
+    assert!(inspected.contains("${ENV:DUCKLE_FPVX_RUN_PROBE}"), "{inspected}");
+    let with_password = with_password.err().expect("not there either").to_string();
+    assert!(!with_password.contains("fpvx-saved-pw"), "the inspect quoted the password: {with_password}");
+}
+
 #[test]
 fn inspect_parquet_regression_still_selects() {
     // Regression: the existing SELECT-based inspect path (formats present in

@@ -6347,6 +6347,55 @@ mod tests {
         assert!(!ws.join("out").join("eu.csv").exists(), "the run fell back to the default");
     }
 
+    /// GHSA-fpvx-vmxc-wxxr: a value the run took from secrets.env is a secret because of
+    /// where it came from. Quoted by a failing run in a property that is not
+    /// secret-looking, it reached the run history and the run log, both of which
+    /// a viewer reads, while the same value from a secret context variable was
+    /// redacted.
+    #[test]
+    fn a_value_from_secrets_env_is_redacted_from_what_a_viewer_reads() {
+        let Some(bin) = std::env::var("DUCKLE_DUCKDB_BIN").ok().filter(|b| std::path::Path::new(b).exists())
+        else {
+            eprintln!("skipping: set DUCKLE_DUCKDB_BIN");
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = super::plain_workspace(tmp.path());
+        std::fs::create_dir_all(ws.join("pipelines")).unwrap();
+        // In the file only, never in this process's environment.
+        std::fs::write(ws.join("secrets.env"), "DUCKLE_FPVX_FILE_TOKEN=fpvx-file-value\n").unwrap();
+        std::fs::write(ws.join("pipelines").join("leaky.json"), r#"{"nodes":[
+          {"id":"s","position":{"x":0,"y":0},"data":{"label":"s","componentId":"src.csv","properties":{"path":"${workspace}/missing-${ENV:DUCKLE_FPVX_FILE_TOKEN}.csv","hasHeader":true}}},
+          {"id":"k","position":{"x":0,"y":0},"data":{"label":"k","componentId":"snk.csv","properties":{"path":"${workspace}/out.csv"}}}],
+         "edges":[{"id":"e","source":"s","target":"k"}]}"#).unwrap();
+        let store = crate::auth_store::AuthStore::open(&ws).unwrap();
+        let operator = store.create_api_key("operator", console_auth::Role::Operator, None).unwrap();
+        let viewer = store.create_api_key("viewer", console_auth::Role::Viewer, None).unwrap();
+        let state = std::sync::Arc::new(State {
+            console: console_auth::Console::configure(&ws, "0.0.0.0", Some("s3cret")).unwrap(),
+            host: "0.0.0.0".into(),
+            ..std::sync::Arc::try_unwrap(local_state_using(&ws, std::path::PathBuf::from(bin))).ok().unwrap()
+        });
+
+        let mut run = request("POST", "/api/run", Some(&format!("Bearer {operator}")));
+        run.body = serde_json::to_vec(&serde_json::json!({ "file": "pipelines/leaky.json" })).unwrap();
+        let ran = route_console(&run, &state);
+        let ran = String::from_utf8(ran.body).unwrap();
+        assert!(ran.contains(r#""status":"error""#), "the run was meant to fail: {ran}");
+        let read = |path: &str, query: &[(&str, &str)]| {
+            let mut req = request("GET", path, Some(&format!("Bearer {viewer}")));
+            req.query = query.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            let reply = route_console(&req, &state);
+            assert_eq!(reply.code(), 200, "{path}");
+            String::from_utf8(reply.body).unwrap()
+        };
+        let runs = read("/api/runs", &[]);
+        for (what, body) in [("the run's reply", &ran), ("/api/runs", &runs), ("/api/log", &read("/api/log", &[("id", "leaky")]))] {
+            assert!(!body.contains("fpvx-file-value"), "{what} quoted the secret: {body}");
+        }
+        assert!(runs.contains("${ENV:DUCKLE_FPVX_FILE_TOKEN}"), "the error no longer says what it could not read: {runs}");
+    }
+
     /// GHSA-794c-v37x-xxxx: a value bound to a parameter its pipeline declares secret
     /// came back as stored from the schedule, pipeline and plan reads, to any
     /// signed-in role, while a run's record showed it as ***. The reads show

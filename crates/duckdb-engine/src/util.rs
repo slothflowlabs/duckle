@@ -377,6 +377,14 @@ pub(crate) fn collect_secrets(doc: &PipelineDoc, workspace: Option<&std::path::P
             out.push(Secret { value, placeholder: "DUCKLE_CONTEXT_SECRET".to_string() });
         }
     }
+    // GHSA-fpvx-vmxc-wxxr: and what a resolver put in from the environment or a vault,
+    // shown as the placeholder it replaced. The same two exclusions as above.
+    for (placeholder, value) in &doc.resolved_secrets {
+        let t = value.trim();
+        if !t.is_empty() && !t.starts_with("${") {
+            out.push(Secret { value: value.clone(), placeholder: placeholder.clone() });
+        }
+    }
     for node in &doc.nodes {
         if let Some(JsonValue::Object(props)) = node.data.properties.as_ref() {
             for (key, val) in props {

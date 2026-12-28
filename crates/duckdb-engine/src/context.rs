@@ -306,6 +306,9 @@ pub fn apply_vault(doc: &mut PipelineDoc) {
             substitute_deep(props, &replace);
         }
     }
+    // GHSA-fpvx-vmxc-wxxr: every value fetched, so a run's errors are redacted of it.
+    let fetched = cache.into_inner().into_iter().map(|(name, v)| (format!("${{VAULT:{name}}}"), v));
+    doc.resolved_secrets.extend(fetched);
 }
 
 /// Resolve `${ENV:NAME}` placeholders from the process environment, in place.
@@ -319,9 +322,14 @@ pub fn apply_env(doc: &mut PipelineDoc) {
         Ok(re) => re,
         Err(_) => return,
     };
+    // GHSA-fpvx-vmxc-wxxr: every value put in, so a run's errors are redacted of it.
+    let resolved = std::cell::RefCell::new(std::collections::BTreeMap::new());
     let replace = |s: &str| -> String {
         re.replace_all(s, |caps: &regex::Captures| match std::env::var(caps[1].trim()) {
-            Ok(v) => v,
+            Ok(v) => {
+                resolved.borrow_mut().insert(format!("${{ENV:{}}}", caps[1].trim()), v.clone());
+                v
+            }
             Err(_) => caps[0].to_string(),
         })
         .into_owned()
@@ -331,6 +339,7 @@ pub fn apply_env(doc: &mut PipelineDoc) {
             substitute_deep(props, &replace);
         }
     }
+    doc.resolved_secrets.extend(resolved.into_inner());
 }
 
 /// Resolve `${ENV:NAME}` placeholders in a single node's options in place, the
@@ -339,19 +348,27 @@ pub fn apply_env(doc: &mut PipelineDoc) {
 /// host or password stored as `${ENV:...}` reached the ATTACH verbatim, the
 /// connection failed, and autodetect fell back to a fake schema (issue #148).
 /// An unset NAME is left verbatim, exactly like the run-time pass.
-pub fn apply_env_to_value(value: &mut JsonValue) {
+///
+/// Returns each value put in, keyed by the placeholder it replaced, so an error
+/// can be redacted of it (GHSA-fpvx-vmxc-wxxr).
+pub fn apply_env_to_value(value: &mut JsonValue) -> std::collections::BTreeMap<String, String> {
     let re = match regex::Regex::new(r"\$\{ENV:([^}]+)\}") {
         Ok(re) => re,
-        Err(_) => return,
+        Err(_) => return Default::default(),
     };
+    let resolved = std::cell::RefCell::new(std::collections::BTreeMap::new());
     let replace = |s: &str| -> String {
         re.replace_all(s, |caps: &regex::Captures| match std::env::var(caps[1].trim()) {
-            Ok(v) => v,
+            Ok(v) => {
+                resolved.borrow_mut().insert(format!("${{ENV:{}}}", caps[1].trim()), v.clone());
+                v
+            }
             Err(_) => caps[0].to_string(),
         })
         .into_owned()
     };
     substitute_deep(value, &replace);
+    resolved.into_inner()
 }
 
 /// Resolve the portable workspace placeholders (`${workspace}` / `${projectroot}`),
@@ -1284,6 +1301,38 @@ mod tests {
             value_of(&d)
         );
         std::env::remove_var("DUCKLE_VAULT_COMMAND");
+    }
+
+    /// GHSA-fpvx-vmxc-wxxr: a value put in for `${ENV:...}` or `${VAULT:...}` is a secret
+    /// because of where it came from, as a secret context variable is. An error
+    /// that quotes it shows the placeholder it replaced instead, whatever
+    /// property it landed in, and `url` is not a secret-looking one.
+    #[test]
+    fn a_value_from_the_environment_or_a_vault_is_redacted_wherever_it_landed() {
+        let _g = VAULT_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut doc: PipelineDoc = serde_json::from_str(
+            r#"{"nodes":[{"id":"r","position":{"x":0,"y":0},"data":{"label":"R","componentId":"src.rest",
+               "properties":{"url":"https://api.example.com/v1?key=${ENV:DUCKLE_FPVX_PROBE}&sig=${VAULT:FPVXSIG}"}}}],
+               "edges":[]}"#,
+        )
+        .unwrap();
+        std::env::set_var("DUCKLE_FPVX_PROBE", "probe-from-env");
+        #[cfg(windows)]
+        std::env::set_var("DUCKLE_VAULT_COMMAND", "cmd /c echo {name}");
+        #[cfg(not(windows))]
+        std::env::set_var("DUCKLE_VAULT_COMMAND", "echo {name}");
+        apply_vault(&mut doc);
+        apply_env(&mut doc);
+        std::env::remove_var("DUCKLE_FPVX_PROBE");
+        std::env::remove_var("DUCKLE_VAULT_COMMAND");
+
+        let url = doc.nodes[0].data.properties.as_ref().unwrap()["url"].as_str().unwrap().to_string();
+        assert_eq!(url, "https://api.example.com/v1?key=probe-from-env&sig=FPVXSIG", "both resolve");
+        let secrets = crate::util::collect_secrets(&doc, None);
+        assert_eq!(
+            crate::util::redact_secret_values(&format!("HTTP transport to {url}: refused"), &secrets),
+            "HTTP transport to https://api.example.com/v1?key=${ENV:DUCKLE_FPVX_PROBE}&sig=${VAULT:FPVXSIG}: refused"
+        );
     }
     use super::{resolve_workspace, resolve_workspace_portable};
     use std::fs;
