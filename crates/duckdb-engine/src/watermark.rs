@@ -191,14 +191,39 @@ pub fn set_incremental(
     value: &str,
     value_type: Option<&str>,
 ) -> std::io::Result<()> {
+    let ty = value_type.map(str::trim).filter(|t| !t.is_empty()).unwrap_or("VARCHAR");
+    if !is_type_name(ty) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "the watermark's type is not a type name: give one such as BIGINT, DATE or TIMESTAMP",
+        ));
+    }
     guard_policy(workspace)?;
     guard_kind(workspace, pipeline, node_id, "incremental")?;
-    write_state(
-        workspace,
-        pipeline,
-        node_id,
-        &json!({ "value": value, "type": value_type.unwrap_or("VARCHAR") }),
-    )
+    write_state(workspace, pipeline, node_id, &json!({ "value": value, "type": ty }))
+}
+
+/// Whether `ty` is a DuckDB type name and nothing more: words, then at most
+/// one list of whole numbers, as in `TIMESTAMP WITH TIME ZONE` or
+/// `DECIMAL(18,3)`. A watermark's type is spliced into `CAST(... AS <type>)`
+/// by the run that filters on it, so anything else there is SQL that run
+/// would evaluate (GHSA-5c3q-5rj8-39vj).
+pub(crate) fn is_type_name(ty: &str) -> bool {
+    let (words, numbers) = match ty.split_once('(') {
+        Some((words, rest)) => match rest.strip_suffix(')') {
+            Some(numbers) => (words, Some(numbers)),
+            None => return false,
+        },
+        None => (ty, None),
+    };
+    let word = |w: &str| {
+        w.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    words.split_whitespace().next().is_some()
+        && words.split_whitespace().all(word)
+        && numbers.is_none_or(|n| n.split(',').all(|n| number(n.trim())))
 }
 
 /// Refuse a change the environment's policy does not permit.
@@ -715,6 +740,41 @@ mod shape_tests {
             body,
             "the refused write still modified the file"
         );
+    }
+
+    /// GHSA-5c3q-5rj8-39vj: the type is spliced into `CAST(... AS <type>)` by the next
+    /// run, so a hand-set one has to be a type name and nothing more. Every
+    /// type typeof() names still is, the ones with an underscore too.
+    #[test]
+    fn a_hand_set_type_that_is_not_a_type_name_is_refused_not_written() {
+        let d = ws();
+        let err = set_incremental(d.path(), "p", "inc", "5", Some("BIGINT) OR (true"))
+            .expect_err("a type carrying SQL must be refused");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(!state_path(d.path(), "p", "inc").exists(), "the refused type was written");
+
+        for ty in ["BIGINT", "DECIMAL(18,3)", "DECIMAL(18, 3)", "TIMESTAMP WITH TIME ZONE", "TIMESTAMP_NS"] {
+            set_incremental(d.path(), "p", "inc", "5", Some(ty)).unwrap_or_else(|e| panic!("{ty}: {e}"));
+        }
+        for blank in [None, Some(""), Some("  ")] {
+            set_incremental(d.path(), "p", "inc", "5", blank).unwrap();
+            let saved: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(state_path(d.path(), "p", "inc")).unwrap()).unwrap();
+            assert_eq!(saved["type"], "VARCHAR", "{blank:?}");
+        }
+    }
+
+    /// Each part of the shape, refused on its own: no words, a word that is
+    /// not one (here a comment would follow), an unclosed list, and a list
+    /// holding something other than whole numbers.
+    #[test]
+    fn a_type_name_is_words_then_whole_numbers() {
+        for ty in ["VARCHAR", "TIMESTAMP_NS", "TIMESTAMP WITH TIME ZONE", "DECIMAL(18,3)", "DECIMAL (18, 3)"] {
+            assert!(is_type_name(ty), "{ty}");
+        }
+        for ty in ["(18,3)", "INTEGER --(1)", "DECIMAL(18,3", "DECIMAL(18,x)", "DECIMAL()", "main.t", "INTEGER[]", "9INT"] {
+            assert!(!is_type_name(ty), "{ty}");
+        }
     }
 
     #[test]

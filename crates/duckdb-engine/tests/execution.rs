@@ -26411,6 +26411,44 @@ fn tumble_watermark_does_not_go_backwards() {
     assert_eq!(read_wm(), high, "a batch of older data dragged the watermark back");
 }
 
+/// GHSA-5c3q-5rj8-39vj: a saved watermark's type is spliced into the run's filter, so
+/// one written before the type was checked, or by hand on disk, must stop the
+/// run rather than run: here its SQL would widen the filter to every row. A
+/// type name still filters.
+#[test]
+fn a_saved_watermark_type_that_is_not_a_type_name_stops_the_run() {
+    let engine = engine_or_skip!();
+    let _env = env_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    std::env::set_var("DUCKLE_WORKSPACE", tmp.path());
+    let ws = tmp.path().to_path_buf();
+    let src = write_file(&ws, "in.csv", "id\n1\n2\n3\n4\n5\n");
+    let state = ws.join("state").join("typed").join("i.json");
+    std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+    let run = |ty: &str, name: &str| {
+        std::fs::write(&state, json!({ "value": "3", "type": ty }).to_string()).unwrap();
+        let out = out_path(&ws, name);
+        let pipeline = doc(
+            json!([
+                node("s", "src.csv", json!({ "path": src, "hasHeader": true })),
+                node("i", "xf.incremental", json!({ "column": "id" })),
+                node("k", "snk.csv", json!({ "path": out, "hasHeader": true })),
+            ]),
+            json!([main_edge("e1", "s", "i"), main_edge("e2", "i", "k")]),
+        );
+        (engine.execute_pipeline_named(&pipeline, "typed"), out)
+    };
+
+    let (r, out) = run("BIGINT) OR (true", "widened.csv");
+    assert_ne!(r.status, "ok", "the run used a type that is not a type name");
+    assert!(!Path::new(&out).exists(), "rows were written past the mark: {:?}", r.error);
+
+    let (r, out) = run("BIGINT", "typed.csv");
+    assert_eq!(r.status, "ok", "{:?}", r.error);
+    assert_eq!(count(&format!("read_csv_auto('{}')", out)), 2);
+    std::env::remove_var("DUCKLE_WORKSPACE");
+}
+
 /// #273: an operator can move a watermark while a run is in flight - through
 /// the backfill panel, the CLI, the API or MCP. The run's deferred flush lands
 /// afterwards, and without a check it silently undoes their change: the next

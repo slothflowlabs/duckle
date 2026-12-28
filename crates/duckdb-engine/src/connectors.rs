@@ -18342,20 +18342,25 @@ impl DuckdbEngine {
         // Build the WHERE filter from saved state, else the configured
         // initial value (typed by probing the column), else no filter.
         let predicate = if let Some((value, ty)) = &saved {
-            Some(format!(
-                "{} > CAST('{}' AS {})",
-                col_q,
-                value.replace('\'', "''"),
-                sanitize_sql_type(ty)
-            ))
+            let ty = cast_type(ty).ok_or_else(|| {
+                EngineError::Config(format!(
+                    "incremental node '{}': the saved watermark's type is not a type name, so it was \
+                     not used. Set the watermark again, or clear it",
+                    spec.node_id
+                ))
+            })?;
+            Some(format!("{} > CAST('{}' AS {})", col_q, value.replace('\'', "''"), ty))
         } else if let Some(initial) = &spec.initial {
             match self.probe_column_type(db, &up_q, &col_q) {
-                Some(ty) => Some(format!(
-                    "{} > CAST('{}' AS {})",
-                    col_q,
-                    initial.replace('\'', "''"),
-                    sanitize_sql_type(&ty)
-                )),
+                Some(ty) => {
+                    let ty = cast_type(&ty).ok_or_else(|| {
+                        EngineError::Config(format!(
+                            "incremental node '{}': column {} is of a type an initial value cannot be cast to",
+                            spec.node_id, spec.column
+                        ))
+                    })?;
+                    Some(format!("{} > CAST('{}' AS {})", col_q, initial.replace('\'', "''"), ty))
+                }
                 // No rows to probe a type from -> nothing to load anyway.
                 None => Some(format!("{} > '{}'", col_q, initial.replace('\'', "''"))),
             }
@@ -23036,20 +23041,17 @@ fn read_snapshot_state(path: &std::path::PathBuf) -> Option<u64> {
         .and_then(|x| x.as_u64().or_else(|| x.as_str().and_then(|s| s.parse::<u64>().ok())))
 }
 
-/// Keep a DuckDB type name safe to splice into a CAST. typeof() output is
-/// engine-controlled, but we still strip anything outside the characters a
-/// type name uses (e.g. `DECIMAL(18,3)`, `TIMESTAMP WITH TIME ZONE`).
-fn sanitize_sql_type(ty: &str) -> String {
-    let cleaned: String = ty
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '(' | ')' | ','))
-        .collect();
-    let cleaned = cleaned.trim().to_string();
-    if cleaned.is_empty() {
-        "VARCHAR".to_string()
-    } else {
-        cleaned
+/// A watermark type to splice into `CAST(... AS <type>)`, or None when it is
+/// not a type name. Refused rather than cleaned up: a saved type can be set by
+/// hand, and SQL with some characters stripped out is still SQL (GHSA-5c3q-5rj8-39vj).
+/// typeof() output is checked the same way rather than trusted. Blank reads as
+/// VARCHAR, as it always has.
+fn cast_type(ty: &str) -> Option<String> {
+    let ty = ty.trim();
+    if ty.is_empty() {
+        return Some("VARCHAR".to_string());
     }
+    crate::watermark::is_type_name(ty).then(|| ty.to_string())
 }
 
 /// Filesystem-safe single path segment (mirrors the run-log folder rule).
