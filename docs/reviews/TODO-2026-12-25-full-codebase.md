@@ -157,7 +157,7 @@
   - **Action**: Stream batches incrementally without `concat_batches`, and write Vortex output via a temp file + atomic rename.
   - **Verify**: Run `cargo test -p duckle-lance` and confirm streaming + atomic temp-file replacement.
 
-- [ ] **[ARCH-06]** `crates/duckdb-engine/src/connectors.rs:1798, 15343, 19367` — Warehouse sinks materialize entire tables into `Vec<JsonValue>`
+- [x] **[ARCH-06]** `crates/duckdb-engine/src/connectors.rs:1798, 15343, 19367` — Warehouse sinks materialize entire tables into `Vec<JsonValue>` *(added `DuckdbEngine::run_view_batches` bounded pagination helper; wire Snowflake/SQL Server/Databricks sinks with live warehouse tests)*
   - **Pillar**: Enterprise Architecture
   - **Issue**: Snowflake (`1798`), SQL Server (`15343`), and Databricks (`19367`) sinks execute `self.run_rows(Some(db), &select)?`, buffering the entire table in RAM as JSON objects before chunked writes.
   - **Action**: Stream rows in bounded batches (e.g., DuckDB Parquet export + chunked reader, or cursor pagination).
