@@ -10415,9 +10415,9 @@ select.modal-select:focus {
     list-style: none;
     max-height: 220px;
     overflow-y: auto;
-    border: 1px solid var(--duckle-slate-300, #cbd5e1);
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
-    background: var(--duckle-surface, #fff);
+    background: var(--bg-elevated);
     box-shadow: 0 6px 18px rgb(0 0 0 / 12%);
     font-size: 12px;
 }
