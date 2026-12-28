@@ -2506,6 +2506,12 @@ function icebergSections(sink: boolean): FormSection[] {
                     ],
                 },
                 { key: 'path', label: 'Table directory', kind: 'text', placeholder: '/data/lake/orders', visibleWhen: { key: 'catalog', equals: 'path' }, description: sink ? 'The directory the table is written to (data/ and metadata/).' : 'The table directory, holding metadata/.' },
+                ...(sink
+                    ? []
+                    : [{
+                        key: 'versionGuessing', label: 'Read the newest version when there is no version hint', kind: 'bool' as const, defaultValue: false, visibleWhen: { key: 'catalog', equals: 'path' },
+                        description: 'For a table with no metadata/version-hint.text, read the newest metadata file there. DuckDB calls this unsafe: a write still being committed can leave that file. To read one version with nothing guessed, give its metadata file (a .metadata.json under metadata/) as the Table directory instead.',
+                    }]),
                 { key: 'catalogUri', label: 'Catalog URI', kind: 'text', placeholder: 'https://catalog.example.com/api/catalog', visibleWhen: rest, description: 'The REST catalog endpoint.' },
                 { key: 'warehouse', label: 'Warehouse', kind: 'text', placeholder: 'warehouse', visibleWhen: rest, description: 'The warehouse the catalog serves, as it names it.' },
                 { key: 'namespace', label: 'Namespace', kind: 'text', placeholder: 'sales', visibleWhen: rest, description: sink ? 'Created when it does not exist.' : undefined },

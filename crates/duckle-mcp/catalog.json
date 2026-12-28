@@ -4532,6 +4532,17 @@
                 "description": "The table directory, holding metadata/."
               },
               {
+                "key": "versionGuessing",
+                "label": "Read the newest version when there is no version hint",
+                "kind": "bool",
+                "defaultValue": false,
+                "visibleWhen": {
+                  "key": "catalog",
+                  "equals": "path"
+                },
+                "description": "For a table with no metadata/version-hint.text, read the newest metadata file there. DuckDB calls this unsafe: a write still being committed can leave that file. To read one version with nothing guessed, give its metadata file (a .metadata.json under metadata/) as the Table directory instead."
+              },
+              {
                 "key": "catalogUri",
                 "label": "Catalog URI",
                 "kind": "text",

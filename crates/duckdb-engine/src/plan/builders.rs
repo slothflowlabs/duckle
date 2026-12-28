@@ -6188,6 +6188,12 @@ pub(crate) fn attach_prelude(component_id: &str, props: &JsonValue) -> String {
             let alias = if component_id == "src.iceberg" { "duckle_src" } else { "duckle_dst" };
             return iceberg_rest_attach(props, alias);
         }
+        // #432: a table with no version-hint.text is refused unless DuckDB may
+        // take the newest metadata file itself. It calls that unsafe, since a
+        // write still committing can leave that file, so only when asked.
+        "src.iceberg" if props.get("versionGuessing").and_then(JsonValue::as_bool).unwrap_or(false) => {
+            return "LOAD iceberg; SET unsafe_enable_version_guessing = true; ".into();
+        }
         "src.iceberg" | "snk.iceberg" => return "LOAD iceberg; ".into(),
         "src.delta" => return "LOAD delta; ".into(),
         // Vector Similarity Search uses the vss extension's array_*

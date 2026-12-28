@@ -6514,6 +6514,58 @@ fn iceberg_sink_writes_then_source_reads() {
     assert_eq!(count(&format!("read_csv_auto('{}')", out)), 3);
 }
 
+/// #432: a table with no metadata/version-hint.text is refused by
+/// iceberg_scan unless version guessing is on, and the node could not turn it
+/// on. It can now; left off, the read is still refused.
+#[test]
+fn an_iceberg_table_with_no_version_hint_reads_when_guessing_is_on() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let csv = write_file(tmp.path(), "in.csv", "id,name\n1,alice\n2,bob\n3,carol\n");
+    let table_dir = out_path(tmp.path(), "ice_table");
+    let w = engine.execute_pipeline(&doc(
+        json!([
+            node("s", "src.csv", json!({ "path": csv, "hasHeader": true })),
+            node("w", "snk.iceberg", json!({ "path": table_dir })),
+        ]),
+        json!([main_edge("e", "s", "w")]),
+    ));
+    assert_eq!(w.status, "ok", "iceberg write failed: {:?}", w.error);
+    std::fs::remove_file(Path::new(&table_dir).join("metadata").join("version-hint.text"))
+        .expect("the writer leaves a version hint to remove");
+
+    let read = |props: serde_json::Value, name: &str| {
+        let out = out_path(tmp.path(), name);
+        let r = engine.execute_pipeline(&doc(
+            json!([
+                node("r", "src.iceberg", props),
+                node("k", "snk.csv", json!({ "path": out, "hasHeader": true })),
+            ]),
+            json!([main_edge("e", "r", "k")]),
+        ));
+        (r, out)
+    };
+    let (off, _) = read(json!({ "path": table_dir }), "off.csv");
+    assert_ne!(off.status, "ok", "read with no hint and guessing off");
+    assert!(format!("{:?}", off.error).contains("version-hint"), "{:?}", off.error);
+
+    let (on, out) = read(json!({ "path": table_dir, "versionGuessing": true }), "on.csv");
+    assert_eq!(on.status, "ok", "read with guessing on failed: {:?}", on.error);
+    assert_eq!(count(&format!("read_csv_auto('{}')", out)), 3);
+
+    // The safe alternative the field's help names: a metadata file given as
+    // the path is that version, with nothing guessed.
+    let newest = std::fs::read_dir(Path::new(&table_dir).join("metadata"))
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.to_string_lossy().ends_with(".metadata.json"))
+        .max()
+        .expect("a metadata file");
+    let (named, out) = read(json!({ "path": newest.to_string_lossy() }), "named.csv");
+    assert_eq!(named.status, "ok", "read of a named metadata file failed: {:?}", named.error);
+    assert_eq!(count(&format!("read_csv_auto('{}')", out)), 3);
+}
+
 #[test]
 fn ducklake_sink_then_source_roundtrip() {
     let engine = engine_or_skip!();
