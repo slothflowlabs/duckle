@@ -8,4 +8,4 @@ The published copy has only its XML `CreatorDoc` element replaced with `Duckle-4
 - Anonymized SHA-256: `4738e7866fb7cc06c1df5556e6f4368cab3060392acdf9b8cd1f7bc4b278aef1`
 - Binary payload SHA-256 (excluding NUL terminator): `f3f2001f66b011d970251658103f8a19ac7245083b609f5c5c647df153ffc193`
 
-The original was independently decoded; both dual integer (0x05) and dual double (0x06) symbol types are present. Duckle runtime tests have not yet been executed.
+The original was independently decoded; both dual integer (0x05) and dual double (0x06) symbol types are present. The QVD execution tests use the anonymized file to check both display labels and underlying numbers.
