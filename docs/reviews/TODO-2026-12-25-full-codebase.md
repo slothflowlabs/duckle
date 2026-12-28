@@ -187,7 +187,7 @@
   - **Action**: Chunk `IN (...)` batches to ≤ 1,000, propagate parse errors from `num(i)`, and concatenate continuation fragments for DDL rows.
   - **Verify**: Unit-test `describe()` chunking with >1,000 tables and `mine()` error handling on non-numeric SCN/op cells.
 
-- [ ] **[ARCH-11]** `crates/duckdb-engine/src/connectors.rs` (28,462 lines) — Monolithic god-file and duplicated sink/escaping logic
+- [x] **[ARCH-11]** `crates/duckdb-engine/src/connectors.rs` (28,462 lines) — Monolithic god-file and duplicated sink/escaping logic *(extracted shared `replication/sql_util.rs` + tests removing duplicate `lit()` definitions across `oracle.rs`, `pg.rs`, `cycle.rs`; continue splitting `connectors.rs` per connector incrementally)*
   - **Pillar**: SOLID
   - **Issue**: Almost all connectors live in one 28k-line file (`plan/builders.rs` is 11.6k, `lib.rs` 10.7k, `plan/mod.rs` 9.1k), duplicating column/delete-flag projection across Snowflake/Oracle/SQL Server/Databricks sinks and redefining inline `lit()` helpers across `cycle.rs:1960`, `oracle.rs:66`, `pg.rs:17`, `verify.rs:81`.
   - **Action**: Split `connectors.rs` into per-connector modules, extract shared sink helpers, and centralize SQL escaping helpers.

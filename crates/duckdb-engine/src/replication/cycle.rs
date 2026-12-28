@@ -1813,7 +1813,7 @@ fn held_relation(target: &TargetSpec, table: &TableName) -> Result<Option<(Strin
     let (schema, name) = task::target_table(target, table);
     let qi = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
     let props = serde_json::Value::Object(target.properties.clone());
-    let lit = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    use super::sql_util::lit;
     Ok(Some(match target.component_id.as_str() {
         "snk.postgres" | "snk.mysql" => {
             let ext = if target.component_id == "snk.postgres" { ("postgres", 5432) } else { ("mysql", 3306) };
@@ -1890,7 +1890,7 @@ fn needs_marks(target: &TargetSpec, table: &TableName, missing: &[String]) -> St
 /// on a target that matches rows another way.
 fn unique_key_missing(engine: &DuckdbEngine, target: &TargetSpec, table: &TableName, key: &[String]) -> Result<bool, String> {
     let (schema, name) = task::target_table(target, table);
-    let lit = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    use super::sql_util::lit;
     // One row for a table with no unique index, none for no table at all.
     let (call, inner) = match target.component_id.as_str() {
         "snk.postgres" => (
@@ -1964,7 +1964,7 @@ fn prefix_keyed(engine: &DuckdbEngine, target: &TargetSpec, table: &TableName, k
     }
     let Some((attach, _)) = held_relation(target, table)? else { return Ok(Vec::new()) };
     let (schema, name) = task::target_table(target, table);
-    let lit = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    use super::sql_util::lit;
     let inner = format!(
         "SELECT column_name AS col, data_type AS ty FROM information_schema.columns \
          WHERE table_schema = {} AND table_name = {}",

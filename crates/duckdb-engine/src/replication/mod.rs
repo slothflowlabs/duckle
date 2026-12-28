@@ -26,6 +26,7 @@ pub mod cycle;
 mod mysql;
 mod oracle;
 mod pg;
+mod sql_util;
 mod sqlserver;
 pub mod state;
 pub mod status;

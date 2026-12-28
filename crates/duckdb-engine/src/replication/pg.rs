@@ -14,9 +14,7 @@ use std::collections::{BTreeMap, HashMap};
 pub(crate) const META: &[&str] =
     &["_duckle_batch", "_duckle_seq", "_duckle_op", "_duckle_lsn", "_duckle_xid", "_duckle_commit_ts"];
 
-fn lit(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
-}
+use super::sql_util::lit;
 
 fn ident(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
