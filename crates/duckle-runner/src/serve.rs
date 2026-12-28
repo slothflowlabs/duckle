@@ -6743,18 +6743,19 @@ mod tests {
     }
 
     fn local_state_ticking(ws: &std::path::Path, tick: std::time::Duration) -> std::sync::Arc<State> {
-        local_state_with(ws, tick, std::path::PathBuf::from("duckdb"))
+        local_state_with(ws, tick, std::path::PathBuf::from("duckdb"), "127.0.0.1")
     }
 
     /// A local console that runs pipelines with a real DuckDB.
     fn local_state_using(ws: &std::path::Path, duckdb: std::path::PathBuf) -> std::sync::Arc<State> {
-        local_state_with(ws, std::time::Duration::from_secs(15), duckdb)
+        local_state_with(ws, std::time::Duration::from_secs(15), duckdb, "127.0.0.1")
     }
 
     fn local_state_with(
         ws: &std::path::Path,
         tick: std::time::Duration,
         duckdb: std::path::PathBuf,
+        host: &str,
     ) -> std::sync::Arc<State> {
         std::sync::Arc::new(State {
             workspace: ws.to_path_buf(),
@@ -6764,8 +6765,8 @@ mod tests {
             )),
             running: Mutex::new(std::collections::HashSet::new()),
             runs: Mutex::new(std::collections::HashMap::new()),
-            console: console_auth::Console::configure(ws, "127.0.0.1", None).unwrap(),
-            host: "127.0.0.1".into(),
+            console: console_auth::Console::configure(ws, host, None).unwrap(),
+            host: host.into(),
             tick_interval: tick,
             oidc: None,
             oidc_endpoints: Mutex::new(None),
@@ -6837,6 +6838,30 @@ mod tests {
             403,
             "a loopback GET with a loopback Host is the ordinary local case",
         );
+    }
+
+    /// GHSA-9mw9-6w26-9rhq: `--host [::1]` binds loopback, written the way a URL writes
+    /// it. The console counted it as loopback and gave every caller local
+    /// Admin; the rebinding guard did not, so it never checked the Host, and a
+    /// page served under an attacker's name read the console. A same-origin
+    /// GET from such a page carries no Origin, so the Host is all there is.
+    #[test]
+    fn a_bracketed_loopback_bind_still_refuses_a_rebound_get() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = local_state_with(
+            tmp.path(),
+            std::time::Duration::from_secs(15),
+            std::path::PathBuf::from("duckdb"),
+            "[::1]",
+        );
+        for path in ["/api/audit", "/api/admin/users", "/api/pipelines", "/api/runs"] {
+            let mut rebound_get = rebound("GET", path);
+            rebound_get.origin = None;
+            assert_eq!(route_console(&rebound_get, &state).code(), 403, "{path} answered a rebound GET on [::1]");
+        }
+        let mut own = request("GET", "/api/runs", None);
+        own.host = Some("[::1]:8080".into());
+        assert_ne!(route_console(&own, &state).code(), 403, "the console's own GET on [::1]");
     }
 
     /// And the health check, which orchestrators call without a credential and

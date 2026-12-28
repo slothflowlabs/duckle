@@ -21,8 +21,11 @@ pub(crate) fn header_authority(s: &str) -> &str {
     no_scheme.split('/').next().unwrap_or(no_scheme)
 }
 
+/// Whether a host names this machine. `[::1]` is `::1` as a URL writes it,
+/// and `--host [::1]` binds it. The console's mode and the rebinding guard
+/// both ask here: when each kept a list, only one of them had `[::1]`.
 pub(crate) fn is_loopback_host(h: &str) -> bool {
-    matches!(h, "127.0.0.1" | "localhost" | "::1")
+    matches!(h, "127.0.0.1" | "localhost" | "::1" | "[::1]")
 }
 
 pub(crate) fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {

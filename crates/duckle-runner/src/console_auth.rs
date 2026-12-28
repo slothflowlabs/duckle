@@ -240,7 +240,7 @@ impl Console {
             accounts.push(e.clone());
         }
         let _ = unconfigured_before_token;
-        let loopback = is_loopback(host);
+        let loopback = crate::serve_http::is_loopback_host(host);
         let unconfigured = accounts.is_empty() && !has_machine_credential;
         let mode = match (unconfigured, loopback) {
             (false, _) => Mode::Claimed,
@@ -574,10 +574,6 @@ pub fn cookie_value(header: &str, name: &str) -> Option<String> {
         let (k, v) = pair.split_once('=')?;
         (k.trim() == name).then(|| v.trim().to_string())
     })
-}
-
-fn is_loopback(host: &str) -> bool {
-    matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]")
 }
 
 fn hash_token(token: &str) -> Result<String, String> {
