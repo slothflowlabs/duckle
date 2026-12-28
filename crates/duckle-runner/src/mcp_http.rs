@@ -475,13 +475,18 @@ fn check(tool: &str, spec: &Spec, args: &Value, role: Role, mount: &Mount) -> Re
     if let Some((key, _)) = spec.args.iter().find(|(_, kind)| *kind == Arg::Pipelines) {
         out.insert((*key).into(), Value::from(ws.join("pipelines").to_string_lossy().into_owned()));
     }
-    let runs = match tool {
-        "run_pipeline" | "run_tests" => true,
-        "backfill" => matches!(given.get("action").and_then(Value::as_str), Some("create" | "retry")),
-        _ => false,
-    };
-    let pool = runs.then(|| pool.unwrap_or_default());
+    let pool = runs(tool, args).then(|| pool.unwrap_or_default());
     Ok(Checked { args: Value::Object(out), pool, need })
+}
+
+/// Whether a call runs a pipeline: it waits for its pool's permit, and takes
+/// as long as the run does.
+fn runs(tool: &str, args: &Value) -> bool {
+    match tool {
+        "run_pipeline" | "run_tests" => true,
+        "backfill" => matches!(args.get("action").and_then(Value::as_str), Some("create" | "retry")),
+        _ => false,
+    }
 }
 
 fn text<'v>(key: &str, value: &'v Value) -> Result<&'v str, String> {
@@ -593,18 +598,13 @@ fn child(mount: &Mount, rpc: &Value) -> Result<Value, String> {
             .map_err(|e| format!("writing to duckle-mcp: {e}"))?;
     }
     const MAX_MCP_STDOUT: u64 = 16 * 1024 * 1024;
-    const MCP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
-    let mut stdout = proc.stdout.take().ok_or("duckle-mcp stdout unavailable")?;
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut stdout, MAX_MCP_STDOUT), &mut buf);
-        buf
-    });
-    let deadline = std::time::Instant::now() + MCP_TIMEOUT;
+    let stdout = proc.stdout.take().ok_or("duckle-mcp stdout unavailable")?;
+    let reader = std::thread::spawn(move || read_capped(stdout, MAX_MCP_STDOUT));
+    let deadline = deadline(rpc).map(|d| std::time::Instant::now() + d);
     loop {
         match proc.try_wait() {
             Ok(Some(_)) => break,
-            Ok(None) if std::time::Instant::now() < deadline => {
+            Ok(None) if deadline.is_none_or(|d| std::time::Instant::now() < d) => {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
             Ok(None) => {
@@ -615,9 +615,30 @@ fn child(mount: &Mount, rpc: &Value) -> Result<Value, String> {
             Err(e) => return Err(format!("waiting for duckle-mcp: {e}")),
         }
     }
-    let out_bytes = reader.join().map_err(|_| "reading duckle-mcp stdout failed".to_string())?;
+    let (out_bytes, over) = reader.join().map_err(|_| "reading duckle-mcp stdout failed".to_string())?;
+    if over {
+        return Err(format!("duckle-mcp's answer is over {} MiB", MAX_MCP_STDOUT >> 20));
+    }
     let line = out_bytes.split(|b| *b == b'\n').next().unwrap_or_default();
     serde_json::from_slice(line).map_err(|e| format!("reading duckle-mcp's answer: {e}"))
+}
+
+const MCP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How long duckle-mcp may take to answer this message: a run as long as it
+/// takes, anything else a minute.
+fn deadline(rpc: &Value) -> Option<std::time::Duration> {
+    let params = &rpc["params"];
+    let run = rpc["method"] == "tools/call" && runs(params["name"].as_str().unwrap_or_default(), &params["arguments"]);
+    (!run).then_some(MCP_TIMEOUT)
+}
+
+/// duckle-mcp's answer up to `cap` bytes, and whether it said more.
+fn read_capped(mut from: impl std::io::Read, cap: u64) -> (Vec<u8>, bool) {
+    let mut buf = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut from, cap), &mut buf);
+    let more = std::io::copy(&mut from, &mut std::io::sink()).unwrap_or(0);
+    (buf, more > 0)
 }
 
 fn rpc_error(id: Value, code: i64, message: &str) -> Value {
@@ -997,5 +1018,39 @@ mod tests {
         assert_eq!(r.status, "400 Bad Request");
         let r = answer("GET", b"", &who(Role::Viewer), &console, &none);
         assert_eq!((r.status.as_str(), r.headers.as_slice()), ("405 Method Not Allowed", ["Allow: POST".to_string()].as_slice()));
+    }
+
+    /// A run takes as long as its pipeline does, so a call that runs one waits
+    /// for duckle-mcp without a deadline. Anything else still has one.
+    #[test]
+    fn only_a_call_that_runs_a_pipeline_waits_without_a_deadline() {
+        let runs = [
+            call("run_pipeline", json!({ "path": "pipelines/orders.json" })),
+            call("run_tests", json!({ "path": "pipelines/orders.json" })),
+            call("backfill", json!({ "action": "create" })),
+            call("backfill", json!({ "action": "retry" })),
+        ];
+        for rpc in &runs {
+            assert_eq!(deadline(rpc), None, "{rpc}");
+        }
+        let rest = [
+            call("read_pipeline", json!({ "path": "pipelines/orders.json" })),
+            call("backfill", json!({ "action": "list" })),
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+        ];
+        for rpc in &rest {
+            assert_eq!(deadline(rpc), Some(MCP_TIMEOUT), "{rpc}");
+        }
+    }
+
+    /// Past the cap the rest is read and thrown away: a child left writing to a
+    /// full pipe never exits, and a run has no deadline to end it.
+    #[test]
+    fn an_answer_past_the_cap_is_drained_and_refused() {
+        let mut long = std::io::Cursor::new(vec![b'x'; 100]);
+        let (kept, over) = read_capped(&mut long, 10);
+        assert_eq!((kept.len(), over, long.position()), (10, true, 100));
+        let (kept, over) = read_capped(std::io::Cursor::new(vec![b'x'; 10]), 10);
+        assert_eq!((kept.len(), over), (10, false));
     }
 }
