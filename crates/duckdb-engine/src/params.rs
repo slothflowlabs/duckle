@@ -187,6 +187,18 @@ impl Resolved {
     }
 }
 
+/// What a reader is shown in place of a secret's value.
+pub const MASKED: &str = "***";
+
+/// The parameters a contract declares secret.
+pub fn secret_names(schema: &Schema) -> BTreeSet<String> {
+    schema
+        .iter()
+        .filter(|(_, spec)| spec.kind == ParamType::Secret)
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
 fn parse_bool(v: &str) -> Option<bool> {
     match v.trim().to_ascii_lowercase().as_str() {
         "true" | "1" | "yes" | "on" => Some(true),

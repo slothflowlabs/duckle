@@ -2949,7 +2949,10 @@ fn dispatch_console(req: &Request, state: &Arc<State>, who: console_auth::Identi
             }
         }
         ("GET", "/api/schedules") => match load_schedules(state) {
-            Ok(v) => respond_json(&v),
+            Ok(mut v) => {
+                mask_schedule_secrets(&state.workspace, &mut v);
+                respond_json(&v)
+            }
             Err(e) => respond_err("500 Internal Server Error", &e),
         },
         ("POST", "/api/schedules") => {
@@ -2960,7 +2963,12 @@ fn dispatch_console(req: &Request, state: &Arc<State>, who: console_auth::Identi
             }
         }
         ("GET", "/api/plans") => match duckle_duckdb_engine::plans::load(&state.workspace) {
-            Ok(plans) => respond_json(&json!({ "plans": plans })),
+            Ok(mut plans) => {
+                for plan in &mut plans {
+                    duckle_duckdb_engine::plans::mask_secrets(&state.workspace, plan);
+                }
+                respond_json(&json!({ "plans": plans }))
+            }
             Err(e) => respond_err("500 Internal Server Error", &e),
         },
         ("POST", "/api/plans") => {
@@ -3470,7 +3478,8 @@ fn last_run(workspace: &Path, id: &str) -> Option<RunRecord> {
 fn api_pipelines(state: &State) -> Value {
     // A broken store must not take the pipeline list down with it; the
     // Schedules view reports the reason on its own.
-    let scheds = load_schedules(state).unwrap_or_else(|_| json!({}));
+    let mut scheds = load_schedules(state).unwrap_or_else(|_| json!({}));
+    mask_schedule_secrets(&state.workspace, &mut scheds);
     let names = repo_names(&state.workspace);
     let items: Vec<Value> = discover_pipelines(&state.workspace)
         .into_iter()
@@ -3896,6 +3905,31 @@ fn legacy_schedules_path(workspace: &Path) -> PathBuf {
     workspace.join("panel-schedules.json")
 }
 
+/// GHSA-794c-v37x-xxxx: the schedules as a response shows them. [`load_schedules`] is
+/// what the scheduler reads too, so it keeps the values. Here a value bound to
+/// a parameter its pipeline declares secret reads as `***`, as a run's record
+/// has it, and a schedule whose pipeline cannot be read has every value
+/// hidden, since nothing says which are safe to show.
+fn mask_schedule_secrets(workspace: &Path, schedules: &mut Value) {
+    use duckle_duckdb_engine::params;
+    let declared: HashMap<String, std::collections::BTreeSet<String>> = discover_pipelines(workspace)
+        .into_iter()
+        .filter_map(|(_, id, doc)| {
+            let schema: params::Schema =
+                serde_json::from_value(doc.get("parameters").cloned().unwrap_or_else(|| json!({}))).ok()?;
+            Some((id, params::secret_names(&schema)))
+        })
+        .collect();
+    for (pipeline, schedule) in schedules.as_object_mut().into_iter().flatten() {
+        let secrets = declared.get(pipeline);
+        for (name, value) in schedule.get_mut("params").and_then(Value::as_object_mut).into_iter().flatten() {
+            if secrets.is_none_or(|s| s.contains(name)) {
+                *value = json!(params::MASKED);
+            }
+        }
+    }
+}
+
 /// The console's view of the shared store, one entry per pipeline id:
 /// `{ "enabled": bool, "intervalSeconds": n, "intervalMinutes": n, "cron": "<expr>" }`.
 /// A non-empty `cron` takes precedence over the interval (#132).
@@ -4211,6 +4245,30 @@ fn save_schedule_at(workspace: &Path, body: &Value) -> Result<Value, String> {
         duckle_duckdb_engine::schedules::ScheduleKind::Interval { seconds }
     };
     let pipeline_id = id.to_string();
+    // GHSA-794c-v37x-xxxx: a read shows a secret as ***, so a save that sends back what it
+    // read means the value already stored. One with nothing stored behind it is
+    // refused rather than saved as a value of three stars.
+    let masked = duckle_duckdb_engine::params::MASKED;
+    let params = match params {
+        Some(mut values) if values.values().any(|v| v == masked) => {
+            let stored = duckle_duckdb_engine::schedules::load(workspace)?
+                .into_iter()
+                .find(|s| {
+                    s.pipeline_id == pipeline_id
+                        && !matches!(s.kind, duckle_duckdb_engine::schedules::ScheduleKind::FileWatch { .. })
+                })
+                .and_then(|s| s.params)
+                .unwrap_or_default();
+            for (name, value) in values.iter_mut().filter(|(_, v)| *v == masked) {
+                *value = stored
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("{name} is {masked} and the schedule holds no value for it: type it again"))?;
+            }
+            Some(values)
+        }
+        other => other,
+    };
     // A plan's pipelines each have their own contract, so a plan schedule cannot
     // carry one set of values for them yet. Checked against the plan the schedule
     // will have after this save, not only the one this request names.
@@ -6287,6 +6345,67 @@ mod tests {
         super::fire_schedule(&state, "regional", &cfg, &pipes, super::RunGuard::Take);
         assert!(ws.join("out").join("us.csv").exists(), "the bound value did not reach the run");
         assert!(!ws.join("out").join("eu.csv").exists(), "the run fell back to the default");
+    }
+
+    /// GHSA-794c-v37x-xxxx: a value bound to a parameter its pipeline declares secret
+    /// came back as stored from the schedule, pipeline and plan reads, to any
+    /// signed-in role, while a run's record showed it as ***. The reads show
+    /// *** now too, the scheduler still gets the value, and a save that sends
+    /// back what it read keeps the value rather than storing three stars.
+    #[test]
+    fn a_secret_parameter_reads_as_masked_and_survives_a_save_back() {
+        use duckle_duckdb_engine::plans;
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = super::plain_workspace(tmp.path());
+        std::fs::create_dir_all(ws.join("pipelines")).unwrap();
+        std::fs::write(
+            ws.join("pipelines").join("feed.json"),
+            r#"{"parameters":{"api_token":{"type":"secret"},"region":{"type":"string"}},"nodes":[],"edges":[]}"#,
+        )
+        .unwrap();
+        let bound = serde_json::json!({ "api_token": "tok-bound-123", "region": "eu" });
+        save_schedule_at(&ws, &serde_json::json!({ "id": "feed", "intervalMinutes": 60, "params": bound })).expect("saves");
+        let plan: plans::Plan = serde_json::from_value(serde_json::json!({
+            "id": "nightly",
+            "steps": [{ "pipelines": ["pipelines/feed.json"], "params": { "pipelines/feed.json": bound } }]
+        }))
+        .unwrap();
+        plans::update(&ws, |list| list.push(plan)).unwrap();
+
+        let viewer = crate::auth_store::AuthStore::open(&ws)
+            .unwrap()
+            .create_api_key("viewer", console_auth::Role::Viewer, None)
+            .unwrap();
+        let state = std::sync::Arc::new(State {
+            console: console_auth::Console::configure(&ws, "0.0.0.0", Some("s3cret")).unwrap(),
+            host: "0.0.0.0".into(),
+            ..std::sync::Arc::try_unwrap(local_state(&ws)).ok().unwrap()
+        });
+        let read = |path: &str| {
+            let reply = route_console(&request("GET", path, Some(&format!("Bearer {viewer}"))), &state);
+            assert_eq!(reply.code(), 200, "{path}");
+            String::from_utf8(reply.body).unwrap()
+        };
+        for path in ["/api/schedules", "/api/pipelines", "/api/plans"] {
+            let body = read(path);
+            assert!(!body.contains("tok-bound-123"), "{path} gave a viewer the secret: {body}");
+            assert!(body.contains(r#""api_token":"***""#) && body.contains(r#""region":"eu""#), "{path}: {body}");
+        }
+        let projection = load_schedules(&state).unwrap();
+        assert_eq!(projection["feed"]["params"]["api_token"], "tok-bound-123", "the scheduler lost the value");
+
+        save_schedule_at(&ws, &serde_json::json!({ "id": "feed", "intervalMinutes": 60, "params": { "api_token": "***", "region": "us" } }))
+            .expect("a save of what was read");
+        let projection = load_schedules(&state).unwrap();
+        assert_eq!(projection["feed"]["params"], serde_json::json!({ "api_token": "tok-bound-123", "region": "us" }));
+        let err = save_schedule_at(&ws, &serde_json::json!({ "id": "other", "intervalMinutes": 60, "params": { "api_token": "***" } }))
+            .expect_err("*** with no value behind it");
+        assert!(err.contains("api_token"), "{err}");
+
+        let body: serde_json::Value = serde_json::from_str(&read("/api/plans")).unwrap();
+        let mut as_read: plans::Plan = serde_json::from_value(body["plans"][0].clone()).unwrap();
+        plans::prepare_for_save(&ws, &mut as_read).expect("a plan saved as it was read");
+        assert_eq!(as_read.steps[0].params.as_ref().unwrap()["pipelines/feed.json"]["api_token"], "tok-bound-123");
     }
 
     /// #317: a scheduled plan gives each pipeline the values its step binds.

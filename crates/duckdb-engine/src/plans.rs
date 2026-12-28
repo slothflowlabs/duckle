@@ -226,9 +226,68 @@ pub fn prepare_for_save(workspace: &Path, plan: &mut Plan) -> Result<(), String>
         return Err(problems.join("; "));
     }
     keep_unmentioned_values(workspace, plan)?;
+    keep_masked_values(workspace, plan)?;
     let problems = contract_problems(workspace, plan);
     if !problems.is_empty() {
         return Err(problems.join("; "));
+    }
+    Ok(())
+}
+
+/// GHSA-794c-v37x-xxxx: a plan as a reader is shown it. A value bound to a parameter its
+/// pipeline declares secret reads as `***`, as a run's record has it. A step
+/// pipeline whose contract cannot be read has every value hidden, since
+/// nothing says which are safe to show.
+pub fn mask_secrets(workspace: &Path, plan: &mut Plan) {
+    for step in &mut plan.steps {
+        for (named, values) in step.params.iter_mut().flatten() {
+            let secrets = declared_secrets(workspace, named);
+            for (name, value) in values.iter_mut() {
+                if secrets.as_ref().is_none_or(|s| s.contains(name)) {
+                    *value = crate::params::MASKED.to_string();
+                }
+            }
+        }
+    }
+}
+
+/// What a step pipeline's contract declares secret, or None when it cannot be
+/// read.
+fn declared_secrets(workspace: &Path, named: &str) -> Option<std::collections::BTreeSet<String>> {
+    let text = std::fs::read_to_string(workspace.join(step_pipeline_path(workspace, named))).ok()?;
+    let doc = serde_json::from_str::<crate::PipelineDoc>(crate::format::strip_bom(&text)).ok()?;
+    Some(crate::params::secret_names(&doc.parameters))
+}
+
+/// A `***` a reader was shown is the value stored, so a plan saved back as it
+/// was read keeps it. One with nothing stored behind it is refused rather than
+/// saved as a value of three stars.
+fn keep_masked_values(workspace: &Path, plan: &mut Plan) -> Result<(), String> {
+    let masked = |v: &str| v == crate::params::MASKED;
+    let bound = || plan.steps.iter().flat_map(|s| s.params.iter().flatten());
+    if !bound().any(|(_, values)| values.values().any(|v| masked(v))) {
+        return Ok(());
+    }
+    let stored = load(workspace)?.into_iter().find(|p| p.id == plan.id);
+    let mut by_pipeline: BTreeMap<&str, &BTreeMap<String, String>> = BTreeMap::new();
+    for (named, values) in stored.iter().flat_map(|p| &p.steps).flat_map(|s| s.params.iter().flatten()) {
+        by_pipeline.entry(step_pipeline_id(named)).or_insert(values);
+    }
+    for step in &mut plan.steps {
+        for (named, values) in step.params.iter_mut().flatten() {
+            for (name, value) in values.iter_mut().filter(|(_, v)| masked(v)) {
+                *value = by_pipeline
+                    .get(step_pipeline_id(named))
+                    .and_then(|stored| stored.get(name))
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!(
+                            "{named}: {name} is {} and the plan holds no value for it: type it again",
+                            crate::params::MASKED
+                        )
+                    })?;
+            }
+        }
     }
     Ok(())
 }
