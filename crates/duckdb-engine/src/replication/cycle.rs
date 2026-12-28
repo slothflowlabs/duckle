@@ -1180,7 +1180,7 @@ impl Replicator {
             for b in &ready {
                 self.add_new_columns(target, &b.table, &b.columns, &mut st).map_err(&explain)?;
             }
-            for b in ready.iter().filter(|b| b.truncated && task::reads_back(&target.component_id)) {
+            for b in ready.iter().filter(|b| b.truncated && target.mode == Mode::Mirror && task::reads_back(&target.component_id)) {
                 let how = if target.soft_delete { "marking" } else { "removing" };
                 self.remove_held(target, &b.table, &b.key, &apply::truncated_at(b))
                     .map_err(|e| explain(format!("{how} the rows of {} the source truncated: {e}", b.table)))?;

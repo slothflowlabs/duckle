@@ -1442,6 +1442,49 @@ fn a_change_stored_before_a_reload_stays_in_the_history_when_the_source_fails() 
     }
 }
 
+/// A TRUNCATE at the source is a change a history target keeps, after every
+/// change it holds: nothing it holds is removed.
+#[test]
+fn a_truncate_is_kept_as_a_change_on_a_history_target() {
+    let l = live_or_skip!();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    l.reset("rp-htrunc", &["public.rp_htrunc"]);
+    l.exec(&[
+        "CREATE SCHEMA rp_replica",
+        "CREATE TABLE public.rp_htrunc(id int PRIMARY KEY, note text)",
+        "INSERT INTO public.rp_htrunc VALUES (1, 'a')",
+    ]);
+    let ws = tempfile::tempdir().unwrap();
+    let duck = ws.path().join("htrunc.duckdb").to_string_lossy().replace('\\', "/");
+    let targets = json!([
+        { "name": "pg", "componentId": "snk.postgres", "schema": "rp_replica", "mode": "history", "properties": l.props.clone() },
+        { "name": "duck", "componentId": "snk.duckdb", "mode": "history", "properties": { "database": duck } }
+    ]);
+    l.task(ws.path(), json!({ "name": "rp-htrunc", "source": { "tables": ["public.rp_htrunc"] }, "targets": targets }));
+    let mut r = l.replicator(ws.path(), "rp-htrunc");
+    settle(&mut r);
+    l.exec(&["UPDATE public.rp_htrunc SET note = 'b' WHERE id = 1"]);
+    settle(&mut r);
+    l.exec(&["TRUNCATE public.rp_htrunc", "INSERT INTO public.rp_htrunc VALUES (2, 'c')"]);
+    settle(&mut r);
+    let sql = |table: &str| format!("SELECT _duckle_op AS op, note FROM {table} ORDER BY _duckle_batch, _duckle_seq, _duckle_change_id");
+    let history = |name: &str| -> Vec<(String, String)> {
+        let rows = if name == "pg" {
+            l.rows(&sql("rp_replica.rp_htrunc"))
+        } else {
+            duckdb(&l.bin, &format!("ATTACH '{}' AS d (READ_ONLY); {}", q(&duck), sql("d.rp_htrunc")))
+        };
+        rows.iter().map(|r| (r["op"].as_str().unwrap_or("?").to_string(), r["note"].as_str().unwrap_or("NULL").to_string())).collect()
+    };
+    let want: Vec<(String, String)> = [("snapshot", "a"), ("update", "b"), ("truncate", "NULL"), ("insert", "c")]
+        .iter()
+        .map(|(o, n)| (o.to_string(), n.to_string()))
+        .collect();
+    for n in ["pg", "duck"] {
+        assert_eq!(history(n), want, "{n}");
+    }
+}
+
 /// A column added at the source, then a reload: the copy holds the column, so
 /// a PostgreSQL history target is given it before the copy is added, the rows
 /// before reading NULL there.
