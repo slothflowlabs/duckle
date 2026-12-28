@@ -17,11 +17,12 @@
 #
 # This is the EDITOR, and the editor does not schedule anything: the scheduler
 # lives in `duckle-runner serve`. For a deployment that runs pipelines on a cron,
-# override the entrypoint:
+# override the entrypoint, keeping duckle-entrypoint in front so the server runs
+# as the owner of /workspace rather than as root:
 #
 #   docker run -p 8080:8080 -v /path/to/workspace:/workspace \
-#     -e DUCKLE_CONSOLE_TOKEN=<secret> --entrypoint duckle-runner duckle-web \
-#     serve --host 0.0.0.0 --port 8080 --workspace /workspace
+#     -e DUCKLE_CONSOLE_TOKEN=<secret> --entrypoint duckle-entrypoint duckle-web \
+#     duckle-runner serve --host 0.0.0.0 --port 8080 --workspace /workspace
 #
 # See website/deploy.html for AWS, Azure and Google Cloud recipes.
 
@@ -161,15 +162,24 @@ ENV DUCKLE_DUCKDB_BIN=/usr/local/bin/duckdb \
     DUCKLE_LANCE_BIN=/usr/local/bin/duckle-lance \
     DUCKLE_DELTA_BIN=/usr/local/bin/duckle-delta \
     HOME=/home/duckle
+# The container starts as root, and duckle-entrypoint runs the command as the
+# owner of /workspace: duckle for a fresh volume, and for one root owns, which
+# it hands to duckle first (an older image ran as root and left its volume
+# that way); otherwise whoever owns the mounted folder. A fixed USER could
+# write neither a root-owned volume nor a host folder. /home/duckle is
+# group-writable because a folder's owner runs in duckle's group, and DuckDB
+# installs extensions there.
+COPY packaging/docker/duckle-entrypoint.sh /usr/local/bin/duckle-entrypoint
 RUN groupadd --system duckle && useradd --system --gid duckle --home-dir /home/duckle --create-home duckle \
     && mkdir -p /workspace /home/duckle/.duckdb \
     && if [ -d /root/.duckdb ]; then cp -a /root/.duckdb/. /home/duckle/.duckdb/; fi \
-    && chown -R duckle:duckle /workspace /home/duckle
-USER duckle
+    && chown -R duckle:duckle /workspace /home/duckle \
+    && chmod -R g+rwX /home/duckle \
+    && chmod 755 /usr/local/bin/duckle-entrypoint
 VOLUME ["/workspace"]
 EXPOSE 8080
 # /healthz needs no credential and says only "ok", so orchestrators can check
 # liveness without holding a token and without learning anything.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 CMD curl -fsS http://127.0.0.1:8080/healthz || exit 1
-ENTRYPOINT ["duckle-runner", "web", "--host", "0.0.0.0", "--port", "8080", \
+ENTRYPOINT ["duckle-entrypoint", "duckle-runner", "web", "--host", "0.0.0.0", "--port", "8080", \
             "--dist", "/app/dist-web", "--workspace", "/workspace"]

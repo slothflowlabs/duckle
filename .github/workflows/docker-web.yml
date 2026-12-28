@@ -45,6 +45,22 @@ jobs:
             type=ref,event=tag
             type=semver,pattern={{version}}
 
+      # Build into the runner's Docker first and start the image the ways
+      # people run it: an image that cannot write its workspace is never
+      # pushed. The push below reuses this build's layers.
+      - name: Build for the smoke test
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.web
+          load: true
+          tags: duckle-web:smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test
+        run: bash packaging/docker/smoke-test.sh duckle-web:smoke
+
       - name: Build and push
         uses: docker/build-push-action@v7
         with:
@@ -54,4 +70,3 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
