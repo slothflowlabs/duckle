@@ -8548,10 +8548,26 @@ impl DuckdbEngine {
         db: &Path,
         spec: &QvdSourceSpec,
     ) -> Result<String, EngineError> {
-        let rows = crate::qvd::read_file(std::path::Path::new(&spec.path))
+        let data = crate::qvd::read_with_strategy(Path::new(&spec.path), spec.dual_value_strategy)
             .map_err(|e| EngineError::Query(format!("qvd: {}", e)))?;
-        let count = rows.len();
-        materialize_jsonobjects_as_table(&self.bin, db, &spec.node_id, &rows)?;
+        let count = data.rows.len();
+        if data.columns.is_empty() {
+            materialize_jsonobjects_as_table(&self.bin, db, &spec.node_id, &data.rows)?;
+        } else {
+            // Inference can reinterpret numeric-looking strings and dates, or
+            // miss a text symbol that no record references.
+            let columns = data
+                .columns
+                .iter()
+                .map(|(name, ty)| format!("'{}': '{ty}'", sql_escape(name)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut writer = JsonLinesWriter::open(&spec.node_id)?;
+            for row in &data.rows {
+                writer.write_row(row)?;
+            }
+            writer.finalize_typed(&self.bin, db, &spec.node_id, &columns, "*")?;
+        }
         Ok(format!("qvd: materialized {} records into {}", count, spec.node_id))
     }
 

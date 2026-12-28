@@ -650,12 +650,19 @@ pub struct AvroSourceSpec {
     pub path: String,
 }
 
-/// src.qvd (#88): Qlik QVD reader via the clean-room `crate::qvd` decoder. The
-/// QVD header carries its own schema, so no config beyond the path is needed.
+/// How src.qvd projects Qlik dual values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DualValueStrategy {
+    Text,
+    Numeric,
+}
+
+/// src.qvd (#88): Qlik QVD reader via the clean-room `crate::qvd` decoder.
 #[derive(Debug, Clone)]
 pub struct QvdSourceSpec {
     pub node_id: String,
     pub path: String,
+    pub dual_value_strategy: DualValueStrategy,
 }
 
 /// snk.nats: publish each upstream row as one NATS message to the

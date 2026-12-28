@@ -105,7 +105,11 @@
 <p>Qlik QVD files (.qvd) via a clean-room pure-Rust reader (no Qlik runtime). The QVD header carries its own schema; the symbol table + bit-stuffed index are decoded directly. Move QlikView / Qlik Sense extracts into DuckDB, Parquet or any sink.</p>
 <ul>
   <li><b>Source file:</b> Path, Encoding, Glob pattern</li>
+  <li><b>Format:</b> Dual values</li>
 </ul>
+<p>Qlik dual values carry a number and a display label. Leave <code>dualValueStrategy</code> unset or choose <code>text</code> (Prefer text) to keep the existing behavior. Duckle reads the label when present and uses the number when the label is empty.</p>
+<p>Choose <code>numeric</code> (Prefer numeric) to use the stored numbers for sorting and calculations. For example, <code>December</code> becomes <code>12</code> and <code>25%</code> becomes <code>0.25</code>. Dates stay numeric as Qlik serial days since 1899-12-30, including fractions of a day. Duckle does not infer a date or time type from the label.</p>
+<p>In numeric mode Duckle checks every symbol in each column, including unused symbols. A single plain text symbol makes the whole column <code>VARCHAR</code>. Duckle preserves text and nonempty dual labels, and writes plain numbers and duals with empty labels as JSON number strings, such as <code>7</code> or <code>1.5</code>. Missing values remain SQL <code>NULL</code>. Each cell holds one representation.</p>
 <p>In a pipeline file it is <code>src.qvd</code>, and in Python <code>duckle.src.qvd(...)</code>. See it in the <a href="../docs/components.html#sources-files">component reference</a>.</p>
 </section>
 

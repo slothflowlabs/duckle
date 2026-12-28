@@ -12,6 +12,7 @@
 //! from the public spec. Both the reader and writer are verified by round-trip
 //! and cross-checked against the third-party pyqvd library.
 
+use crate::plan::DualValueStrategy;
 use serde_json::{Map, Number, Value};
 use std::collections::HashMap;
 use std::path::Path;
@@ -29,8 +30,22 @@ struct FieldMeta {
     bias: i64,
 }
 
-/// Read a QVD file into one JSON object per record (column name -> value).
+/// Read a QVD file with the legacy preference for dual display labels.
 pub fn read_file(path: &Path) -> Result<Vec<Value>, String> {
+    Ok(read_with_strategy(path, DualValueStrategy::Text)?.rows)
+}
+
+#[derive(Default)]
+pub(crate) struct QvdData {
+    pub rows: Vec<Value>,
+    /// Explicit types for numeric mode. Legacy loads use DuckDB inference.
+    pub columns: Vec<(String, &'static str)>,
+}
+
+pub(crate) fn read_with_strategy(
+    path: &Path,
+    strategy: DualValueStrategy,
+) -> Result<QvdData, String> {
     let data = std::fs::read(path).map_err(|e| format!("read {}: {}", path.display(), e))?;
     let tag = b"</QvdTableHeader>";
     let end = find_sub(&data, tag).ok_or("not a QVD file: no </QvdTableHeader>")? + tag.len();
@@ -39,7 +54,7 @@ pub fn read_file(path: &Path) -> Result<Vec<Value>, String> {
     let (nrec, rbs, fields) = parse_header(header)?;
     if fields.is_empty() {
         // A 0-column table (e.g. an empty result set) carries no rows.
-        return Ok(Vec::new());
+        return Ok(QvdData::default());
     }
 
     // Symbol table begins right after the header + its \r\n\0 terminator.
@@ -50,7 +65,7 @@ pub fn read_file(path: &Path) -> Result<Vec<Value>, String> {
     let symtab = p;
 
     if nrec == 0 || rbs == 0 {
-        return Ok(Vec::new());
+        return Ok(QvdData::default());
     }
     let idx_start = data
         .len()
@@ -60,10 +75,16 @@ pub fn read_file(path: &Path) -> Result<Vec<Value>, String> {
         return Err("QVD: malformed (record index overlaps the symbol table)".into());
     }
 
-    // Decode each field's symbol list.
+    // Resolve each complete symbol table before looking at any record index.
+    let mut columns = Vec::new();
     let mut symbols: Vec<Vec<Value>> = Vec::with_capacity(fields.len());
     for f in &fields {
-        symbols.push(read_symbols(&data, symtab + f.offset, f.no_of_symbols)?);
+        let raw = read_symbols(&data, symtab + f.offset, f.no_of_symbols)?;
+        let projection = Projection::for_field(strategy, &raw);
+        if let Some(ty) = projection.sql_type() {
+            columns.push((f.name.clone(), ty));
+        }
+        symbols.push(raw.into_iter().map(|s| projection.project(s)).collect());
     }
 
     // Decode the bit-stuffed records.
@@ -85,7 +106,7 @@ pub fn read_file(path: &Path) -> Result<Vec<Value>, String> {
         }
         rows.push(Value::Object(obj));
     }
-    Ok(rows)
+    Ok(QvdData { rows, columns })
 }
 
 fn find_sub(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -110,48 +131,99 @@ fn read_bits(rec: &[u8], bit_offset: usize, bit_width: usize) -> u64 {
     v
 }
 
-fn read_symbols(data: &[u8], mut i: usize, count: usize) -> Result<Vec<Value>, String> {
+enum Symbol {
+    Text(String),
+    Integer(i32, Option<String>),
+    Double(f64, Option<String>),
+}
+
+#[derive(Clone, Copy)]
+enum Projection {
+    Legacy,
+    Text,
+    Integer,
+    Double,
+}
+
+impl Projection {
+    fn for_field(strategy: DualValueStrategy, symbols: &[Symbol]) -> Self {
+        if strategy == DualValueStrategy::Text {
+            return Self::Legacy;
+        }
+        if symbols.iter().any(|s| matches!(s, Symbol::Text(_))) {
+            Self::Text
+        } else if symbols.iter().any(|s| matches!(s, Symbol::Double(..))) {
+            Self::Double
+        } else {
+            Self::Integer
+        }
+    }
+
+    fn sql_type(self) -> Option<&'static str> {
+        match self {
+            Self::Legacy => None,
+            Self::Text => Some("VARCHAR"),
+            Self::Integer => Some("BIGINT"),
+            Self::Double => Some("DOUBLE"),
+        }
+    }
+
+    fn project(self, symbol: Symbol) -> Value {
+        let (number, label) = match symbol {
+            Symbol::Text(text) => return Value::String(text),
+            Symbol::Integer(n, label) => (Value::from(n), label),
+            Symbol::Double(d, label) => (json_num(d), label),
+        };
+        if matches!(self, Self::Integer | Self::Double) {
+            return number;
+        }
+        if let Some(label) = label.filter(|s| !s.is_empty()) {
+            return Value::String(label);
+        }
+        // Match the legacy JSON scalar-to-VARCHAR conversion, including
+        // its numeric spelling. Non-finite doubles stay NULL.
+        match (self, number) {
+            (Self::Text, Value::Number(n)) => Value::String(n.to_string()),
+            (_, value) => value,
+        }
+    }
+}
+
+fn read_symbols(data: &[u8], mut i: usize, count: usize) -> Result<Vec<Symbol>, String> {
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {
         let t = *data.get(i).ok_or("QVD: symbol table truncated")?;
         i += 1;
         let v = match t {
-            1 => {
+            1 | 5 => {
                 let n = read_i32(data, i)?;
                 i += 4;
-                Value::from(n)
+                Symbol::Integer(n, read_label(data, &mut i, t == 5)?)
             }
-            2 => {
+            2 | 6 => {
                 let d = read_f64(data, i)?;
                 i += 8;
-                json_num(d)
+                Symbol::Double(d, read_label(data, &mut i, t == 6)?)
             }
             4 => {
                 let (s, ni) = read_cstr(data, i)?;
                 i = ni;
-                Value::String(s)
-            }
-            // Dual (number + display string): keep the display string when it
-            // carries one (e.g. formatted dates/money), else the raw number.
-            5 => {
-                let n = read_i32(data, i)?;
-                i += 4;
-                let (s, ni) = read_cstr(data, i)?;
-                i = ni;
-                if s.is_empty() { Value::from(n) } else { Value::String(s) }
-            }
-            6 => {
-                let d = read_f64(data, i)?;
-                i += 8;
-                let (s, ni) = read_cstr(data, i)?;
-                i = ni;
-                if s.is_empty() { json_num(d) } else { Value::String(s) }
+                Symbol::Text(s)
             }
             other => return Err(format!("QVD: unknown symbol type byte {}", other)),
         };
         out.push(v);
     }
     Ok(out)
+}
+
+fn read_label(data: &[u8], i: &mut usize, dual: bool) -> Result<Option<String>, String> {
+    if !dual {
+        return Ok(None);
+    }
+    let (label, next) = read_cstr(data, *i)?;
+    *i = next;
+    Ok(Some(label))
 }
 
 fn read_i32(data: &[u8], i: usize) -> Result<i32, String> {

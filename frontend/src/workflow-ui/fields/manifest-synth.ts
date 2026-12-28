@@ -2009,6 +2009,22 @@ function synthFileSink(comp: ComponentDef): ComponentManifest {
 
 function fileFormatSection(comp: ComponentDef): FormSection[] {
     const id = comp.id;
+    if (id === 'src.qvd') {
+        return [{
+            label: 'Format',
+            fields: [{
+                key: 'dualValueStrategy',
+                label: 'Dual values',
+                kind: 'select',
+                defaultValue: 'text',
+                options: [
+                    { label: 'Prefer text (default)', value: 'text' },
+                    { label: 'Prefer numeric', value: 'numeric' },
+                ],
+                description: 'Prefer numeric uses the stored numbers, including Qlik date serials. If any symbol in a column is plain text, the whole column uses text, even when that symbol is unused.',
+            }],
+        }];
+    }
     if (id === 'snk.excel') {
         return [{
             label: 'Format',
