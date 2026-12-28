@@ -53,3 +53,43 @@ Your workspace is organized into simple, human-readable files that make version 
 * **`documents/`**: A folder for markdown notes that you can read inside the app.
 * **`schedules.json`**: Keeps track of active background timers.
 * **`run-history/`**: Stores visual execution reports, status metrics, and row count audits for every run.
+
+---
+
+## 4. Running the Web Editor in Docker
+
+The same editor runs in a browser from a container, for a team or a server. The image is published at `ghcr.io/slothflowlabs/duckle-web`, so nothing has to be built. Save this as `docker-compose.yml` in an empty folder:
+
+```yaml
+services:
+  duckle-web:
+    image: ghcr.io/slothflowlabs/duckle-web:latest
+    # environment:
+    #   - DUCKLE_CONSOLE_TOKEN=replace-with-a-strong-token
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./workspace:/workspace
+    restart: unless-stopped
+```
+
+Then, in that folder:
+
+```sh
+docker compose up -d     # pull the image and start it
+docker compose logs      # read the setup code it printed
+```
+
+The first time it starts it has no accounts, so it prints a one-time **setup code**. Within 15 minutes, open `http://127.0.0.1:8080/setup`, enter your name and the code, and keep the key it shows: you sign in with it, and it is shown only once. After 15 minutes, `docker compose restart` prints a new code. To skip setup, set `DUCKLE_CONSOLE_TOKEN` instead and sign in with that; images up to `v0.9.2` have no setup page in the editor, so they need it.
+
+* **Your work** lives in `./workspace` on the host: pipelines, connections, run history and accounts. Everything you make is in that folder, so the container can be removed and started again without losing any of it. The server runs as the folder's owner; a folder that root owns, such as one Docker has just created, is handed to the image's own `duckle` user first.
+* **The port** is the left half of `127.0.0.1:8080:8080`: change `8080` there to use another. Keep `127.0.0.1` until the editor is behind a reverse proxy with HTTPS.
+* **Versions**: `:latest` follows the main branch. To stay on a release, use its tag, `:v0.9.2` for example.
+* **Updating**: `docker compose pull && docker compose up -d`. **Logs**: `docker compose logs -f`. **Stopping**: `docker compose down`, which leaves `./workspace` as it is.
+* **The image is built for x86-64.** Docker Desktop on an Apple Silicon Mac runs it emulated; an Arm Linux host needs emulation set up, or a local build.
+
+To build the image from a checkout of the repository instead, run `docker compose -f docker-compose.web.yml up -d --build` from its root.
+
+**Behind a corporate proxy**, Docker itself needs the proxy to pull the image: set it in Docker Desktop's settings (**Resources > Proxies**), or for the daemon on Linux in a systemd drop-in with `HTTP_PROXY` and `HTTPS_PROXY`. Inside the container, Duckle's REST and cloud API calls use `HTTPS_PROXY` too, or `DUCKLE_HTTPS_PROXY` to set one for Duckle alone: add it under `environment`. They do not read `NO_PROXY`.
+
+To run the scheduler and the console as a server rather than the editor, see [Running Duckle on a Server](server-deployment.md) and the recipes on [duckle.org/deploy](https://duckle.org/deploy.html).

@@ -414,7 +414,7 @@ flowchart LR
 | | How | What you get |
 |---|---|---|
 | **Server** | `duckle-runner serve --workspace /srv/pipelines` | Headless web console, cron scheduler, roles, audit log, alerts |
-| **Docker** | `Dockerfile.web` | The same console in a container, behind your own ingress |
+| **Docker** | `docker compose -f docker-compose.web.yml up -d` | The web editor from the published image, `ghcr.io/slothflowlabs/duckle-web`, behind your own ingress; run `duckle-runner serve` in it for the console and its scheduler ([Docker setup](docs/current/installation.md#4-running-the-web-editor-in-docker)) |
 | **CI** | `duckle-runner --pipeline p.json` | Any runner. Exit codes and NDJSON logs, nothing to install |
 | **Standalone** | **Build Pipeline** | One self-contained executable. Drop it on a box, run it from cron or systemd |
 | **Desktop** | The app | Author, debug and inspect. Optional, and never required to run anything |

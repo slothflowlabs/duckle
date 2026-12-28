@@ -1,12 +1,22 @@
 # Duckle Web Editor (#75) - self-hosted, single-tenant.
-#   docker compose -f docker-compose.web.yml up --build
-#   open http://127.0.0.1:8080
+#   docker compose -f docker-compose.web.yml up -d           # the published image
+#   docker compose -f docker-compose.web.yml up -d --build   # or build it here
+#   docker compose -f docker-compose.web.yml logs            # its setup code
+#   open http://127.0.0.1:8080/setup
+#
+# On first start it has no accounts and prints a one-time setup code: enter it
+# at /setup within 15 minutes, or set DUCKLE_CONSOLE_TOKEN below and sign in
+# with that, which releases up to v0.9.2 need.
+#
+# `:latest` follows the main branch; a release tag such as `:v0.9.2` stays on
+# that release. Update with `docker compose -f docker-compose.web.yml pull`.
 #
 # Your pipelines + data live in ./workspace on the host (local-first).
 # Bound to loopback (127.0.0.1) by default. Before exposing beyond localhost,
 # set DUCKLE_CONSOLE_TOKEN and put a reverse proxy with HTTPS in front.
 services:
   duckle-web:
+    image: ghcr.io/slothflowlabs/duckle-web:latest
     build:
       context: .
       dockerfile: Dockerfile.web
