@@ -21433,6 +21433,118 @@ fn a_run_variable_reaches_a_rest_request_made_for_each_upstream_row() {
     assert_eq!(captured.lock().unwrap().lines().next().unwrap_or(""), "GET /companies/7?since=a%20b HTTP/1.1");
 }
 
+/// #436: a request made for each upstream row takes that row's values in its headers
+/// and its body as well as its URL, so a token or a key can differ from row to row:
+/// a header takes the value as it stands, and a JSON body takes it as JSON, escaped
+/// inside a string so it cannot end the string it is written in.
+#[test]
+fn an_upstream_row_fills_the_headers_and_body_of_its_own_request() {
+    let engine = engine_or_skip!();
+    let reply = http_reply("200 OK", "", r#"[{"n":1}]"#);
+    let (port, sent) = serve_script(vec![reply.clone(), reply]);
+    let tmp = tempfile::tempdir().unwrap();
+    let out = out_path(tmp.path(), "out.csv");
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("q", "code.sql", json!({
+                "sql": "SELECT * FROM (VALUES (1, 'tok-one', 'say \"hi\"'), (2, 'tok-two', 'plain')) t(id, token, note)"
+            })),
+            node("r", "src.rest", json!({
+                "urlTemplate": format!("http://127.0.0.1:{port}/items/{{id}}"),
+                "method": "POST",
+                "authType": "bearer",
+                "authToken": "{token}",
+                // A paged body: the page's own placeholder goes in first, then the row's.
+                "paginationType": "offset",
+                "offsetParam": "offset",
+                "pageSize": 10,
+                "body": r#"{"id": {id}, "note": "{note}", "offset": {offset}}"#,
+            })),
+            node("k", "snk.csv", json!({ "path": out, "hasHeader": true })),
+        ]),
+        json!([main_edge("e1", "q", "r"), main_edge("e2", "r", "k")]),
+    ));
+    assert_eq!(r.status, "ok", "run failed: {:?}", r.error);
+    let sent: Vec<String> = sent.try_iter().collect();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    for (req, (id, token, note)) in sent.iter().zip([(1, "tok-one", "say \"hi\""), (2, "tok-two", "plain")]) {
+        assert!(req.starts_with(&format!("POST /items/{id} ")), "{req}");
+        let auth = format!("authorization: bearer {token}");
+        assert!(req.lines().any(|l| l.eq_ignore_ascii_case(&auth)), "{req}");
+        let body = req.split("\r\n\r\n").nth(1).unwrap_or("");
+        let body: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(body, json!({ "id": id, "note": note, "offset": 0 }));
+    }
+}
+
+/// #436: the login flow the issue asked for, with no Set Run Variable step: one REST
+/// step logs in, and the one after it sends the token it was given as its Bearer token.
+#[test]
+fn a_rest_step_sends_the_token_the_step_before_it_was_given() {
+    let engine = engine_or_skip!();
+    let (port, sent) = serve_script(vec![
+        http_reply("200 OK", "", r#"{"access_token":"tok-1","expires_in":3600}"#),
+        http_reply("200 OK", "", r#"[{"n":1}]"#),
+    ]);
+    let tmp = tempfile::tempdir().unwrap();
+    let out = out_path(tmp.path(), "out.csv");
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("login", "src.rest", json!({
+                "url": format!("http://127.0.0.1:{port}/login"),
+                "method": "POST",
+                "body": r#"{"user": "me"}"#,
+            })),
+            node("data", "src.rest", json!({
+                "urlTemplate": format!("http://127.0.0.1:{port}/data"),
+                "authType": "bearer",
+                "authToken": "{access_token}",
+            })),
+            node("k", "snk.csv", json!({ "path": out, "hasHeader": true })),
+        ]),
+        json!([main_edge("e1", "login", "data"), main_edge("e2", "data", "k")]),
+    ));
+    assert_eq!(r.status, "ok", "run failed: {:?}", r.error);
+    let sent: Vec<String> = sent.try_iter().collect();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(sent[1].starts_with("GET /data "), "{}", sent[1]);
+    let auth = |l: &str| l.eq_ignore_ascii_case("authorization: bearer tok-1");
+    assert!(sent[1].lines().any(auth), "{}", sent[1]);
+}
+
+/// #436: a row's value a request cannot carry is refused by the column's name, never
+/// by its value, before anything is sent: a line break in a header, and a column in a
+/// body that is not JSON.
+#[test]
+fn a_row_value_a_request_cannot_carry_is_refused() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let out = out_path(tmp.path(), "never.csv");
+    // Nothing listens here, so a request that went out would fail as a connection.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let url = format!("http://127.0.0.1:{closed}/items/{{id}}");
+    let form = json!([{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }]);
+    let cases = [
+        (json!({ "urlTemplate": url, "authType": "bearer", "authToken": "{token}" }), "\"token\"", "control character"),
+        (json!({ "urlTemplate": url, "method": "POST", "body": "id={id}", "headers": form }), "\"id\"", "JSON"),
+    ];
+    for (rest, column, said) in cases {
+        let r = engine.execute_pipeline(&doc(
+            json!([
+                node("q", "code.sql", json!({ "sql": "SELECT 1 AS id, 'a' || chr(10) || 'X-Injected: 1' AS token" })),
+                node("r", "src.rest", rest),
+                node("k", "snk.csv", json!({ "path": out, "hasHeader": true })),
+            ]),
+            json!([main_edge("e1", "q", "r"), main_edge("e2", "r", "k")]),
+        ));
+        let err = r.error.clone().unwrap_or_default();
+        assert_eq!(r.status, "error", "{said}: {err}");
+        assert!(err.contains(column) && err.contains(said), "{said}: {err}");
+        assert!(!err.contains("X-Injected"), "the value was quoted: {err}");
+        assert!(!err.to_ascii_lowercase().contains("connect"), "a request went out: {err}");
+    }
+}
+
 /// #436: a REST step that names a run variable it cannot use says so, by name and
 /// never by value, before it sends anything: one with no value when the step runs,
 /// one in a setting that cannot take it, one inside a Basic credential, which is

@@ -17213,6 +17213,21 @@ impl DuckdbEngine {
                 Some(t) => render_url_template(t, parent)?,
                 None => spec.url.clone(),
             };
+            // #436: and the row reaches the request's headers and body, so a token or a
+            // key can differ from row to row. A single request has no row to read.
+            let row = parent.as_object().filter(|_| !one_walk);
+            let headers = match row {
+                Some(r) => fill_row_headers(&eff_headers, r)?,
+                None => eff_headers.clone(),
+            };
+            let json_body = headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                .is_none_or(|(_, v)| v.to_ascii_lowercase().contains("json"));
+            let for_row = |b: String| match row {
+                Some(r) => fill_row_body(&b, r, json_body),
+                None => Ok(b),
+            };
             // A GraphQL page is asked for in the body, so it changes per page too.
             let mut body = spec.body.clone();
             let mut truncated = false;
@@ -17248,7 +17263,9 @@ impl DuckdbEngine {
             let paged_in_body =
                 |placeholder: &str| body_template.as_deref().is_some_and(|b| b.contains(placeholder));
             if let Some(t) = &body_template {
-                body = Some(body_for_page(t, offset, page_no, spec.page_size));
+                body = Some(for_row(body_for_page(t, offset, page_no, spec.page_size))?);
+            } else {
+                body = body.map(&for_row).transpose()?;
             }
             // Seed the FIRST request with the start page; the loop only appends the
             // page param on subsequent requests, so without this the first call hit
@@ -17262,12 +17279,12 @@ impl DuckdbEngine {
             loop {
                 self.check_cancelled()?;
                 // Build request
-                let has_ct = eff_headers
+                let has_ct = headers
                     .iter()
                     .any(|(k, _)| k.eq_ignore_ascii_case("content-type"));
                 let make = || {
                     let mut req = send_agent.request(&spec.method, &url);
-                    for (k, v) in &eff_headers {
+                    for (k, v) in &headers {
                         req = req.set(k, v);
                     }
                     if spec.body.is_some() && !has_ct {
@@ -17292,7 +17309,7 @@ impl DuckdbEngine {
                 if let Some(to) = see_other {
                     let follow = || {
                         let mut req = agent.get(&to);
-                        for (k, v) in &eff_headers {
+                        for (k, v) in &headers {
                             let dropped = ["content-type", "content-length", "authorization", "cookie"];
                             if !dropped.iter().any(|d| k.eq_ignore_ascii_case(d)) {
                                 req = req.set(k, v);
@@ -17628,7 +17645,8 @@ impl DuckdbEngine {
                                 offset = next_offset;
                                 page_no = page_no.saturating_add(1);
                                 if let Some(t) = &body_template {
-                                    body = Some(body_for_page(t, offset, page_no, spec.page_size));
+                                    let page = body_for_page(t, offset, page_no, spec.page_size);
+                                    body = Some(for_row(page)?);
                                 }
                                 if !paged_in_body("{offset}") {
                                     let sep = if spec.url.contains('?') { '&' } else { '?' };
@@ -17661,7 +17679,8 @@ impl DuckdbEngine {
                             page_no = page_no.saturating_add(1);
                             offset = offset.saturating_add(row_count as u64);
                             if let Some(t) = &body_template {
-                                body = Some(body_for_page(t, offset, page_no, spec.page_size));
+                                let page = body_for_page(t, offset, page_no, spec.page_size);
+                                body = Some(for_row(page)?);
                             }
                             if !paged_in_body("{page}") {
                                 let sep = if spec.url.contains('?') { '&' } else { '?' };
@@ -24731,6 +24750,59 @@ mod connector_helper_tests {
     }
 
     #[test]
+    fn a_row_fills_the_headers_of_its_own_request() {
+        // #436. A token can differ from row to row, and goes in as it stands.
+        let row = serde_json::json!({ "token": "t-1", "id": 7, "bad": "a\r\nX-Other: 1" });
+        let row = row.as_object().unwrap();
+        let h = |v: &str| vec![("Authorization".to_string(), v.to_string())];
+        assert_eq!(super::fill_row_headers(&h("Bearer {token}"), row).unwrap(), h("Bearer t-1"));
+        // The JSON some APIs take in a header keeps its braces; a column in it is filled.
+        assert_eq!(
+            super::fill_row_headers(&h(r#"{"path":"/{id}"}"#), row).unwrap(),
+            h(r#"{"path":"/7"}"#)
+        );
+        // A line break would add a header of its own: refused by the column's name.
+        let err = super::fill_row_headers(&h("Bearer {bad}"), row).unwrap_err().to_string();
+        assert!(err.contains("\"bad\"") && err.contains("control character"), "{err}");
+        assert!(!err.contains("X-Other"), "the value was quoted: {err}");
+        // A bare name that is not a column fails, naming the columns there are.
+        let err = super::fill_row_headers(&h("Bearer {tokn}"), row).unwrap_err().to_string();
+        assert!(err.contains("{tokn}") && err.contains("token"), "{err}");
+        // A Basic credential is encoded before the run, so a column in it is refused.
+        use base64::Engine as _;
+        let basic = base64::engine::general_purpose::STANDARD.encode("me:{token}");
+        let err = super::fill_row_headers(&h(&format!("Basic {basic}")), row).unwrap_err().to_string();
+        assert!(err.contains("\"token\"") && err.contains("Basic"), "{err}");
+    }
+
+    #[test]
+    fn a_row_fills_a_json_body_as_each_value_lands() {
+        // #436. In a string a value is escaped for it, so it cannot end the string;
+        // anywhere else it is the value itself, in JSON.
+        let row = serde_json::json!({ "id": 7, "note": "say \"hi\"", "none": null, "tags": ["a"] });
+        let row = row.as_object().unwrap();
+        let body = r#"{"id": {id}, "note": "{note}", "ref": "id {id}", "none": {none}, "tags": {tags}}"#;
+        let filled = super::fill_row_body(body, row, true).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&filled).unwrap(),
+            serde_json::json!({
+                "id": 7, "note": "say \"hi\"", "ref": "id 7", "none": null, "tags": ["a"]
+            })
+        );
+        // A brace that names no column is the body's own: an object, a selection, a
+        // name in a string, and a quote the body escapes.
+        let own = r#"{"query": "{ item { id } }", "q": "\"{x}\"", "o": {"a": 1}}"#;
+        assert_eq!(super::fill_row_body(own, row, true).unwrap(), own);
+        // A bare name outside a string can only be a placeholder: not a column, it fails.
+        let err = super::fill_row_body(r#"{"id": {idd}}"#, row, true).unwrap_err().to_string();
+        assert!(err.contains("{idd}") && err.contains("note"), "{err}");
+        // A body that is not JSON has no escaping known here: a column in it is refused.
+        let err = super::fill_row_body("id={id}", row, false).unwrap_err().to_string();
+        assert!(err.contains("\"id\"") && err.contains("JSON"), "{err}");
+        assert_eq!(super::fill_row_body("a=1", row, false).unwrap(), "a=1");
+    }
+
+    #[test]
     fn a_rate_limit_waits_as_long_as_the_provider_says() {
         // #258. Retry-After is the provider stating when it will serve again;
         // guessing shorter than that just earns another 429.
@@ -27493,6 +27565,165 @@ fn percent_encode_path(s: &str) -> String {
         }
     }
     out
+}
+
+/// #436: the text a row's value goes in as: a string as it is, nothing for a null,
+/// anything else as its JSON, as in a URL template.
+fn row_value_text(value: &JsonValue) -> String {
+    match value {
+        JsonValue::String(s) => s.clone(),
+        JsonValue::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// Whether a `{name}` that names no column can only have been meant as one: a bare
+/// word. A JSON value in braces never is one.
+fn is_bare_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn not_a_column(place: &str, name: &str, row: &serde_json::Map<String, JsonValue>) -> EngineError {
+    EngineError::Query(format!(
+        "rest: {place} refers to {{{name}}}, which is not a column of the upstream row (have: {})",
+        row.keys().cloned().collect::<Vec<_>>().join(", ")
+    ))
+}
+
+/// The column a Basic credential names, read under its encoding.
+fn basic_column<'r>(value: &str, row: &'r serde_json::Map<String, JsonValue>) -> Option<&'r str> {
+    use base64::Engine as _;
+    if !value.get(..6)?.eq_ignore_ascii_case("basic ") {
+        return None;
+    }
+    let decoded = base64::engine::general_purpose::STANDARD.decode(value[6..].trim()).ok()?;
+    let text = String::from_utf8(decoded).ok()?;
+    row.keys().find(|k| text.contains(&format!("{{{k}}}"))).map(String::as_str)
+}
+
+/// #436: one upstream row's values in the header values of the request made for it,
+/// put in as they stand: a Bearer or API key token among them.
+///
+/// In a header only a control character could change the request, so a value
+/// holding one is refused. A bare `{name}` that is not a column fails, as it does in
+/// a URL template; any other brace is the header's own, as in the JSON some APIs
+/// take in a header. A Basic credential was encoded when the plan was built, so a
+/// column it names is refused rather than sent as its placeholder.
+fn fill_row_headers(
+    headers: &[(String, String)],
+    row: &serde_json::Map<String, JsonValue>,
+) -> Result<Vec<(String, String)>, EngineError> {
+    let mut out = Vec::with_capacity(headers.len());
+    for (key, value) in headers {
+        if let Some(name) = basic_column(value, row) {
+            return Err(EngineError::Config(format!(
+                "rest: a Basic credential is encoded before the run starts, so the column \
+                 {name:?} cannot go into it. Work the whole header out upstream, such as \
+                 'Basic ' || to_base64(encode(username || ':' || password)), and send it \
+                 as an Authorization header"
+            )));
+        }
+        let mut filled = String::with_capacity(value.len());
+        let mut rest = value.as_str();
+        while let Some(open) = rest.find('{') {
+            filled.push_str(&rest[..open]);
+            let after = &rest[open + 1..];
+            let Some(close) = after.find('}') else {
+                rest = &rest[open..];
+                break;
+            };
+            let name = &after[..close];
+            match row.get(name) {
+                Some(v) => {
+                    let text = row_value_text(v);
+                    if text.chars().any(char::is_control) {
+                        return Err(EngineError::Config(format!(
+                            "rest: the column {name:?} holds a control character, which in \
+                             the {key} header would change the request, so it is refused"
+                        )));
+                    }
+                    filled.push_str(&text);
+                    rest = &after[close + 1..];
+                }
+                None if is_bare_name(name) => {
+                    return Err(not_a_column(&format!("the {key} header"), name, row));
+                }
+                None => {
+                    filled.push('{');
+                    rest = after;
+                }
+            }
+        }
+        filled.push_str(rest);
+        out.push((key.clone(), filled));
+    }
+    Ok(out)
+}
+
+/// #436: one upstream row's values in the body of the request made for it.
+///
+/// A JSON body takes a `{column}` wherever it stands: inside a string as the value's
+/// characters, escaped for the string so the value cannot end it, and anywhere else
+/// as the value itself, in JSON. A brace that names no column is the body's own, an
+/// object or an API's own placeholder, except a bare `{name}` outside a string, which
+/// no JSON can hold: one that is not a column fails, as it does in a URL template. A
+/// body that is not JSON has no escaping known here, so a column it names is refused
+/// rather than sent as written.
+fn fill_row_body(
+    body: &str,
+    row: &serde_json::Map<String, JsonValue>,
+    json: bool,
+) -> Result<String, EngineError> {
+    if !json {
+        return match row.keys().find(|k| body.contains(&format!("{{{k}}}"))) {
+            Some(name) => Err(EngineError::Config(format!(
+                "rest: the request body names the column {name:?}, and only a JSON body \
+                 takes one: a value goes in escaped for JSON, and this body's Content-Type \
+                 says it is not JSON"
+            ))),
+            None => Ok(body.to_string()),
+        };
+    }
+    let mut out = String::with_capacity(body.len());
+    let mut in_string = false;
+    let mut rest = body;
+    while let Some(c) = rest.chars().next() {
+        if in_string && c == '\\' {
+            // An escape and what it escapes are the body's own.
+            let n = 1 + rest[1..].chars().next().map_or(0, char::len_utf8);
+            out.push_str(&rest[..n]);
+            rest = &rest[n..];
+            continue;
+        }
+        if c == '{' {
+            if let Some(close) = rest.find('}') {
+                let name = &rest[1..close];
+                match row.get(name).filter(|_| !name.contains(['"', '\\'])) {
+                    Some(v) => {
+                        match in_string {
+                            true => {
+                                let quoted = JsonValue::String(row_value_text(v)).to_string();
+                                out.push_str(&quoted[1..quoted.len() - 1]);
+                            }
+                            false => out.push_str(&v.to_string()),
+                        }
+                        rest = &rest[close + 1..];
+                        continue;
+                    }
+                    None if !in_string && is_bare_name(name) => {
+                        return Err(not_a_column("the request body", name, row));
+                    }
+                    None => {}
+                }
+            }
+        }
+        if c == '"' {
+            in_string = !in_string;
+        }
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    Ok(out)
 }
 
 /// #436: each `${name}` in `text` that names a run variable a Set Run Variable

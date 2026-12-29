@@ -13000,7 +13000,7 @@
                 "label": "URL per upstream row",
                 "kind": "text",
                 "placeholder": "https://api.example.com/companies/{id}/officers",
-                "description": "Makes one request per row of the connected input, substituting {column} from that row. This is how a parent endpoint feeds a child one: /companies, then /companies/{id}/officers. Leave blank for a single request to the URL above. A column name that does not exist fails the run rather than requesting an empty path."
+                "description": "Makes one request per row of the connected input, substituting {column} from that row. This is how a parent endpoint feeds a child one: /companies, then /companies/{id}/officers. The headers, the token and a JSON body take {column} too, so a key can differ from row to row. Leave blank for a single request to the URL above. A column name that does not exist fails the run rather than requesting an empty path."
               },
               {
                 "key": "parentKeyColumn",
