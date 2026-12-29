@@ -279,6 +279,13 @@ pub(crate) struct Secret {
     placeholder: String,
 }
 
+impl Secret {
+    /// A value to keep out of a message, shown there as `placeholder`.
+    pub(crate) fn new(value: String, placeholder: String) -> Secret {
+        Secret { value, placeholder }
+    }
+}
+
 /// Turn a secret prop key into an env-style placeholder name, e.g.
 /// "password" -> "${DUCKLE_PASSWORD}", "client_secret" ->
 /// "${DUCKLE_CLIENT_SECRET}", "apiKey" -> "${DUCKLE_API_KEY}". Non

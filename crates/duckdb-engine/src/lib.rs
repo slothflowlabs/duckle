@@ -192,6 +192,25 @@ impl EngineError {
     }
 }
 
+/// #436: a step's own sentence and error with what its request took from run
+/// variables shown as the step was written. A value worked out mid-run is often a
+/// credential, and nothing marks it as one.
+///
+/// The sentence names the request only by its URL, so each URL as written goes
+/// back in place of the URL as sent, and nothing else in it moves: a value can
+/// equal a count. An error says whatever the HTTP library or the server said, in
+/// any form, so there each value itself is shown as its placeholder.
+fn scrubbed(
+    result: Result<String, EngineError>,
+    urls: &[(&str, &str)],
+    used: &[util::Secret],
+) -> Result<String, EngineError> {
+    match result {
+        Ok(note) => Ok(urls.iter().fold(note, |note, &(sent, written)| note.replace(sent, written))),
+        Err(e) => Err(e.redacted(used)),
+    }
+}
+
 /// GHSA-fpvx-vmxc-wxxr: the secrets of one node's options, collected as a run of that
 /// node collects them.
 fn inspect_secrets(
@@ -2226,6 +2245,11 @@ impl DuckdbEngine {
             .stages
             .iter()
             .any(|s| s.component_id == "ctl.setvar");
+        // #436: the names those steps set, which an HTTP step's request may name.
+        let run_vars = match sets_run_vars {
+            true => plan::run_var_names(doc),
+            false => Default::default(),
+        };
 
         // Cloud credentials, prefixed to every stage invocation (each is
         // a fresh CLI session).
@@ -3092,6 +3116,30 @@ impl DuckdbEngine {
                     // HTTP sink (snk.webhook / snk.rest): materialize the
                     // upstream as JSON via DuckDB, then dispatch one request
                     // per row or one batched request via ureq.
+                    //
+                    // #436: a run variable goes into the URL and the headers. A text
+                    // body's template is each row's `${column}`, filled row by row.
+                    Some(RuntimeSpec::Webhook(spec)) if !run_vars.is_empty() => {
+                        let mut filled = spec.clone();
+                        let mut others = spec.clone();
+                        others.url.clear();
+                        others.headers.clear();
+                        others.text_template = None;
+                        match self.put_run_vars_in_request(
+                            &db_path,
+                            &run_vars,
+                            &mut [&mut filled.url],
+                            &mut filled.headers,
+                            &format!("{others:?}"),
+                        ) {
+                            Ok(used) => scrubbed(
+                                self.run_webhook(&db_path, &secret_prefix, &filled),
+                                &[(filled.url.as_str(), spec.url.as_str())],
+                                &used,
+                            ),
+                            Err(why) => Err(EngineError::Config(format!("{}: {why}", stage.component_id))),
+                        }
+                    }
                     Some(RuntimeSpec::Webhook(spec)) => {
                         self.run_webhook(&db_path, &secret_prefix, spec)
                     }
@@ -3132,6 +3180,38 @@ impl DuckdbEngine {
                     }
                     // Generic HTTP source: fetch URL, walk response_path,
                     // follow cursor pagination, materialize as table.
+                    //
+                    // #436: a run variable goes into the URLs and the headers.
+                    Some(RuntimeSpec::RestSource(spec)) if !run_vars.is_empty() => {
+                        let mut filled = spec.clone();
+                        let mut others = spec.clone();
+                        others.url.clear();
+                        others.url_template = None;
+                        others.headers.clear();
+                        // The raw capture's copy of the headers is never sent: it
+                        // writes to S3 or to a file.
+                        others.raw_auth.headers.clear();
+                        let put = {
+                            let mut urls = vec![&mut filled.url];
+                            urls.extend(filled.url_template.as_mut());
+                            self.put_run_vars_in_request(
+                                &db_path,
+                                &run_vars,
+                                &mut urls,
+                                &mut filled.headers,
+                                &format!("{others:?}"),
+                            )
+                        };
+                        match put {
+                            // Its note never names the request.
+                            Ok(used) => scrubbed(
+                                self.run_rest_source(&db_path, &filled, pipeline_name, &mut pending_writes),
+                                &[],
+                                &used,
+                            ),
+                            Err(why) => Err(EngineError::Config(format!("{}: {why}", stage.component_id))),
+                        }
+                    }
                     Some(RuntimeSpec::RestSource(spec)) => {
                         self.run_rest_source(&db_path, spec, pipeline_name, &mut pending_writes)
                     }

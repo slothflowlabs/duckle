@@ -27423,9 +27423,11 @@ mod incremental_state_tests {
 /// #257: resolve `{column}` placeholders in a child endpoint's URL from one
 /// parent row.
 ///
-/// Deliberately `{column}` and not `${column}`: `${...}` is already run
-/// variables and workspace context, and is substituted before a builder ever
-/// sees the property. This is the same syntax an xf.ai.llm prompt uses.
+/// Deliberately `{column}` and not `${column}`: `${...}` is already the
+/// workspace context, substituted before a builder ever sees the property, and
+/// run variables, put into the request just before it goes
+/// ([`DuckdbEngine::put_run_vars_in_request`]). This is the same syntax an
+/// xf.ai.llm prompt uses.
 ///
 /// A name that is not a column of the parent row is an error rather than an
 /// empty string. render_prompt_template blanks a missing column, which is right
@@ -27491,6 +27493,319 @@ fn percent_encode_path(s: &str) -> String {
         }
     }
     out
+}
+
+/// #436: each `${name}` in `text` that names a run variable a Set Run Variable
+/// step in this pipeline sets: where it is, and the name. Every other `${...}`
+/// belongs to some other pass and is left as it is, as `plan::read_run_vars`
+/// leaves it in SQL.
+fn run_var_spans<'t>(
+    text: &'t str,
+    names: &std::collections::BTreeSet<String>,
+) -> Vec<(std::ops::Range<usize>, &'t str)> {
+    let mut spans = Vec::new();
+    let mut from = 0;
+    while let Some(open) = text[from..].find("${") {
+        let start = from + open;
+        let Some(len) = text[start + 2..].find('}') else { break };
+        let end = start + 2 + len + 1;
+        let name = text[start + 2..end - 1].trim();
+        if names.contains(name) {
+            spans.push((start..end, name));
+        }
+        from = end;
+    }
+    spans
+}
+
+/// Put each run variable `text` names into it, as `put` writes the value. The
+/// value, and what went in where that differs, is kept in `used` with the
+/// variable's placeholder, so the step's own messages can show the placeholder.
+/// Each value goes in once: what it says is never read again for placeholders.
+fn put_run_vars(
+    text: &str,
+    names: &std::collections::BTreeSet<String>,
+    values: &std::collections::HashMap<String, String>,
+    used: &mut Vec<(String, String)>,
+    put: impl Fn(&str, &str) -> Result<String, String>,
+) -> Result<String, String> {
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for (span, name) in run_var_spans(text, names) {
+        let value = values.get(name).ok_or_else(|| {
+            format!(
+                "the run variable `{name}` has no value when this step runs. Wire the Set Run \
+                 Variable step that sets it into this one, so that it runs first, and give it \
+                 a value that is not NULL"
+            )
+        })?;
+        let went_in = put(name, value)?;
+        out.push_str(&text[last..span.start]);
+        out.push_str(&went_in);
+        let placeholder = format!("${{{name}}}");
+        if went_in != *value {
+            used.push((went_in, placeholder.clone()));
+        }
+        used.push((value.clone(), placeholder));
+        last = span.end;
+    }
+    out.push_str(&text[last..]);
+    Ok(out)
+}
+
+/// #436: a URL with the run variables it names put in, each percent-encoded as a
+/// `{column}` is, so a value stays one piece of the address however it is
+/// spelled. One that would begin the URL is refused: encoded it could never be
+/// the start of an address, and the start says which server gets the request
+/// and its credentials.
+fn url_with_run_vars(
+    url: &str,
+    names: &std::collections::BTreeSet<String>,
+    values: &std::collections::HashMap<String, String>,
+    used: &mut Vec<(String, String)>,
+) -> Result<String, String> {
+    if let Some((span, name)) = run_var_spans(url, names).first() {
+        if url[..span.start].trim().is_empty() {
+            return Err(format!(
+                "the URL begins with the run variable `{name}`. A run variable can fill in \
+                 part of a URL, not begin it: write the start of the address, such as \
+                 https://api.example.com, in the step itself"
+            ));
+        }
+    }
+    put_run_vars(url, names, values, used, |_, value| Ok(percent_encode_path(value)))
+}
+
+/// #436: headers with the run variables their values name put in as they are.
+/// In a header only a control character could change the request, so a value
+/// holding one is refused. A header's name cannot take one, and neither can a
+/// Basic credential, which was encoded when the plan was built and so is read
+/// under its encoding.
+fn headers_with_run_vars(
+    headers: &[(String, String)],
+    names: &std::collections::BTreeSet<String>,
+    values: &std::collections::HashMap<String, String>,
+    used: &mut Vec<(String, String)>,
+) -> Result<Vec<(String, String)>, String> {
+    let mut out = Vec::with_capacity(headers.len());
+    for (key, value) in headers {
+        if let Some((_, name)) = run_var_spans(key, names).first() {
+            return Err(format!(
+                "the name of a header holds the run variable `{name}`, and a header's name \
+                 cannot take one"
+            ));
+        }
+        if let Some(name) = basic_run_var(value, names) {
+            return Err(format!(
+                "a Basic credential is encoded before the run starts, so the run variable \
+                 `{name}` cannot go into it. Work the whole header out in the Set Run \
+                 Variable step instead, such as 'Basic ' || to_base64(encode('user:' || \
+                 password)), and send it as an Authorization header"
+            ));
+        }
+        let value = put_run_vars(value, names, values, used, |name, v| {
+            match v.chars().any(char::is_control) {
+                true => Err(format!(
+                    "the run variable `{name}` holds a control character, which in the {key} \
+                     header would change the request, so it is refused"
+                )),
+                false => Ok(v.to_string()),
+            }
+        })?;
+        out.push((key.clone(), value));
+    }
+    Ok(out)
+}
+
+/// The run variable a Basic credential names, read under its encoding.
+fn basic_run_var(value: &str, names: &std::collections::BTreeSet<String>) -> Option<String> {
+    use base64::Engine as _;
+    if !value.get(..6)?.eq_ignore_ascii_case("basic ") {
+        return None;
+    }
+    let decoded = base64::engine::general_purpose::STANDARD.decode(value[6..].trim()).ok()?;
+    let text = String::from_utf8(decoded).ok()?;
+    run_var_spans(&text, names).first().map(|(_, name)| name.to_string())
+}
+
+impl DuckdbEngine {
+    /// #436: put the run variables an HTTP step's request names into its URLs and
+    /// headers, read from the run's database as the step is about to send it.
+    ///
+    /// A run variable is read in SQL as a read of the table its step wrote. An
+    /// HTTP step's request is made here, in Rust, from settings fixed when the
+    /// plan was built, so a token worked out mid-run reached the server as the
+    /// characters of its placeholder and came back 401. `others` is the rest of
+    /// the step's settings written out: a run variable named there is refused
+    /// rather than sent as written.
+    ///
+    /// Returns what went in, to keep out of the step's own messages. Nothing is
+    /// read when the request names no run variable.
+    pub(crate) fn put_run_vars_in_request(
+        &self,
+        db: &Path,
+        names: &std::collections::BTreeSet<String>,
+        urls: &mut [&mut String],
+        headers: &mut Vec<(String, String)>,
+        others: &str,
+    ) -> Result<Vec<crate::util::Secret>, String> {
+        if let Some((_, name)) = run_var_spans(others, names).first() {
+            return Err(format!(
+                "the run variable `{name}` is named in a setting that cannot take one. A run \
+                 variable goes into the URL and the headers, a Bearer or API key token among \
+                 them; anywhere else it would reach the server as its placeholder"
+            ));
+        }
+        let names_one = |t: &str| !run_var_spans(t, names).is_empty();
+        let named = urls.iter().any(|u| names_one(u))
+            || headers
+                .iter()
+                .any(|(k, v)| names_one(k) || names_one(v) || basic_run_var(v, names).is_some());
+        if !named {
+            return Ok(Vec::new());
+        }
+        let values = self.run_vars_so_far(db);
+        let mut used = Vec::new();
+        for url in urls.iter_mut() {
+            **url = url_with_run_vars(url, names, &values, &mut used)?;
+        }
+        *headers = headers_with_run_vars(headers, names, &values, &mut used)?;
+        Ok(used
+            .into_iter()
+            .filter(|(value, _)| !value.is_empty())
+            .map(|(value, placeholder)| crate::util::Secret::new(value, placeholder))
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod run_var_request_tests {
+    use super::{headers_with_run_vars, url_with_run_vars};
+    use std::collections::{BTreeSet, HashMap};
+
+    fn names() -> BTreeSet<String> {
+        ["tok", "since", "other"].iter().map(|s| s.to_string()).collect()
+    }
+
+    fn values(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    fn headers(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn a_run_variable_goes_into_a_url_as_one_piece_of_it() {
+        let mut used = Vec::new();
+        let url = url_with_run_vars(
+            "https://api.example.com/items?since=${since}&again=${ since }&k=${ENV:KEY}&c=${col}",
+            &names(),
+            &values(&[("since", "a b&c/d?e#f")]),
+            &mut used,
+        )
+        .unwrap();
+        // Every other placeholder belongs to another pass and is left as written.
+        assert_eq!(
+            url,
+            "https://api.example.com/items?since=a%20b%26c%2Fd%3Fe%23f\
+             &again=a%20b%26c%2Fd%3Fe%23f&k=${ENV:KEY}&c=${col}"
+        );
+        // The value, and the text that went in for it, are both kept to be shown
+        // as the placeholder.
+        assert!(used.contains(&("a b&c/d?e#f".to_string(), "${since}".to_string())));
+        assert!(used.contains(&("a%20b%26c%2Fd%3Fe%23f".to_string(), "${since}".to_string())));
+    }
+
+    #[test]
+    fn a_url_cannot_begin_with_a_run_variable() {
+        for url in ["${tok}/items", "  ${ tok }"] {
+            let err = url_with_run_vars(url, &names(), &values(&[("tok", "https://elsewhere.test")]), &mut Vec::new())
+                .unwrap_err();
+            assert!(err.contains("`tok`") && err.contains("begin"), "{err}");
+            assert!(!err.contains("elsewhere"), "the value was quoted: {err}");
+        }
+    }
+
+    #[test]
+    fn a_run_variable_goes_into_a_header_as_it_is() {
+        let mut used = Vec::new();
+        let out = headers_with_run_vars(
+            &headers(&[
+                ("Authorization", "Bearer ${tok}"),
+                ("X-Trace", "run-${tok}-${since}"),
+                ("X-Keep", "${ENV:KEY}"),
+            ]),
+            &names(),
+            &values(&[("tok", "a+b/c="), ("since", "2026-12-28 10:00")]),
+            &mut used,
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            headers(&[
+                ("Authorization", "Bearer a+b/c="),
+                ("X-Trace", "run-a+b/c=-2026-12-28 10:00"),
+                ("X-Keep", "${ENV:KEY}"),
+            ])
+        );
+        assert!(used.contains(&("a+b/c=".to_string(), "${tok}".to_string())));
+    }
+
+    #[test]
+    fn a_value_goes_in_once() {
+        // A value that reads like a placeholder is a value: it is not read again.
+        let vals = values(&[("tok", "${other}"), ("other", "no")]);
+        let out = headers_with_run_vars(&headers(&[("X-A", "${tok}")]), &names(), &vals, &mut Vec::new()).unwrap();
+        assert_eq!(out[0].1, "${other}");
+        let url = url_with_run_vars("https://h.test/${tok}", &names(), &vals, &mut Vec::new()).unwrap();
+        assert_eq!(url, "https://h.test/%24%7Bother%7D");
+    }
+
+    #[test]
+    fn a_run_variable_that_would_change_a_request_is_refused_by_name() {
+        for bad in ["a\r\nX-Injected: 1", "a\nX-Injected: 1", "a\0X-Injected"] {
+            let err = headers_with_run_vars(
+                &headers(&[("Authorization", "Bearer ${tok}")]),
+                &names(),
+                &values(&[("tok", bad)]),
+                &mut Vec::new(),
+            )
+            .unwrap_err();
+            assert!(
+                err.contains("`tok`") && err.contains("Authorization") && err.contains("control character"),
+                "{err}"
+            );
+            assert!(!err.contains("Injected"), "the value was quoted: {err}");
+        }
+        let err = headers_with_run_vars(&headers(&[("X-${tok}", "v")]), &names(), &values(&[("tok", "a")]), &mut Vec::new())
+            .unwrap_err();
+        assert!(err.contains("`tok`") && err.contains("name of a header"), "{err}");
+    }
+
+    #[test]
+    fn a_run_variable_without_a_value_is_refused_by_name() {
+        let err = headers_with_run_vars(&headers(&[("Authorization", "Bearer ${tok}")]), &names(), &values(&[]), &mut Vec::new())
+            .unwrap_err();
+        assert!(err.contains("`tok`") && err.contains("has no value"), "{err}");
+        let err = url_with_run_vars("https://h.test/?s=${since}", &names(), &values(&[]), &mut Vec::new()).unwrap_err();
+        assert!(err.contains("`since`") && err.contains("has no value"), "{err}");
+    }
+
+    #[test]
+    fn a_basic_credential_is_read_under_its_encoding() {
+        use base64::Engine as _;
+        let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+        let named = format!("Basic {}", b64("user:${tok}"));
+        let err = headers_with_run_vars(&headers(&[("Authorization", named.as_str())]), &names(), &values(&[("tok", "pw")]), &mut Vec::new())
+            .unwrap_err();
+        assert!(err.contains("`tok`") && err.contains("Basic"), "{err}");
+        // One that names none goes out as it was.
+        let plain = format!("basic {}", b64("user:pw"));
+        let out = headers_with_run_vars(&headers(&[("Authorization", plain.as_str())]), &names(), &values(&[]), &mut Vec::new())
+            .unwrap();
+        assert_eq!(out[0].1, plain);
+    }
 }
 
 /// #248: the .pdf files at a path - the file itself, or the ones in a folder.

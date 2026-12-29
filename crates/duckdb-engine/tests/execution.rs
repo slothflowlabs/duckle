@@ -21244,6 +21244,191 @@ fn a_run_variable_reaches_a_later_step_on_either_execution_path() {
     }
 }
 
+/// #436: a value the run works out reaches a REST request. Set Run Variable's value
+/// was read in SQL and nowhere else, so a token it set went out as the characters of
+/// its placeholder and the API answered 401. It goes into a header as it is, and into
+/// the URL percent-encoded, as a `{column}` does, so it stays one piece of the address.
+#[test]
+fn a_run_variable_reaches_a_rest_request() {
+    let engine = engine_or_skip!();
+    let (port, captured, handle) = serve_once_json(br#"[{"id":1}]"#);
+    let tmp = tempfile::tempdir().unwrap();
+    let out = out_path(tmp.path(), "out.csv");
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("q", "code.sql", json!({ "sql": "SELECT 't0k-1' AS tok, 'a b&c/d' AS since" })),
+            node("v", "ctl.setvar", json!({ "name": "tok", "value": "tok" })),
+            node("w", "ctl.setvar", json!({ "name": "since", "value": "since" })),
+            node("r", "src.rest", json!({
+                "url": format!("http://127.0.0.1:{port}/api/items?since=${{since}}"),
+                "authType": "bearer",
+                "authToken": "${tok}",
+                "headers": [{ "key": "X-Trace", "value": "run-${tok}" }],
+            })),
+            node("k", "snk.csv", json!({ "path": out, "hasHeader": true })),
+        ]),
+        json!([
+            main_edge("e1", "q", "v"),
+            main_edge("e2", "v", "w"),
+            main_edge("e3", "w", "r"),
+            main_edge("e4", "r", "k"),
+        ]),
+    ));
+    assert_eq!(r.status, "ok", "run failed: {:?}", r.error);
+    let _ = handle.join();
+    let req = captured.lock().unwrap();
+    assert_eq!(req.lines().next().unwrap_or(""), "GET /api/items?since=a%20b%26c%2Fd HTTP/1.1");
+    assert!(req.contains("\r\nAuthorization: Bearer t0k-1\r\n"), "{req}");
+    assert!(req.contains("\r\nX-Trace: run-t0k-1\r\n"), "{req}");
+    assert_eq!(count(&format!("read_csv_auto('{}')", out)), 1);
+}
+
+/// #436: a request made for each upstream row takes a run variable too: the row
+/// fills `{column}` and the run fills `${name}`, each percent-encoded.
+#[test]
+fn a_run_variable_reaches_a_rest_request_made_for_each_upstream_row() {
+    let engine = engine_or_skip!();
+    let (port, captured, handle) = serve_once_json(br#"[{"name":"x"}]"#);
+    let tmp = tempfile::tempdir().unwrap();
+    let out = out_path(tmp.path(), "out.csv");
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("q", "code.sql", json!({ "sql": "SELECT 7 AS id, 'a b' AS since" })),
+            node("v", "ctl.setvar", json!({ "name": "since", "value": "since" })),
+            node("r", "src.rest", json!({
+                "urlTemplate": format!("http://127.0.0.1:{port}/companies/{{id}}?since=${{since}}"),
+            })),
+            node("k", "snk.csv", json!({ "path": out, "hasHeader": true })),
+        ]),
+        json!([main_edge("e1", "q", "v"), main_edge("e2", "v", "r"), main_edge("e3", "r", "k")]),
+    ));
+    assert_eq!(r.status, "ok", "run failed: {:?}", r.error);
+    let _ = handle.join();
+    assert_eq!(captured.lock().unwrap().lines().next().unwrap_or(""), "GET /companies/7?since=a%20b HTTP/1.1");
+}
+
+/// #436: a REST step that names a run variable it cannot use says so, by name and
+/// never by value, before it sends anything: one with no value when the step runs,
+/// one in a setting that cannot take it, one inside a Basic credential, which is
+/// encoded before the run starts, and one that would change the request it lands in.
+#[test]
+fn a_run_variable_a_rest_step_cannot_use_is_refused() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let out = out_path(tmp.path(), "never.csv");
+    // Nothing listens here, so a request that went out would fail as a connection.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let bearer = json!({ "authType": "bearer", "authToken": "${tok}" });
+    let cases = [
+        ("NULL", bearer.clone(), "has no value"),
+        ("'t'", json!({ "method": "POST", "body": "{\"t\": \"${tok}\"}" }), "cannot take"),
+        ("'t'", json!({ "authType": "basic", "authToken": "user:${tok}" }), "Basic"),
+        ("'a' || chr(10) || 'X-Injected: 1'", bearer, "control character"),
+    ];
+    for (value, settings, said) in cases {
+        let mut props = json!({ "url": format!("http://127.0.0.1:{closed}/api") });
+        props.as_object_mut().unwrap().extend(settings.as_object().unwrap().clone());
+        let r = engine.execute_pipeline(&doc(
+            json!([
+                node("v", "ctl.setvar", json!({ "name": "tok", "value": value })),
+                node("r", "src.rest", props),
+                node("k", "snk.csv", json!({ "path": out, "hasHeader": true })),
+            ]),
+            json!([main_edge("e1", "v", "r"), main_edge("e2", "r", "k")]),
+        ));
+        let err = r.error.clone().unwrap_or_default();
+        assert_eq!(r.status, "error", "{value}: {err}");
+        assert!(err.contains("tok") && err.contains(said), "{value}: {err}");
+        assert!(!err.contains("X-Injected"), "the value was quoted: {err}");
+        assert!(!err.to_ascii_lowercase().contains("connect"), "a request went out: {err}");
+    }
+    // One that went out and failed is told back as the step was written: a value
+    // worked out mid-run may be a key an API takes in its query.
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("v", "ctl.setvar", json!({ "name": "tok", "value": "'k3y-from-the-run'" })),
+            node("r", "src.rest", json!({ "url": format!("http://127.0.0.1:{closed}/api?key=${{tok}}") })),
+            node("k", "snk.csv", json!({ "path": out, "hasHeader": true })),
+        ]),
+        json!([main_edge("e1", "v", "r"), main_edge("e2", "r", "k")]),
+    ));
+    let err = r.error.clone().unwrap_or_default();
+    assert_eq!(r.status, "error", "{err}");
+    assert!(err.contains("key=${tok}") && !err.contains("k3y-from-the-run"), "{err}");
+    // And so is a sink's.
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("v", "ctl.setvar", json!({ "name": "tok", "value": "'k3y-from-the-run'" })),
+            node("w", "snk.rest", json!({ "url": format!("http://127.0.0.1:{closed}/hook?key=${{tok}}") })),
+        ]),
+        json!([main_edge("e1", "v", "w")]),
+    ));
+    let err = r.error.clone().unwrap_or_default();
+    assert_eq!(r.status, "error", "{err}");
+    assert!(err.contains("key=${tok}") && !err.contains("k3y-from-the-run"), "{err}");
+}
+
+/// #436: the same for a REST sink. Its note names the URL as the step wrote it, so a
+/// value the run worked out, such as a key an API takes in its query, stays out of
+/// the run's history, and nothing else in the note moves: `n` is 1, as the count of
+/// rows sent is.
+#[test]
+fn a_run_variable_reaches_a_rest_sink_request() {
+    let engine = engine_or_skip!();
+    let (port, captured, handle) = serve_once_json(b"{}");
+    let tmp = tempfile::tempdir().unwrap();
+    let csv = write_file(tmp.path(), "in.csv", "id,name\n1,alice\n");
+    let written = format!("http://127.0.0.1:{port}/hook?key=${{tok}}&n=${{n}}");
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("s", "src.csv", json!({ "path": csv, "hasHeader": true })),
+            node("v", "ctl.setvar", json!({ "name": "tok", "value": "'t0k-1'" })),
+            node("c", "ctl.setvar", json!({ "name": "n", "value": "'1'" })),
+            node("w", "snk.rest", json!({
+                "url": written,
+                "authType": "bearer",
+                "authToken": "${tok}",
+            })),
+        ]),
+        json!([main_edge("e1", "s", "v"), main_edge("e2", "v", "c"), main_edge("e3", "c", "w")]),
+    ));
+    assert_eq!(r.status, "ok", "run failed: {:?}", r.error);
+    let _ = handle.join();
+    let req = captured.lock().unwrap();
+    assert_eq!(req.lines().next().unwrap_or(""), "POST /hook?key=t0k-1&n=1 HTTP/1.1");
+    assert!(req.contains("\r\nAuthorization: Bearer t0k-1\r\n"), "{req}");
+    let note = r.nodes.get("w").and_then(|n| n.note.clone()).unwrap_or_default();
+    assert!(note.contains(&format!("sent 1 batch (1 rows) to {written}")), "the note: {note}");
+    assert!(!note.contains("t0k-1"), "the note: {note}");
+}
+
+/// #436: a text body is each row's `${column}`, filled row by row, so a column a
+/// run variable shares its name with still reads the row there, as it did before
+/// a run variable could reach an HTTP step.
+#[test]
+fn a_text_body_reads_its_row_where_a_run_variable_shares_the_name() {
+    let engine = engine_or_skip!();
+    let (port, captured, handle) = serve_once_json(b"{}");
+    let tmp = tempfile::tempdir().unwrap();
+    let csv = write_file(tmp.path(), "in.csv", "id,tok\n1,from-the-row\n");
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("s", "src.csv", json!({ "path": csv, "hasHeader": true })),
+            node("v", "ctl.setvar", json!({ "name": "tok", "value": "'from-the-run'" })),
+            node("w", "snk.rest", json!({
+                "url": format!("http://127.0.0.1:{port}/write"),
+                "bodyType": "text",
+                "bodyTemplate": "line ${tok}",
+            })),
+        ]),
+        json!([main_edge("e1", "s", "v"), main_edge("e2", "v", "w")]),
+    ));
+    assert_eq!(r.status, "ok", "run failed: {:?}", r.error);
+    let _ = handle.join();
+    let req = captured.lock().unwrap();
+    assert!(req.ends_with("line from-the-row"), "{req}");
+}
+
 #[test]
 fn ctl_log_passes_through_rows() {
     // ctl.log emits a diagnostic and passes the upstream through unchanged,
