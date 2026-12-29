@@ -6961,9 +6961,9 @@ fn build_snowflake_auth_header(
         SnowflakeAuth::Jwt { user, private_key_pem } => {
             use base64::Engine as _;
             use rsa::pkcs8::{DecodePrivateKey, EncodePublicKey};
-            use rsa::RsaPrivateKey;
+            use rsa::PrivateKey;
             use sha2::{Digest, Sha256};
-            let private_key = RsaPrivateKey::from_pkcs8_pem(private_key_pem).map_err(|e| {
+            let private_key = PrivateKey::from_pkcs8_pem(private_key_pem).map_err(|e| {
                 EngineError::Config(format!("snowflake jwt: bad PEM: {}", e))
             })?;
             let public_key = private_key.to_public_key();

@@ -33,25 +33,29 @@ Two questions decide each entry:
 
 ## RUSTSEC-2023-0071 - `rsa` 0.9.10, Marvin timing sidechannel
 
-**Severity as published:** medium (5.9). **Fix available:** none.
+**Severity as published:** medium (5.9). **Fix available:** 0.10.0, which
+Duckle's own use is on. The 0.9.10 copy left has no upgrade to take yet.
 
 A timing sidechannel in RSA private-key operations that can, given enough
 chosen-ciphertext decryptions and timing measurements, recover the key.
 
-**Reachability: not reachable.** The `rsa` crate is used at exactly one site,
-the Snowflake key-pair authentication path in `crates/duckdb-engine/src/lib.rs`.
-What it does there:
+**Duckle's own use is fixed.** The Snowflake key-pair path in
+`crates/duckdb-engine/src/lib.rs`, the `jsonwebtoken` signing behind it and the
+SFTP client's `russh` are on `rsa` 0.10, which is constant-time. Before it,
+`jsonwebtoken` signed the Snowflake JWT with `rsa` 0.9 as well.
 
-1. Parse a private key the operator supplied, from local PEM.
-2. Derive the public key and DER-encode it.
-3. SHA-256 that, to build the `iss` claim Snowflake requires.
+**What is left: the optional `duckle-lance` sidecar.** `rsa` 0.9.10 comes in
+through `lance-io` and `opendal`, whose `reqsign` 3 signs the sidecar's own
+credential requests to Google and Azure.
 
-There is no RSA decryption in the tree, and the JWT is signed by `jsonwebtoken`,
-not by this crate. Marvin requires an attacker who can submit ciphertexts for
-decryption and measure how long each takes. Nothing here decrypts anything.
+**Reachability: not reachable.** It signs claims the sidecar builds itself, on
+the machine it runs on. Nothing an attacker sends is decrypted or signed, and
+recovering the key needs many operations on input the attacker chooses.
+`duckle-lance` is a separate sidecar binary and is not part of the engine, the
+runner or the desktop app.
 
-**Removed when:** the `rsa` crate publishes a release with constant-time
-private-key operations.
+**Removed when:** `lancedb` takes a `lance-io` release on `reqsign` 4, which no
+longer uses `rsa`. `opendal` 0.60 has moved; `lance-io` 15 has not.
 
 ---
 

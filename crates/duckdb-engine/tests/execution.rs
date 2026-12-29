@@ -8483,17 +8483,17 @@ fn snk_snowflake_jwt_auth_signs_request() {
     //  - JWT payload claims have iss = "ACCOUNT.USER.SHA256:<fp>" and
     //    sub = "ACCOUNT.USER".
     use base64::Engine as _;
-    use rsa::rand_core::OsRng;
+    use rand::rngs::SysRng;
     use rsa::pkcs8::{EncodePrivateKey, LineEnding};
-    use rsa::RsaPrivateKey;
+    use rsa::PrivateKey;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::mpsc;
     use std::time::Duration;
 
     let engine = engine_or_skip!();
-    let mut rng = OsRng;
-    let private_key = RsaPrivateKey::new(&mut rng, 2048).expect("rsa keygen");
+    let mut rng = SysRng;
+    let private_key = PrivateKey::new(&mut rng, 2048).expect("rsa keygen");
     let pem = private_key
         .to_pkcs8_pem(LineEnding::LF)
         .expect("serialize pem")
@@ -8598,17 +8598,17 @@ fn snk_snowflake_jwt_uses_account_locator_for_privatelink() {
     // this isolates exactly what the account value controls: the JWT claims.
     // We capture the real request and decode the JWT actually sent on the wire.
     use base64::Engine as _;
-    use rsa::rand_core::OsRng;
+    use rand::rngs::SysRng;
     use rsa::pkcs8::{EncodePrivateKey, LineEnding};
-    use rsa::RsaPrivateKey;
+    use rsa::PrivateKey;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::mpsc;
     use std::time::Duration;
 
     let engine = engine_or_skip!();
-    let mut rng = OsRng;
-    let private_key = RsaPrivateKey::new(&mut rng, 2048).expect("rsa keygen");
+    let mut rng = SysRng;
+    let private_key = PrivateKey::new(&mut rng, 2048).expect("rsa keygen");
     let pem = private_key
         .to_pkcs8_pem(LineEnding::LF)
         .expect("serialize pem")
@@ -14400,7 +14400,7 @@ fn throwaway_rsa_key() -> &'static (String, String) {
     static KEY: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
     KEY.get_or_init(|| {
         use rsa::pkcs8::{EncodePrivateKey, EncodePublicKey, LineEnding};
-        let key = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 1024).expect("a test key");
+        let key = rsa::PrivateKey::new(&mut rand::rngs::SysRng, 1024).expect("a test key");
         let private = key.to_pkcs8_pem(LineEnding::LF).expect("pem").to_string();
         let public = key.to_public_key().to_public_key_pem(LineEnding::LF).expect("pem");
         (private, public)

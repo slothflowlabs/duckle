@@ -48,7 +48,7 @@ base64 = "0.23"
 getrandom = "0.4"
 # #310: OIDC ID-token verification (RS256 over a JWKS key). Already in the tree
 # via the engine's Snowflake JWT signing, so no new dependency to the graph.
-jsonwebtoken = { version = "11", default-features = false, features = ["use_pem", "rust_crypto"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["use_pem", "rust_crypto"] }
 # The shared HTTP transport lives in the engine and hands back a ureq Agent, so
 # the type has to be nameable here.
 ureq = { version = "2.10", default-features = false, features = ["tls", "json"] }

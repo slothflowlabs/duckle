@@ -13,13 +13,15 @@
 
 [advisories]
 ignore = [
-    # rsa 0.9 - Marvin timing sidechannel. No fixed version exists upstream.
-    # NOT REACHABLE: the crate is used at one site (crates/duckdb-engine, the
-    # Snowflake key-pair auth path) to read a LOCAL private key and derive the
-    # public-key SHA-256 fingerprint for the JWT issuer string. There is no RSA
-    # decryption anywhere in the tree, and the JWT itself is signed by
-    # jsonwebtoken. Marvin requires chosen-ciphertext decryption timing.
-    # Remove when: the rsa crate publishes a constant-time release.
+    # rsa 0.9 - Marvin timing sidechannel. Fixed in 0.10, which Duckle's own
+    # Snowflake key-pair path, jsonwebtoken and russh are on. The 0.9 copy left
+    # comes only through the optional duckle-lance sidecar: lance-io and opendal
+    # sign the sidecar's own Google and Azure credential requests with it,
+    # through reqsign 3. NOT REACHABLE: an attacker chooses nothing it decrypts
+    # or signs, and the sidecar is not part of the engine, the runner or the
+    # desktop app.
+    # Remove when: lancedb takes a lance-io on reqsign 4, which has no rsa
+    # (opendal 0.60 has moved; lance-io 15 has not).
     "RUSTSEC-2023-0071",
 
     # quick-xml 0.40 - denial of service on hostile XML.

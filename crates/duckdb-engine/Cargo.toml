@@ -55,8 +55,8 @@ mysql_async = { version = "0.37", default-features = false, features = ["minimal
 # derives the public-key fingerprint, and signs the standard
 # Snowflake claims (iss / sub / iat / exp). PAT bearer auth is also
 # supported and doesn't pull these in.
-jsonwebtoken = { version = "11", default-features = false, features = ["use_pem", "rust_crypto"] }
-rsa = { version = "0.9", features = ["pem", "sha2"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["use_pem", "rust_crypto"] }
+rsa = "0.10"
 sha2 = "0.11"
 # #311: OpenLineage requires runId to be a UUID, and Duckle run ids are readable
 # strings, so they are mapped by name. v5 is the name-based flavour.
@@ -181,8 +181,21 @@ suppaftp = { version = "12", default-features = false, features = ["rustls-ring"
 # uses, building on all release targets incl. windows-arm64). russh is
 # async; run_sftp_source wraps it in block_on like the mongo / tiberius
 # sources to stay synchronous. Host-key/fingerprint is enforced in russh's
-# check_server_key callback.
-russh = { version = "0.65.1", default-features = false, features = ["ring", "flate2", "rsa"] }
+# check_server_key callback. Since 0.66 each cipher, key exchange and key
+# type is a feature, all on by default: the list is what 0.65 offered a
+# server, so the same servers connect, and passphrase and PuTTY keys load.
+# ML-KEM over NIST curves and ML-DSA keys are new in 0.66 and left off.
+russh = { version = "0.66.2", default-features = false, features = [
+    "ring",
+    "flate2",
+    "rsa",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "kex-dh",
+    "kex-mlkem",
+    "key-ecdsa",
+    "key-encryption",
+] }
 russh-sftp = "2.3"
 # System clipboard reader (src.clipboard). Text-only - image-data is
 # off because we never round-trip images through pipelines. arboard
