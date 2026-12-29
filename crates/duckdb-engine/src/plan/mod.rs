@@ -850,6 +850,60 @@ pub(crate) fn run_var_names(doc: &PipelineDoc) -> std::collections::BTreeSet<Str
         .collect()
 }
 
+/// The first run variable a step's settings name, and the setting it is named in, for
+/// a step that reads its settings as written.
+///
+/// A run variable reaches SQL, and a step the run does the work of in Rust never sees
+/// the SQL that reads the value, so a name in its settings would be used as its
+/// placeholder: a file written as `out-${day}.yaml`, a password sent as the characters
+/// of its name. Left out are the steps that put run variables in what they send (an
+/// HTTP request, #436, and a step's query run from its own copy), code, whose `${...}`
+/// is its language's own, control flow, which hands the run's values to what it runs,
+/// and the run's own messages and checks. A note is only ever read by people.
+fn run_var_read_as_written<'a>(
+    runtime: &RuntimeSpec,
+    properties: Option<&'a JsonValue>,
+    names: &'a std::collections::BTreeSet<String>,
+) -> Option<(&'a str, &'a str)> {
+    if matches!(
+        runtime,
+        RuntimeSpec::Webhook(_)
+            | RuntimeSpec::RestSource(_)
+            | RuntimeSpec::AttachParquetSource(_)
+            | RuntimeSpec::MaterializeDuckDb(_)
+            | RuntimeSpec::Javascript(_)
+            | RuntimeSpec::Python(_)
+            | RuntimeSpec::Shell(_)
+            | RuntimeSpec::Plugin(_)
+            | RuntimeSpec::RunJob { .. }
+            | RuntimeSpec::InstallFallback(_)
+            | RuntimeSpec::Iterate { .. }
+            | RuntimeSpec::Foreach { .. }
+            | RuntimeSpec::Parallelize(_)
+            | RuntimeSpec::Log { .. }
+            | RuntimeSpec::Die { .. }
+            | RuntimeSpec::Assert { .. }
+    ) {
+        return None;
+    }
+    fn named<'n>(value: &JsonValue, names: &'n std::collections::BTreeSet<String>) -> Option<&'n str> {
+        match value {
+            JsonValue::String(s) => crate::connectors::run_var_spans(s, names)
+                .first()
+                .and_then(|(_, name)| names.get(*name))
+                .map(String::as_str),
+            JsonValue::Array(items) => items.iter().find_map(|v| named(v, names)),
+            JsonValue::Object(map) => map.values().find_map(|v| named(v, names)),
+            _ => None,
+        }
+    }
+    properties?
+        .as_object()?
+        .iter()
+        .filter(|(key, _)| key.as_str() != "notes")
+        .find_map(|(key, value)| named(value, names).map(|name| (key.as_str(), name)))
+}
+
 /// A node's SQL name, when it names something other than the node's own relation.
 ///
 /// The name becomes a DuckDB view, and DuckDB identifiers ignore ASCII case - and
@@ -1389,6 +1443,10 @@ pub fn compile_partial(
     // materialized TABLEs that survive across the per-stage processes (#87).
     compile_impl(&filtered, false)
 }
+
+/// What a custom query against an attached catalog runs with, so the catalog's own
+/// table names resolve as they do in its own client (#117).
+const CATALOG_SEARCH_PATH: &str = "SET search_path='duckle_src'; ";
 
 /// Remote / catalog sources that, when exactly one stage consumes them, take
 /// the COPY-to-parquet fast path instead of a run-db table insert (see
@@ -2072,7 +2130,42 @@ fn compile_impl(pipeline: &PipelineDoc, allow_view_upgrade: bool) -> Result<Comp
     if !run_vars.is_empty() {
         for s in stages.iter_mut() {
             if s.component_id != "ctl.setvar" {
+                // Anywhere else a name would be used as its placeholder, so it is refused.
+                let props = pipeline
+                    .nodes
+                    .iter()
+                    .find(|n| n.id == s.node_id)
+                    .and_then(|n| n.data.properties.as_ref());
+                if let Some((key, name)) =
+                    s.runtime.as_ref().and_then(|rt| run_var_read_as_written(rt, props, &run_vars))
+                {
+                    return Err(EngineError::Config(format!(
+                        "{}: the run variable `{name}` is named in the `{key}` setting, which this \
+                         step reads as written, so it would be used as its placeholder. A run \
+                         variable reaches a step's SQL, and the URL and headers of an HTTP step",
+                        s.component_id
+                    )));
+                }
                 s.sql = read_run_vars(&s.sql, &run_vars);
+                // Reading a source once into a file, and materializing a step to one,
+                // run their own copy of the step's query: it is filled the same way.
+                match s.runtime.as_mut() {
+                    Some(RuntimeSpec::AttachParquetSource(spec)) => {
+                        let body = read_run_vars(&spec.body, &run_vars);
+                        // The value is read from the run's own database, which a custom
+                        // query's catalog search path would not otherwise reach.
+                        if body != spec.body {
+                            spec.attach = spec
+                                .attach
+                                .replace(CATALOG_SEARCH_PATH, "SET search_path='duckle_src,main'; ");
+                        }
+                        spec.body = body;
+                    }
+                    Some(RuntimeSpec::MaterializeDuckDb(spec)) => {
+                        spec.body = read_run_vars(&spec.body, &run_vars);
+                    }
+                    _ => {}
+                }
             }
         }
     }
@@ -8861,7 +8954,7 @@ fn build_stage(
             attach_view = false;
             attach_parquet_source = Some(AttachParquetSourceSpec {
                 node_id: node.id.clone(),
-                attach: format!("{}SET search_path='duckle_src'; ", attach),
+                attach: format!("{attach}{CATALOG_SEARCH_PATH}"),
                 body: body.to_string(),
             });
         }

@@ -4402,6 +4402,11 @@ own, as a whole string literal (`'${name}'`, the usual way to write a value into
 `WHERE` clause, where the quotes come off with it), or inside a longer literal, which
 is joined around it. A name a node sets this way is left for the run to fill in, so a
 static context entry of the same name does not pre-empt it.
+The same goes for SQL a step runs once into a file: a database or catalog source
+copied once to a local file, and a step materialized to disk or to a DuckDB file. A
+setting a step reads as written, such as a YAML sink's output path, cannot take one:
+naming a run variable there fails the check before the run starts, instead of
+writing a file named after the placeholder.
 
 It also travels into whatever the pipeline runs. A Run Job, an Iterate or a For Each
 started after the value was worked out hands it to the child as `${name}`, and on again

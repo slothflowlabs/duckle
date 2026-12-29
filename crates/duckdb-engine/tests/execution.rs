@@ -21233,6 +21233,143 @@ fn a_run_variable_reaches_a_later_step_on_either_execution_path() {
     }
 }
 
+/// Materialize "disk" and "duckdb" write a step's rows to a file before the next
+/// step reads them, and the run does it from its own copy of the step's SQL. The
+/// plan filled run variables into the step SQL alone, so on those two paths a value
+/// went out as its placeholder.
+#[test]
+fn a_run_variable_reaches_a_step_materialized_to_a_file() {
+    let engine = engine_or_skip!();
+    for materialize in ["disk", "duckdb"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let csv = write_file(tmp.path(), "in.csv", "id,d\n1,2025-01-01\n2,2025-03-09\n3,2025-02-02\n");
+        let out = out_path(tmp.path(), "out.csv");
+        let d = doc(
+            json!([
+                node("s", "src.csv", json!({ "path": csv, "hasHeader": true })),
+                node("v", "ctl.setvar", json!({ "name": "latest", "value": "max(d)" })),
+                node("q", "code.sql", json!({
+                    "sql": "SELECT * FROM input WHERE d = '${latest}'", "materialize": materialize
+                })),
+                node("k", "snk.csv", json!({ "path": out, "hasHeader": true })),
+            ]),
+            json!([main_edge("e1", "s", "v"), main_edge("e2", "v", "q"), main_edge("e3", "q", "k")]),
+        );
+        let r = engine.execute_pipeline(&d);
+        assert_eq!(r.status, "ok", "materialize={materialize}: {:?}", r.error);
+        assert_eq!(
+            scalar_string(&format!("SELECT string_agg(id::VARCHAR, ',') FROM read_csv_auto('{}')", out)),
+            "2",
+            "materialize={materialize}"
+        );
+    }
+}
+
+/// A catalog source one step reads is copied once to a parquet file, with the
+/// catalog on the search path so a custom query's own table names resolve (#117).
+/// That copy is not the step SQL the plan fills, so a value in the query went out
+/// as its placeholder. Filled, the value is read from the run's own database, which
+/// the search path then has to reach as well.
+#[test]
+fn a_run_variable_reaches_a_catalog_query_that_is_read_once() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    let rows = write_file(tmp.path(), "orders.csv", "id,d\n1,2025-01-01\n2,2025-03-09\n3,2025-02-02\n");
+    let cutoff = write_file(tmp.path(), "cutoff.csv", "d\n2025-02-15\n");
+    let catalog = out_path(tmp.path(), "lake.duckdb");
+    let out = out_path(tmp.path(), "out.csv");
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("s", "src.csv", json!({ "path": rows, "hasHeader": true })),
+            node("w", "snk.ducklake", json!({
+                "path": catalog, "schemaName": "main", "tableName": "orders", "mode": "overwrite"
+            })),
+        ]),
+        json!([main_edge("e", "s", "w")]),
+    ));
+    assert_eq!(r.status, "ok", "the catalog was not written: {:?}", r.error);
+    let r = engine.execute_pipeline(&doc(
+        json!([
+            node("c", "src.csv", json!({ "path": cutoff, "hasHeader": true })),
+            node("v", "ctl.setvar", json!({ "name": "since", "value": "max(d)" })),
+            node("r", "src.ducklake", json!({
+                "path": catalog, "mode": "sql", "sql": "SELECT id FROM orders WHERE d > '${since}'"
+            })),
+            node("k", "snk.csv", json!({ "path": out, "hasHeader": true })),
+        ]),
+        json!([main_edge("e1", "c", "v"), main_edge("e2", "v", "r"), main_edge("e3", "r", "k")]),
+    ));
+    assert_eq!(r.status, "ok", "{:?}", r.error);
+    assert_eq!(
+        scalar_string(&format!("SELECT string_agg(id::VARCHAR, ',') FROM read_csv_auto('{}')", out)),
+        "2"
+    );
+}
+
+/// A step the run does the work of reads its settings as written, so a run variable
+/// named in one was used as its placeholder: here a file written under a name with
+/// `${day}` in it. It is refused when the pipeline is checked, naming the variable and
+/// the setting, and nothing is written.
+#[test]
+fn a_run_variable_a_step_reads_as_written_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let csv = write_file(tmp.path(), "in.csv", "id,d\n1,2025-01-01\n");
+    let out = out_path(tmp.path(), "out-${day}.yaml");
+    let d = doc(
+        json!([
+            node("s", "src.csv", json!({ "path": csv, "hasHeader": true })),
+            node("v", "ctl.setvar", json!({ "name": "day", "value": "max(d)" })),
+            node("y", "snk.yaml", json!({ "path": out })),
+        ]),
+        json!([main_edge("e1", "s", "v"), main_edge("e2", "v", "y")]),
+    );
+    let err = match duckle_duckdb_engine::plan::compile(&d) {
+        Ok(_) => panic!("a placeholder the step would use as written was accepted"),
+        Err(e) => e.to_string(),
+    };
+    assert!(err.contains("`day`") && err.contains("`path`"), "{err}");
+    let engine = engine_or_skip!();
+    let r = engine.execute_pipeline(&d);
+    assert_eq!(r.status, "error");
+    assert!(!std::path::Path::new(&out).exists(), "a file was written under the placeholder's name");
+}
+
+/// What that refusal leaves alone: code, where `${...}` is the language's own, the
+/// run's own messages and checks, a child pipeline's variables, which the child is
+/// handed, and a note, which only people read.
+#[test]
+fn a_run_variable_named_in_code_a_message_or_a_note_is_left_alone() {
+    let d = doc(
+        json!([
+            node("s", "src.csv", json!({ "path": "in.csv", "hasHeader": true })),
+            node("v", "ctl.setvar", json!({ "name": "day", "value": "max(d)" })),
+            node("j", "code.javascript", json!({ "code": "row.label = `${day}`; return row;" })),
+            node("h", "code.shell", json!({ "code": "echo ${day}" })),
+            node("p", "code.python", json!({ "code": "row['label'] = '${day}'" })),
+            node("l", "ctl.log", json!({ "message": "read up to ${day}" })),
+            node("x", "ctl.die", json!({ "message": "nothing after ${day}", "condition": "no-rows" })),
+            node("a", "qa.assert", json!({ "description": "rows up to ${day}", "expression": "count(*) > 0" })),
+            node("r", "ctl.runjob", json!({
+                "pipelineRef": "child.json", "contextVariables": { "since": "${day}" }
+            })),
+            node("c", "src.clipboard", json!({ "notes": "pasted once ${day} is known" })),
+        ]),
+        json!([
+            main_edge("e1", "s", "v"),
+            main_edge("e2", "v", "j"),
+            main_edge("e3", "v", "h"),
+            main_edge("e4", "v", "p"),
+            main_edge("e5", "v", "l"),
+            main_edge("e6", "v", "x"),
+            main_edge("e7", "v", "a"),
+            main_edge("e8", "v", "r"),
+        ]),
+    );
+    if let Err(e) = duckle_duckdb_engine::plan::compile(&d) {
+        panic!("{e}");
+    }
+}
+
 /// #436: a value the run works out reaches a REST request. Set Run Variable's value
 /// was read in SQL and nowhere else, so a token it set went out as the characters of
 /// its placeholder and the API answered 401. It goes into a header as it is, and into

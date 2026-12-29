@@ -27499,7 +27499,7 @@ fn percent_encode_path(s: &str) -> String {
 /// step in this pipeline sets: where it is, and the name. Every other `${...}`
 /// belongs to some other pass and is left as it is, as `plan::read_run_vars`
 /// leaves it in SQL.
-fn run_var_spans<'t>(
+pub(crate) fn run_var_spans<'t>(
     text: &'t str,
     names: &std::collections::BTreeSet<String>,
 ) -> Vec<(std::ops::Range<usize>, &'t str)> {
