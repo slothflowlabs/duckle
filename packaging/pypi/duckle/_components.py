@@ -1041,7 +1041,7 @@ COMPONENTS = {
     'src.iceberg': {
         'kind': 'source',
         'summary': 'Read Iceberg tables via DuckDB iceberg_scan',
-        'params': ['catalog', 'path', 'catalogUri', 'warehouse', 'namespace', 'table', 'authType', 'clientId', 'clientSecret', 'oauth2ServerUri', 'oauth2Scope', 'token', 'connectionRef', 'accessKey', 'secretKey', 'sessionToken', 'region', 'endpoint', 'urlStyle', 'useSsl'],
+        'params': ['catalog', 'path', 'versionGuessing', 'catalogUri', 'warehouse', 'namespace', 'table', 'authType', 'clientId', 'clientSecret', 'oauth2ServerUri', 'oauth2Scope', 'token', 'connectionRef', 'accessKey', 'secretKey', 'sessionToken', 'region', 'endpoint', 'urlStyle', 'useSsl'],
     },
     'src.influxdb': {
         'kind': 'source',
