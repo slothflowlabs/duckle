@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { LANGUAGES } from './languages';
 
 // Tiny topbar dropdown to switch UI language. The native name is what
-// shows when collapsed so a Spanish user sees "Espanol", an Arabic user
+// shows when collapsed so a Spanish user sees "Español", an Arabic user
 // sees the Arabic name, etc. - they recognise their language without
 // having to guess at the English label.
 export default function LanguageSelector() {
