@@ -56,7 +56,9 @@
     "importJson": "Tuo .duckle.json...",
     "importJsonDesc": "Avaa kannettava JSON uutena putkena",
     "importJob": "Tuo Talend-työ...",
-    "importJobDesc": "Muunna Talendin .item-työ putkeksi"
+    "importJobDesc": "Muunna Talendin .item-työ putkeksi",
+    "deploy": "Ota käyttöön palvelimella…",
+    "deployDesc": "Lähetä tämä putki omalle palvelimellesi"
   },
   "palette": {
     "sources": "Lähteet",
@@ -134,7 +136,10 @@
     "thinking": "Ajattelu...",
     "placeholder": "Kuvaile mitä tarvitset...",
     "sendAria": "Lähetä",
-    "sendTooltip": "Lähetä (Enter)"
+    "sendTooltip": "Lähetä (Enter)",
+    "modelLabel": "Chat-malli",
+    "modelBody": "Avustaja toimii kokonaan koneellasi - ei API-avaimia, ei pilvikutsuja. Valitse laitteistollesi sopiva malli.",
+    "installCtaSized": "Asenna ({{size}})"
   },
   "properties": {
     "nothingSelected": "Mitään ei valittu",
@@ -158,7 +163,12 @@
     "noSchema": "Ei kaaviota vielä",
     "noSchemaDesc": "Suorita skeeman automaattinen tunnistus (Schema-välilehti) tai liitä ylävirran solmu nähdäksesi esimerkkitiedot tästä.",
     "noSample": "Ei näyterivejä",
-    "noSampleDescHtml": "Napsauta Schema-välilehden <b>Automaattinen tunnistus</b> ottaaksesi näytteen tai suorita putki täyttääksesi sen."
+    "noSampleDescHtml": "Napsauta Schema-välilehden <b>Automaattinen tunnistus</b> ottaaksesi näytteen tai suorita putki täyttääksesi sen.",
+    "expandPanel": "Laajenna paneeli",
+    "collapsePanel": "Tiivistä paneeli",
+    "sqlName": "SQL-nimi",
+    "optional": "(valinnainen)",
+    "sqlNameHelp": "Viittaa tähän solmuun tällä nimellä Raw / Pure SQL -solmuissa. Oletusarvona on solmun id."
   },
   "bottom": {
     "problems": "Ongelmia",
@@ -194,7 +204,9 @@
     "nodes": "solmut",
     "edges": "reunat",
     "engineLabel": "Moottori:",
-    "runtimeLabel": "Kesto:"
+    "runtimeLabel": "Kesto:",
+    "reportBug": "Ilmoita virheestä",
+    "support": "Ilmoita virheestä tai pyydä apua Discordissamme"
   },
   "engine": {
     "label": "Moottori",
@@ -253,5 +265,26 @@
       "operate": "Käytä",
       "govern": "Hallinnoi"
     }
+  },
+  "account": {
+    "menu": "Tili",
+    "switch": "Vaihda tiliä",
+    "add": "Lisää tili",
+    "addTitle": "Lisää tili",
+    "edit": "Muokkaa",
+    "editTitle": "Muokkaa tiliä",
+    "remove": "Poista",
+    "create": "Luo tili",
+    "username": "Käyttäjänimi",
+    "usernamePlaceholder": "Nimesi",
+    "avatarPick": "Valitse kuva (valinnainen)",
+    "avatarRemove": "Poista kuva",
+    "setupTitle": "Tervetuloa Duckleen",
+    "setupBody": "Valitse nimi tilillesi. Voit lisätä useampia tilejä ja vaihtaa niiden välillä milloin tahansa. Profiilit tallennetaan vain tälle laitteelle, eikä niitä lähetetä minnekään."
+  },
+  "workspace": {
+    "loadError": "Työtilaa ei voitu avata: {{file}} sisältää virheellistä JSONia. Korjaa tai palauta tiedosto ja lataa uudelleen. Muokkaus on keskeytetty, jotta muut tiedostosi pysyvät turvassa.",
+    "partialLoad": "{{count}} kohdetta ei voitu lukea (virheellinen JSON): {{files}}. Loput työtilastasi latautuivat normaalisti.",
+    "reload": "Lataa uudelleen"
   }
 }

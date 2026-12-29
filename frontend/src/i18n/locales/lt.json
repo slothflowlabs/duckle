@@ -56,7 +56,9 @@
     "importJson": "Importuoti .duckle.json...",
     "importJsonDesc": "Atidarykite nešiojamąjį JSON kaip naują konvejerį",
     "importJob": "Importuoti Talend užduotį...",
-    "importJobDesc": "Paversti Talend .item užduotį konvejeriu"
+    "importJobDesc": "Paversti Talend .item užduotį konvejeriu",
+    "deploy": "Įdiegti serveryje…",
+    "deployDesc": "Nusiųskite šį konvejerį į savo serverį"
   },
   "palette": {
     "sources": "Šaltiniai",
@@ -134,7 +136,10 @@
     "thinking": "Galvoju...",
     "placeholder": "Aprašyk ko tau reikia...",
     "sendAria": "Siųsti",
-    "sendTooltip": "Siųsti (įvesti)"
+    "sendTooltip": "Siųsti (įvesti)",
+    "modelLabel": "Pokalbio modelis",
+    "modelBody": "Asistentas veikia tik jūsų kompiuteryje – be API raktų, be kreipimųsi į debesį. Pasirinkite modelį, tinkantį jūsų įrangai.",
+    "installCtaSized": "Įdiegti ({{size}})"
   },
   "properties": {
     "nothingSelected": "Nieko nepasirinkta",
@@ -158,7 +163,12 @@
     "noSchema": "Dar nėra schemos",
     "noSchemaDesc": "Paleiskite automatinį schemos aptikimą (skirtukas Schema) arba prijunkite aukštyn esantį mazgą, kad pamatytumėte pavyzdinius duomenis.",
     "noSample": "Nėra pavyzdinių eilučių",
-    "noSampleDescHtml": "Spustelėkite <b>Automatinis aptikimas</b> skirtuke Schema, kad paimtumėte pavyzdį, arba paleiskite konvejerį, kad jį užpildytumėte."
+    "noSampleDescHtml": "Spustelėkite <b>Automatinis aptikimas</b> skirtuke Schema, kad paimtumėte pavyzdį, arba paleiskite konvejerį, kad jį užpildytumėte.",
+    "expandPanel": "Išskleisti skydelį",
+    "collapsePanel": "Sutraukti skydelį",
+    "sqlName": "SQL pavadinimas",
+    "optional": "(nebūtina)",
+    "sqlNameHelp": "Naudokite šį pavadinimą nuorodai į šį mazgą Raw / Pure SQL mazguose. Pagal numatytuosius nustatymus naudojamas mazgo ID."
   },
   "bottom": {
     "problems": "Problemos",
@@ -194,7 +204,9 @@
     "nodes": "mazgai",
     "edges": "briaunos",
     "engineLabel": "Variklis:",
-    "runtimeLabel": "Veikimo laikas:"
+    "runtimeLabel": "Veikimo laikas:",
+    "reportBug": "Pranešti apie klaidą",
+    "support": "Praneškite apie klaidą arba gaukite pagalbos mūsų Discord"
   },
   "engine": {
     "label": "Variklis",
@@ -253,5 +265,26 @@
       "operate": "Valdymas",
       "govern": "Priežiūra"
     }
+  },
+  "account": {
+    "menu": "Paskyra",
+    "switch": "Pakeisti paskyrą",
+    "add": "Pridėti paskyrą",
+    "addTitle": "Pridėti paskyrą",
+    "edit": "Redaguoti",
+    "editTitle": "Redaguoti paskyrą",
+    "remove": "Pašalinti",
+    "create": "Sukurti paskyrą",
+    "username": "Vartotojo vardas",
+    "usernamePlaceholder": "Jūsų vardas",
+    "avatarPick": "Pasirinkite nuotrauką (nebūtina)",
+    "avatarRemove": "Pašalinti nuotrauką",
+    "setupTitle": "Sveiki atvykę į Duckle",
+    "setupBody": "Pasirinkite paskyros vardą. Galite pridėti daugiau paskyrų ir bet kada tarp jų persijungti. Profiliai saugomi tik šiame įrenginyje ir niekada niekur nesiunčiami."
+  },
+  "workspace": {
+    "loadError": "Nepavyko atidaryti šios darbo srities: faile {{file}} yra netinkamas JSON. Pataisykite arba atkurkite failą, tada įkelkite iš naujo. Redagavimas sustabdytas, kad kiti jūsų failai būtų saugūs.",
+    "partialLoad": "Nepavyko perskaityti {{count}} elementų (netinkamas JSON): {{files}}. Likusi darbo srities dalis įkelta įprastai.",
+    "reload": "Įkelti iš naujo"
   }
 }

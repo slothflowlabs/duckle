@@ -56,7 +56,9 @@
     "importJson": ".duckle.json içe aktar...",
     "importJsonDesc": "Taşınabilir bir JSON'u yeni işlem hattı olarak aç",
     "importJob": "Talend işini içe aktar...",
-    "importJobDesc": "Bir Talend .item işini işlem hattına dönüştür"
+    "importJobDesc": "Bir Talend .item işini işlem hattına dönüştür",
+    "deploy": "Sunucuya dağıt…",
+    "deployDesc": "Bu işlem hattını kendi sunucunuza gönderin"
   },
   "palette": {
     "sources": "Kaynaklar",
@@ -134,7 +136,10 @@
     "thinking": "Düşünüyor...",
     "placeholder": "Neye ihtiyacınız olduğunu yazın...",
     "sendAria": "Gönder",
-    "sendTooltip": "Gönder (Enter)"
+    "sendTooltip": "Gönder (Enter)",
+    "modelLabel": "Sohbet modeli",
+    "modelBody": "Asistan tamamen kendi makinenizde çalışır; API anahtarı veya bulut çağrısı gerektirmez. Donanımınıza en uygun modeli seçin.",
+    "installCtaSized": "Kur ({{size}})"
   },
   "properties": {
     "nothingSelected": "Hiçbir şey seçilmedi",
@@ -158,7 +163,12 @@
     "noSchema": "Henüz şema yok",
     "noSchemaDesc": "Örnek verileri burada görmek için şema algılamayı çalıştırın (Şema sekmesi) veya önceki bir düğümü bağlayın.",
     "noSample": "Örnek satır yok",
-    "noSampleDescHtml": "Örnek almak için Şema sekmesinde <b>Otomatik algıla</b> düğmesine tıklayın ya da işlem hattını çalıştırın."
+    "noSampleDescHtml": "Örnek almak için Şema sekmesinde <b>Otomatik algıla</b> düğmesine tıklayın ya da işlem hattını çalıştırın.",
+    "expandPanel": "Paneli genişlet",
+    "collapsePanel": "Paneli daralt",
+    "sqlName": "SQL adı",
+    "optional": "(isteğe bağlı)",
+    "sqlNameHelp": "Raw / Pure SQL düğümlerinde bu düğüme bu isimle atıfta bulunun. Varsayılan olarak düğüm kimliği (id) kullanılır."
   },
   "bottom": {
     "problems": "Sorunlar",
@@ -194,7 +204,9 @@
     "nodes": "düğüm",
     "edges": "kenar",
     "engineLabel": "Motor:",
-    "runtimeLabel": "Çalışma ortamı:"
+    "runtimeLabel": "Çalışma ortamı:",
+    "reportBug": "Hata bildir",
+    "support": "Hata bildirin veya Discord'umuzdan yardım alın"
   },
   "engine": {
     "label": "Motor",
@@ -253,5 +265,26 @@
       "operate": "İşlet",
       "govern": "Yönet"
     }
+  },
+  "account": {
+    "menu": "Hesap",
+    "switch": "Hesap değiştir",
+    "add": "Hesap ekle",
+    "addTitle": "Hesap ekle",
+    "edit": "Düzenle",
+    "editTitle": "Hesabı düzenle",
+    "remove": "Kaldır",
+    "create": "Hesap oluştur",
+    "username": "Kullanıcı adı",
+    "usernamePlaceholder": "Adınız",
+    "avatarPick": "Bir resim seçin (isteğe bağlı)",
+    "avatarRemove": "Resmi kaldır",
+    "setupTitle": "Duckle'a hoş geldiniz",
+    "setupBody": "Hesabınız için bir ad seçin. Daha fazla hesap ekleyebilir ve aralarında istediğiniz zaman geçiş yapabilirsiniz. Profiller yalnızca bu cihazda saklanır ve asla başka bir yere gönderilmez."
+  },
+  "workspace": {
+    "loadError": "Bu çalışma alanı açılamadı: {{file}} geçersiz JSON içeriyor. Dosyayı düzeltin veya geri yükleyin, ardından yeniden yükleyin. Diğer dosyalarınızın güvende kalması için düzenleme duraklatıldı.",
+    "partialLoad": "{{count}} öğe okunamadı (geçersiz JSON): {{files}}. Çalışma alanınızın geri kalanı normal şekilde yüklendi.",
+    "reload": "Yeniden yükle"
   }
 }

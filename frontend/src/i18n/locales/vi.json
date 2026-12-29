@@ -56,7 +56,9 @@
     "importJson": "Nhập .duckle.json...",
     "importJsonDesc": "Mở một JSON di động thành pipeline mới",
     "importJob": "Nhập job Talend...",
-    "importJobDesc": "Chuyển một job Talend .item thành pipeline"
+    "importJobDesc": "Chuyển một job Talend .item thành pipeline",
+    "deploy": "Triển khai lên máy chủ…",
+    "deployDesc": "Gửi pipeline này đến máy chủ mà bạn sở hữu"
   },
   "palette": {
     "sources": "Nguồn",
@@ -134,7 +136,10 @@
     "thinking": "Đang suy nghĩ...",
     "placeholder": "Mô tả điều bạn cần...",
     "sendAria": "Gửi",
-    "sendTooltip": "Gửi (Enter)"
+    "sendTooltip": "Gửi (Enter)",
+    "modelLabel": "Mô hình chat",
+    "modelBody": "Trợ lý chạy hoàn toàn trên máy của bạn - không cần khóa API, không gọi đám mây. Hãy chọn mô hình phù hợp với phần cứng của bạn.",
+    "installCtaSized": "Cài đặt ({{size}})"
   },
   "properties": {
     "nothingSelected": "Chưa chọn gì",
@@ -158,7 +163,12 @@
     "noSchema": "Chưa có lược đồ",
     "noSchemaDesc": "Chạy tự phát hiện lược đồ (thẻ Lược đồ) hoặc nối một nút phía trước để xem dữ liệu mẫu ở đây.",
     "noSample": "Không có hàng mẫu",
-    "noSampleDescHtml": "Nhấp <b>Tự phát hiện</b> trên thẻ Lược đồ để lấy mẫu, hoặc chạy pipeline để điền vào đây."
+    "noSampleDescHtml": "Nhấp <b>Tự phát hiện</b> trên thẻ Lược đồ để lấy mẫu, hoặc chạy pipeline để điền vào đây.",
+    "expandPanel": "Mở rộng bảng",
+    "collapsePanel": "Thu gọn bảng",
+    "sqlName": "Tên SQL",
+    "optional": "(tùy chọn)",
+    "sqlNameHelp": "Tham chiếu nút này bằng tên này trong các nút Raw / Pure SQL. Mặc định là ID của nút."
   },
   "bottom": {
     "problems": "Vấn đề",
@@ -194,7 +204,9 @@
     "nodes": "nút",
     "edges": "cạnh",
     "engineLabel": "Công cụ:",
-    "runtimeLabel": "Môi trường chạy:"
+    "runtimeLabel": "Môi trường chạy:",
+    "reportBug": "Báo lỗi",
+    "support": "Báo lỗi hoặc nhận hỗ trợ trên Discord của chúng tôi"
   },
   "engine": {
     "label": "Công cụ",
@@ -253,5 +265,26 @@
       "operate": "Vận hành",
       "govern": "Quản trị"
     }
+  },
+  "account": {
+    "menu": "Tài khoản",
+    "switch": "Chuyển tài khoản",
+    "add": "Thêm tài khoản",
+    "addTitle": "Thêm một tài khoản",
+    "edit": "Chỉnh sửa",
+    "editTitle": "Chỉnh sửa tài khoản",
+    "remove": "Gỡ bỏ",
+    "create": "Tạo tài khoản",
+    "username": "Tên người dùng",
+    "usernamePlaceholder": "Tên của bạn",
+    "avatarPick": "Chọn một ảnh (tùy chọn)",
+    "avatarRemove": "Xóa ảnh",
+    "setupTitle": "Chào mừng đến với Duckle",
+    "setupBody": "Chọn một tên cho tài khoản của bạn. Bạn có thể thêm nhiều tài khoản hơn và chuyển đổi giữa chúng bất kỳ lúc nào. Hồ sơ chỉ được lưu trữ trên thiết bị này và không bao giờ được gửi đi bất cứ đâu."
+  },
+  "workspace": {
+    "loadError": "Không thể mở không gian làm việc này: {{file}} chứa JSON không hợp lệ. Hãy sửa hoặc khôi phục tệp đó, sau đó tải lại. Việc chỉnh sửa đã bị tạm dừng để đảm bảo an toàn cho các tệp khác của bạn.",
+    "partialLoad": "{{count}} mục không thể đọc được (JSON không hợp lệ): {{files}}. Phần còn lại của không gian làm việc đã được tải bình thường.",
+    "reload": "Tải lại"
   }
 }

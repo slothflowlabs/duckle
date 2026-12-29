@@ -89,7 +89,10 @@
     "thinking": "Gondolkodom...",
     "placeholder": "Írd le, mire van szükséged...",
     "sendAria": "Elküldés",
-    "sendTooltip": "Küldés (Enter)"
+    "sendTooltip": "Küldés (Enter)",
+    "modelLabel": "Chat modell",
+    "modelBody": "Az asszisztens teljes mértékben az Ön gépén fut - nincs API-kulcs, nincs felhőhívás. Válassza ki az Ön hardverének megfelelő modellt.",
+    "installCtaSized": "Telepítés ({{size}})"
   },
   "common": {
     "save": "Mentés",
@@ -146,7 +149,9 @@
     "importJson": "Importálja a .duckle.json fájlt...",
     "importJsonDesc": "Nyisson meg egy hordozható JSON-t új folyamatként",
     "importJob": "Talend feladat importálása...",
-    "importJobDesc": "Talend .item feladat átalakítása folyamattá"
+    "importJobDesc": "Talend .item feladat átalakítása folyamattá",
+    "deploy": "Telepítés szerverre…",
+    "deployDesc": "Küldje ezt a folyamatot egy saját szerverre"
   },
   "properties": {
     "nothingSelected": "Semmi nincs kiválasztva",
@@ -170,7 +175,12 @@
     "noSchema": "Még nincs séma",
     "noSchemaDesc": "Futtassa az automatikus sémadetektálást (Séma lap), vagy csatlakoztasson egy upstream csomópontot a mintaadatok megtekintéséhez.",
     "noSample": "Nincsenek mintasorok",
-    "noSampleDescHtml": "Kattintson az <b>Automatikus felismerés</b> lehetőségre a Séma lapon a minta lekéréséhez, vagy futtassa a folyamatot a kitöltéshez."
+    "noSampleDescHtml": "Kattintson az <b>Automatikus felismerés</b> lehetőségre a Séma lapon a minta lekéréséhez, vagy futtassa a folyamatot a kitöltéshez.",
+    "expandPanel": "Panel kibontása",
+    "collapsePanel": "Panel összecsukása",
+    "sqlName": "SQL név",
+    "optional": "(opcionális)",
+    "sqlNameHelp": "Hivatkozzon erre a csomópontra ezzel a névvel a Raw / Pure SQL csomópontokban. Alapértelmezés szerint a csomópont ID-ját használja."
   },
   "bottom": {
     "problems": "Problémák",
@@ -206,7 +216,9 @@
     "nodes": "csomópontok",
     "edges": "élek",
     "engineLabel": "Motor:",
-    "runtimeLabel": "Futásidő:"
+    "runtimeLabel": "Futásidő:",
+    "reportBug": "Hibajelentés",
+    "support": "Hibajelentés vagy segítség a Discord-on"
   },
   "engine": {
     "label": "Motor",
@@ -253,5 +265,26 @@
       "operate": "Üzemeltetés",
       "govern": "Irányítás"
     }
+  },
+  "account": {
+    "menu": "Fiók",
+    "switch": "Fiók váltása",
+    "add": "Fiók hozzáadása",
+    "addTitle": "Fiók hozzáadása",
+    "edit": "Szerkesztés",
+    "editTitle": "Fiók szerkesztése",
+    "remove": "Eltávolítás",
+    "create": "Fiók létrehozása",
+    "username": "Felhasználónév",
+    "usernamePlaceholder": "Az Ön neve",
+    "avatarPick": "Válasszon egy képet (opcionális)",
+    "avatarRemove": "Kép eltávolítása",
+    "setupTitle": "Üdvözöljük a Duckle-ben",
+    "setupBody": "Válasszon egy nevet a fiókjához. Bármikor hozzáadhat újabb fiókokat, és váltani is közöttük. A profilokat csak ezen az eszközön tároljuk, és soha nem küldjük el sehova."
+  },
+  "workspace": {
+    "loadError": "Nem sikerült megnyitni ezt a munkaterületet: a(z) {{file}} érvénytelen JSON-t tartalmaz. Javítsa ki vagy állítsa vissza a fájlt, majd töltse újra. A szerkesztés szüneteltetve van, hogy a többi fájlja biztonságban maradjon.",
+    "partialLoad": "{{count}} elem nem olvasható (érvénytelen JSON): {{files}}. A munkaterület többi része normálisan betöltődött.",
+    "reload": "Újratöltés"
   }
 }

@@ -56,7 +56,9 @@
     "importJson": "Uvozi .duckle.json ...",
     "importJsonDesc": "Odprite prenosni JSON kot nov cevovod",
     "importJob": "Uvozi opravilo Talend...",
-    "importJobDesc": "Pretvori opravilo Talend .item v cevovod"
+    "importJobDesc": "Pretvori opravilo Talend .item v cevovod",
+    "deploy": "Uvedi na strežnik…",
+    "deployDesc": "Pošljite ta cevovod na strežnik, ki je v vaši lasti"
   },
   "palette": {
     "sources": "Viri",
@@ -134,7 +136,10 @@
     "thinking": "Razmišljam ...",
     "placeholder": "Opišite, kaj potrebujete ...",
     "sendAria": "Pošlji",
-    "sendTooltip": "Pošlji (Enter)"
+    "sendTooltip": "Pošlji (Enter)",
+    "modelLabel": "Model klepeta",
+    "modelBody": "Pomočnik deluje v celoti na vašem računalniku – brez ključev API, brez klicev v oblaku. Izberite model, ki ustreza vaši strojni opremi.",
+    "installCtaSized": "Namesti ({{size}})"
   },
   "properties": {
     "nothingSelected": "Nič izbranega",
@@ -158,7 +163,12 @@
     "noSchema": "Še ni sheme",
     "noSchemaDesc": "Zaženite samodejno zaznavanje sheme (zavihek Shema) ali povežite vozlišče navzgor, da si ogledate vzorčne podatke tukaj.",
     "noSample": "Ni vzorčnih vrstic",
-    "noSampleDescHtml": "Kliknite <b>Samodejno zaznaj</b> na zavihku Shema, da pridobite vzorec, ali zaženite cevovod, da to izpolnite."
+    "noSampleDescHtml": "Kliknite <b>Samodejno zaznaj</b> na zavihku Shema, da pridobite vzorec, ali zaženite cevovod, da to izpolnite.",
+    "expandPanel": "Razširi ploščo",
+    "collapsePanel": "Strni ploščo",
+    "sqlName": "SQL ime",
+    "optional": "(neobvezno)",
+    "sqlNameHelp": "V vozliščih Raw / Pure SQL se na to vozlišče sklicujte s tem imenom. Privzeto je ID vozlišča."
   },
   "bottom": {
     "problems": "Težave",
@@ -194,7 +204,9 @@
     "nodes": "vozlišča",
     "edges": "robovi",
     "engineLabel": "Motor:",
-    "runtimeLabel": "čas izvajanja:"
+    "runtimeLabel": "čas izvajanja:",
+    "reportBug": "Prijavi napako",
+    "support": "Prijavite napako ali poiščite pomoč na Discordu"
   },
   "engine": {
     "label": "Motor",
@@ -253,5 +265,26 @@
       "operate": "Delovanje",
       "govern": "Upravljanje"
     }
+  },
+  "account": {
+    "menu": "Račun",
+    "switch": "Preklopite račun",
+    "add": "Dodaj račun",
+    "addTitle": "Dodaj račun",
+    "edit": "Uredi",
+    "editTitle": "Uredi račun",
+    "remove": "Odstrani",
+    "create": "Ustvari račun",
+    "username": "Uporabniško ime",
+    "usernamePlaceholder": "Vaše ime",
+    "avatarPick": "Izberite sliko (neobvezno)",
+    "avatarRemove": "Odstrani sliko",
+    "setupTitle": "Dobrodošli v Duckle",
+    "setupBody": "Izberite ime za svoj račun. Več računov lahko dodate in med njimi kadar koli preklapljate. Profili so shranjeni le na tej napravi in se nikoli nikamor ne pošiljajo."
+  },
+  "workspace": {
+    "loadError": "Tega delovnega prostora ni bilo mogoče odpreti: {{file}} vsebuje neveljaven JSON. Popravite ali obnovite datoteko, nato jo znova naložite. Urejanje je začasno ustavljeno, da vaše druge datoteke ostanejo varne.",
+    "partialLoad": "{{count}} predmet(ov) ni bilo mogoče prebrati (neveljavno JSON): {{files}}. Preostali del vašega delovnega prostora se je naložil običajno.",
+    "reload": "Ponovno naloži"
   }
 }

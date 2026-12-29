@@ -56,7 +56,9 @@
     "importJson": "Leta .duckle.json...",
     "importJsonDesc": "Fungua JSON inayobebeka kama bomba jipya la data",
     "importJob": "Ingiza kazi ya Talend...",
-    "importJobDesc": "Badilisha kazi ya Talend .item kuwa bomba la data"
+    "importJobDesc": "Badilisha kazi ya Talend .item kuwa bomba la data",
+    "deploy": "Tuma kwenye seva…",
+    "deployDesc": "Tuma bomba hili la data kwenye seva unayomiliki"
   },
   "palette": {
     "sources": "Vyanzo",
@@ -134,7 +136,10 @@
     "thinking": "Kufikiri...",
     "placeholder": "Eleza unachohitaji...",
     "sendAria": "Tuma",
-    "sendTooltip": "Tuma (Ingiza)"
+    "sendTooltip": "Tuma (Ingiza)",
+    "modelLabel": "Muundo wa chat",
+    "modelBody": "Programu ya mratibu hutumika kabisa kwenye mashine yako - hakuna funguo za API, hakuna miito ya wingu. Chagua muundo unaofaa vifaa vyako.",
+    "installCtaSized": "Sakinisha ({{size}})"
   },
   "properties": {
     "nothingSelected": "Hakuna kilichochaguliwa",
@@ -158,7 +163,12 @@
     "noSchema": "Bado hakuna schema",
     "noSchemaDesc": "Endesha utambuzi kiotomatiki wa schema (kichupo cha Schema) au unganisha nodi ya juu ili kuona sampuli ya data hapa.",
     "noSample": "Hakuna safu mlalo za sampuli",
-    "noSampleDescHtml": "Bofya <b>Tambua kiotomatiki</b> kwenye kichupo cha Schema ili kuvuta sampuli, au endesha bomba la data ili kujaza hii."
+    "noSampleDescHtml": "Bofya <b>Tambua kiotomatiki</b> kwenye kichupo cha Schema ili kuvuta sampuli, au endesha bomba la data ili kujaza hii.",
+    "expandPanel": "Panua paneli",
+    "collapsePanel": "Kunja paneli",
+    "sqlName": "Jina la SQL",
+    "optional": "(hiari)",
+    "sqlNameHelp": "Rejelea nodi hii kwa jina hili kwenye nodi za Raw / Pure SQL. Kwa kawaida hutumia id ya nodi."
   },
   "bottom": {
     "problems": "Matatizo",
@@ -194,7 +204,9 @@
     "nodes": "nodi",
     "edges": "kingo",
     "engineLabel": "Injini:",
-    "runtimeLabel": "Muda wa utekelezaji:"
+    "runtimeLabel": "Muda wa utekelezaji:",
+    "reportBug": "Ripoti hitilafu",
+    "support": "Ripoti hitilafu au pata msaada kwenye Discord yetu"
   },
   "engine": {
     "label": "Injini",
@@ -253,5 +265,26 @@
       "operate": "Endesha",
       "govern": "Simamia"
     }
+  },
+  "account": {
+    "menu": "Akaunti",
+    "switch": "Badili akaunti",
+    "add": "Ongeza akaunti",
+    "addTitle": "Ongeza akaunti",
+    "edit": "Hariri",
+    "editTitle": "Hariri akaunti",
+    "remove": "Ondoa",
+    "create": "Unda akaunti",
+    "username": "Jina la mtumiaji",
+    "usernamePlaceholder": "Jina lako",
+    "avatarPick": "Chagua picha (hiari)",
+    "avatarRemove": "Ondoa picha",
+    "setupTitle": "Karibu kwenye Duckle",
+    "setupBody": "Chagua jina kwa ajili ya akaunti yako. Unaweza kuongeza akaunti zaidi na kubadilisha kati yake wakati wowote. Wasifu huhifadhiwa kwenye kifaa hiki tu na hautumwi popote."
+  },
+  "workspace": {
+    "loadError": "Imeshindikana kufungua eneo hili la kazi: {{file}} ina JSON isiyo sahihi. Rekebisha au rudisha faili hiyo, kisha pakia upya. Uhariri umesitishwa ili faili zako nyingine ziwe salama.",
+    "partialLoad": "Kitu (vitu) {{count}} havikuweza kusomwa (JSON isiyo sahihi): {{files}}. Sehemu nyingine ya eneo lako la kazi imepakiwa kawaida.",
+    "reload": "Pakia upya"
   }
 }

@@ -56,7 +56,9 @@
     "importJson": "Importige fail .duckle.json...",
     "importJsonDesc": "Avage kaasaskantav JSON uue konveierina",
     "importJob": "Impordi Talendi töö...",
-    "importJobDesc": "Teisenda Talendi .item-töö konveieriks"
+    "importJobDesc": "Teisenda Talendi .item-töö konveieriks",
+    "deploy": "Paigalda serverisse…",
+    "deployDesc": "Saada see konveier serverisse, mis kuulub teile"
   },
   "palette": {
     "sources": "Allikad",
@@ -134,7 +136,10 @@
     "thinking": "Mõeldes...",
     "placeholder": "Kirjeldage, mida vajate...",
     "sendAria": "Saada",
-    "sendTooltip": "Saada (sisesta)"
+    "sendTooltip": "Saada (sisesta)",
+    "modelLabel": "Vestlusmudel",
+    "modelBody": "Assistent töötab täielikult teie masinas – pole API võtmeid ega pilvepäringuid. Vali mudel, mis sobib teie riistvarale.",
+    "installCtaSized": "Installi ({{size}})"
   },
   "properties": {
     "nothingSelected": "Midagi pole valitud",
@@ -158,7 +163,12 @@
     "noSchema": "Skeemi veel pole",
     "noSchemaDesc": "Käivitage skeemi automaattuvastus (vahekaart Skeemid) või ühendage ülesvoolu sõlm, et näha siin näidisandmeid.",
     "noSample": "Näidisridu pole",
-    "noSampleDescHtml": "Näidise tõmbamiseks klõpsake vahekaardil Skeem <b>Automaattuvastus</b> või käivitage selle täitmiseks konveier."
+    "noSampleDescHtml": "Näidise tõmbamiseks klõpsake vahekaardil Skeem <b>Automaattuvastus</b> või käivitage selle täitmiseks konveier.",
+    "expandPanel": "Laienda paneeli",
+    "collapsePanel": "Ahenda paneel",
+    "sqlName": "SQL nimi",
+    "optional": "(valikuline)",
+    "sqlNameHelp": "Viidake sellele sõlmele selle nimega Raw / Pure SQL sõlmedes. Vaikimisi kasutatakse sõlme ID-d."
   },
   "bottom": {
     "problems": "Probleemid",
@@ -194,7 +204,9 @@
     "nodes": "sõlmed",
     "edges": "servad",
     "engineLabel": "Mootor:",
-    "runtimeLabel": "Kestus:"
+    "runtimeLabel": "Kestus:",
+    "reportBug": "Teata veast",
+    "support": "Teata veast või saa abi meie Discordis"
   },
   "engine": {
     "label": "Mootor",
@@ -253,5 +265,26 @@
       "operate": "Käitamine",
       "govern": "Haldus"
     }
+  },
+  "account": {
+    "menu": "Konto",
+    "switch": "Vaheta konto",
+    "add": "Lisa konto",
+    "addTitle": "Lisa konto",
+    "edit": "Muuda",
+    "editTitle": "Muuda kontot",
+    "remove": "Eemalda",
+    "create": "Loo konto",
+    "username": "Kasutajanimi",
+    "usernamePlaceholder": "Teie nimi",
+    "avatarPick": "Vali pilt (valikuline)",
+    "avatarRemove": "Eemalda pilt",
+    "setupTitle": "Tere tulemast Duckle'i",
+    "setupBody": "Valige oma kontole nimi. Saate igal ajal kontosid lisada ja nende vahel vahetada. Profiilid salvestatakse ainult selles seadmes ja neid ei saadeta kunagi kuhugi."
+  },
+  "workspace": {
+    "loadError": "Seda tööruumi ei saanud avada: {{file}} sisaldab vigast JSON-i. Parandage või taastage see fail ja laadige uuesti. Muutmine on peatatud, et teie teised failid oleksid kaitstud.",
+    "partialLoad": "{{count}} üksust ei saanud lugeda (vigane JSON): {{files}}. Ülejäänud tööruum laaditi tavapäraselt.",
+    "reload": "Laadi uuesti"
   }
 }

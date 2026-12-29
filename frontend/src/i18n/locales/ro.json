@@ -89,7 +89,10 @@
     "thinking": "Gândire",
     "placeholder": "Descrieți de ce aveți nevoie...",
     "sendAria": "Trimitere",
-    "sendTooltip": "Trimitere (Enter)"
+    "sendTooltip": "Trimitere (Enter)",
+    "modelLabel": "Model chat",
+    "modelBody": "Asistentul rulează în întregime pe mașina dvs. - fără chei API, fără apeluri în cloud. Alegeți modelul care se potrivește hardware-ului dvs.",
+    "installCtaSized": "Instalare ({{size}})"
   },
   "common": {
     "save": "Salvare",
@@ -146,7 +149,9 @@
     "importJson": "Importă .duckle.json...",
     "importJsonDesc": "Deschideți un JSON portabil ca pipeline nou",
     "importJob": "Importă job Talend...",
-    "importJobDesc": "Transformă un job Talend .item într-un pipeline"
+    "importJobDesc": "Transformă un job Talend .item într-un pipeline",
+    "deploy": "Deploy pe un server…",
+    "deployDesc": "Trimiteți acest pipeline pe un server pe care îl dețineți"
   },
   "properties": {
     "nothingSelected": "Nimic selectat",
@@ -170,7 +175,12 @@
     "noSchema": "Nicio schemă încă",
     "noSchemaDesc": "Rulați detectarea automată a schemei (fila Schemă) sau conectați un nod din amonte pentru a vedea date eșantion aici.",
     "noSample": "Fără rânduri de probă",
-    "noSampleDescHtml": "Faceți clic pe <b>Detectare automată</b> din fila Schemă pentru a extrage un eșantion sau rulați pipeline-ul pentru a completa acest lucru."
+    "noSampleDescHtml": "Faceți clic pe <b>Detectare automată</b> din fila Schemă pentru a extrage un eșantion sau rulați pipeline-ul pentru a completa acest lucru.",
+    "expandPanel": "Extindeți panoul",
+    "collapsePanel": "Restrângeți panoul",
+    "sqlName": "Nume SQL",
+    "optional": "(opțional)",
+    "sqlNameHelp": "Referiți acest nod prin acest nume în nodurile Raw / Pure SQL. Implicit este ID-ul nodului."
   },
   "bottom": {
     "problems": "Probleme",
@@ -206,7 +216,9 @@
     "nodes": "noduri",
     "edges": "marginile",
     "engineLabel": "Motor:",
-    "runtimeLabel": "Timp de rulare:"
+    "runtimeLabel": "Timp de rulare:",
+    "reportBug": "Raportați un bug",
+    "support": "Raportați un bug sau cereți ajutor pe Discord-ul nostru"
   },
   "engine": {
     "label": "Motor",
@@ -253,5 +265,26 @@
       "operate": "Operare",
       "govern": "Guvernanță"
     }
+  },
+  "account": {
+    "menu": "Cont",
+    "switch": "Schimbați contul",
+    "add": "Adăugați cont",
+    "addTitle": "Adăugați un cont",
+    "edit": "Editați",
+    "editTitle": "Editați contul",
+    "remove": "Eliminați",
+    "create": "Creați cont",
+    "username": "Nume utilizator",
+    "usernamePlaceholder": "Numele dvs.",
+    "avatarPick": "Alegeți o imagine (opțional)",
+    "avatarRemove": "Eliminați imaginea",
+    "setupTitle": "Bun venit în Duckle",
+    "setupBody": "Alegeți un nume pentru contul dvs. Puteți adăuga mai multe conturi și puteți comuta între ele oricând. Profilurile sunt stocate doar pe acest dispozitiv și nu sunt trimise nicăieri."
+  },
+  "workspace": {
+    "loadError": "Nu s-a putut deschide acest spațiu de lucru: {{file}} conține un JSON invalid. Reparați sau restaurați fișierul, apoi reîncărcați. Editarea este pauzată pentru a vă proteja celelalte fișiere.",
+    "partialLoad": "{{count}} element(e) nu au putut fi citit(e) (JSON invalid): {{files}}. Restul spațiului dvs. de lucru s-a încărcat normal.",
+    "reload": "Reîncărcați"
   }
 }

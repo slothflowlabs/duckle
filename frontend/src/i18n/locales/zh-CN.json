@@ -56,7 +56,9 @@
     "importJson": "导入.duckle.json文件",
     "importJsonDesc": "打开可移植的JSON文件作为新管道",
     "importJob": "导入 Talend 作业...",
-    "importJobDesc": "将 Talend .item 作业转换为管道"
+    "importJobDesc": "将 Talend .item 作业转换为管道",
+    "deploy": "部署到服务器…",
+    "deployDesc": "将此管道发送到您拥有的服务器"
   },
   "palette": {
     "sources": "数据源",
@@ -134,7 +136,10 @@
     "thinking": "思考中...",
     "placeholder": "描述您的需求...",
     "sendAria": "发送",
-    "sendTooltip": "发送（Enter）"
+    "sendTooltip": "发送（Enter）",
+    "modelLabel": "聊天模型",
+    "modelBody": "助手完全在您的设备上运行 - 无需 API 密钥，无云端调用。请选择适合您硬件的模型。",
+    "installCtaSized": "安装（{{size}}）"
   },
   "properties": {
     "nothingSelected": "未选中任何内容",
@@ -158,7 +163,12 @@
     "noSchema": "暂无模式",
     "noSchemaDesc": "运行模式自动检测（模式标签页）或连接上游节点以查看此处的样本数据。",
     "noSample": "暂无样本行",
-    "noSampleDescHtml": "点击模式标签页上的<b>自动检测</b>以拉取样本，或运行管道来填充此内容。"
+    "noSampleDescHtml": "点击模式标签页上的<b>自动检测</b>以拉取样本，或运行管道来填充此内容。",
+    "expandPanel": "展开面板",
+    "collapsePanel": "折叠面板",
+    "sqlName": "SQL 名称",
+    "optional": "（可选）",
+    "sqlNameHelp": "在 Raw / Pure SQL 节点中通过此名称引用该节点。默认为节点 ID。"
   },
   "bottom": {
     "problems": "问题",
@@ -194,7 +204,9 @@
     "nodes": "节点",
     "edges": "边",
     "engineLabel": "引擎：",
-    "runtimeLabel": "运行时："
+    "runtimeLabel": "运行时：",
+    "reportBug": "报告错误",
+    "support": "报告错误或在 Discord 上获取帮助"
   },
   "engine": {
     "label": "引擎",
@@ -253,5 +265,26 @@
       "operate": "运行",
       "govern": "治理"
     }
+  },
+  "account": {
+    "menu": "账户",
+    "switch": "切换账户",
+    "add": "添加账户",
+    "addTitle": "添加账户",
+    "edit": "编辑",
+    "editTitle": "编辑账户",
+    "remove": "移除",
+    "create": "创建账户",
+    "username": "用户名",
+    "usernamePlaceholder": "您的姓名",
+    "avatarPick": "选择图片（可选）",
+    "avatarRemove": "移除图片",
+    "setupTitle": "欢迎使用 Duckle",
+    "setupBody": "为您的账户选择一个名称。您可以随时添加更多账户并在它们之间进行切换。配置文件仅存储在此设备上，绝不会发送到任何地方。"
+  },
+  "workspace": {
+    "loadError": "无法打开此工作区：{{file}} 包含无效的 JSON。请修复或还原该文件，然后重新加载。编辑已暂停，以确保您的其他文件安全。",
+    "partialLoad": "{{count}} 个项目无法读取（无效 JSON）：{{files}}。工作区的其余部分已正常加载。",
+    "reload": "重新加载"
   }
 }

@@ -89,7 +89,10 @@
     "thinking": "Berpikir...",
     "placeholder": "Jelaskan apa yang perlu Anda lakukan",
     "sendAria": "Kirim",
-    "sendTooltip": "Kirim (Enter)"
+    "sendTooltip": "Kirim (Enter)",
+    "modelLabel": "Model chat",
+    "modelBody": "Asisten berjalan sepenuhnya di komputer Anda - tidak ada kunci API, tidak ada panggilan cloud. Pilih model yang sesuai dengan perangkat keras Anda.",
+    "installCtaSized": "Instal ({{size}})"
   },
   "common": {
     "save": "Simpan",
@@ -146,7 +149,9 @@
     "importJson": "Impor .duckle.json...",
     "importJsonDesc": "Buka JSON portabel sebagai pipeline baru",
     "importJob": "Impor job Talend...",
-    "importJobDesc": "Terjemahkan job Talend .item menjadi pipeline"
+    "importJobDesc": "Terjemahkan job Talend .item menjadi pipeline",
+    "deploy": "Deploy ke server…",
+    "deployDesc": "Kirim pipeline ini ke server milik Anda"
   },
   "properties": {
     "nothingSelected": "Tidak ada yang dipilih",
@@ -170,7 +175,12 @@
     "noSchema": "Belum ada skema",
     "noSchemaDesc": "Jalankan deteksi otomatis skema (tab Skema) atau sambungkan node upstream untuk melihat data sampel di sini.",
     "noSample": "Tidak ada baris sampel",
-    "noSampleDescHtml": "Klik <b>Deteksi Otomatis</b> pada tab Skema untuk mengambil sampel, atau jalankan pipeline untuk mengisinya."
+    "noSampleDescHtml": "Klik <b>Deteksi Otomatis</b> pada tab Skema untuk mengambil sampel, atau jalankan pipeline untuk mengisinya.",
+    "expandPanel": "Perluas panel",
+    "collapsePanel": "Ciutkan panel",
+    "sqlName": "Nama SQL",
+    "optional": "(opsional)",
+    "sqlNameHelp": "Referensi node ini dengan nama ini di node Raw / Pure SQL. Defaultnya adalah ID node."
   },
   "bottom": {
     "problems": "Masalah",
@@ -206,7 +216,9 @@
     "nodes": "node",
     "edges": "tepian",
     "engineLabel": "Mesin:",
-    "runtimeLabel": "Waktu tayang:"
+    "runtimeLabel": "Waktu tayang:",
+    "reportBug": "Laporkan bug",
+    "support": "Laporkan bug atau dapatkan bantuan di Discord kami"
   },
   "engine": {
     "label": "Mesin",
@@ -253,5 +265,26 @@
       "operate": "Operasikan",
       "govern": "Tata kelola"
     }
+  },
+  "account": {
+    "menu": "Akun",
+    "switch": "Ganti akun",
+    "add": "Tambah akun",
+    "addTitle": "Tambah akun",
+    "edit": "Edit",
+    "editTitle": "Edit akun",
+    "remove": "Hapus",
+    "create": "Buat akun",
+    "username": "Nama pengguna",
+    "usernamePlaceholder": "Nama Anda",
+    "avatarPick": "Pilih foto (opsional)",
+    "avatarRemove": "Hapus foto",
+    "setupTitle": "Selamat datang di Duckle",
+    "setupBody": "Pilih nama untuk akun Anda. Anda dapat menambah lebih banyak akun dan beralih di antaranya kapan saja. Profil hanya disimpan di perangkat ini dan tidak pernah dikirim ke mana pun."
+  },
+  "workspace": {
+    "loadError": "Tidak dapat membuka ruang kerja ini: {{file}} berisi JSON yang tidak valid. Perbaiki atau pulihkan file tersebut, lalu muat ulang. Pengeditan dihentikan sementara agar file Anda yang lain tetap aman.",
+    "partialLoad": "{{count}} item tidak dapat dibaca (JSON tidak valid): {{files}}. Sisa ruang kerja Anda dimuat secara normal.",
+    "reload": "Muat ulang"
   }
 }

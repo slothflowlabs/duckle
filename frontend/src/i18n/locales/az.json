@@ -56,7 +56,9 @@
     "importJson": ".duckle.json faylını idxal edin...",
     "importJsonDesc": "Portativ JSON-u yeni konveyer kimi açın",
     "importJob": "Talend işini idxal et...",
-    "importJobDesc": "Talend .item işini konveyerə çevir"
+    "importJobDesc": "Talend .item işini konveyerə çevir",
+    "deploy": "Serverə yerləşdir…",
+    "deployDesc": "Bu konveyeri sahib olduğunuz serverə göndərin"
   },
   "palette": {
     "sources": "Mənbələr",
@@ -134,7 +136,10 @@
     "thinking": "Düşünür...",
     "placeholder": "Lazım olanı təsvir edin...",
     "sendAria": "Göndər",
-    "sendTooltip": "Göndər (Daxil edin)"
+    "sendTooltip": "Göndər (Daxil edin)",
+    "modelLabel": "Söhbət modeli",
+    "modelBody": "Köməkçi tamamilə sizin maşınınızda işləyir - API açarları yoxdur, bulud çağırışları yoxdur. Avadanlığınıza uyğun modeli seçin.",
+    "installCtaSized": "Quraşdır ({{size}})"
   },
   "properties": {
     "nothingSelected": "Heç nə seçilməyib",
@@ -158,7 +163,12 @@
     "noSchema": "Hələ sxem yoxdur",
     "noSchemaDesc": "Nümunə datanı burada görmək üçün sxemin avtomatik aşkarlanmasını (Sxem nişanı) işə salın və ya yuxarı axın nodu birləşdirin.",
     "noSample": "Nümunə sıraları yoxdur",
-    "noSampleDescHtml": "Nümunə götürmək üçün Sxem tabında <b>Avtomatik aşkarla</b> üzərinə klikləyin və ya bunu doldurmaq üçün konveyeri işə salın."
+    "noSampleDescHtml": "Nümunə götürmək üçün Sxem tabında <b>Avtomatik aşkarla</b> üzərinə klikləyin və ya bunu doldurmaq üçün konveyeri işə salın.",
+    "expandPanel": "Paneli genişləndirin",
+    "collapsePanel": "Paneli yığcamlaşdırın",
+    "sqlName": "SQL adı",
+    "optional": "(istəyə bağlı)",
+    "sqlNameHelp": "Raw / Pure SQL qovşaqlarında bu qovşağı bu adla istinad edin. Susmaya görə qovşaq id-si (node id) təyin olunur."
   },
   "bottom": {
     "problems": "Problemlər",
@@ -194,7 +204,9 @@
     "nodes": "qovşaqlar",
     "edges": "kənarları",
     "engineLabel": "Mühərrik:",
-    "runtimeLabel": "İcra müddəti:"
+    "runtimeLabel": "İcra müddəti:",
+    "reportBug": "Xəta haqqında məlumat verin",
+    "support": "Xəta haqqında məlumat verin və ya Discord-da kömək alın"
   },
   "engine": {
     "label": "Mühərrik",
@@ -253,5 +265,26 @@
       "operate": "İdarə etmək",
       "govern": "Nəzarət"
     }
+  },
+  "account": {
+    "menu": "Hesab",
+    "switch": "Hesabı dəyişdir",
+    "add": "Hesab əlavə et",
+    "addTitle": "Hesab əlavə edin",
+    "edit": "Redaktə et",
+    "editTitle": "Hesabı redaktə edin",
+    "remove": "Sil",
+    "create": "Hesab yaradın",
+    "username": "İstifadəçi adı",
+    "usernamePlaceholder": "Adınız",
+    "avatarPick": "Şəkil seçin (istəyə bağlı)",
+    "avatarRemove": "Şəkli silin",
+    "setupTitle": "Duckle-ə xoş gəlmisiniz",
+    "setupBody": "Hesabınız üçün bir ad seçin. İstənilən vaxt daha çox hesab əlavə edə və onlar arasında keçid edə bilərsiniz. Profillər yalnız bu cihazda saxlanılır və heç vaxt heç bir yerə göndərilmir."
+  },
+  "workspace": {
+    "loadError": "Bu iş sahəsi açıla bilmədi: {{file}} yanlış JSON ehtiva edir. Faylı düzəldin və ya bərpa edin, sonra yenidən yükləyin. Digər fayllarınızın təhlükəsiz qalması üçün redaktə dayandırılıb.",
+    "partialLoad": "{{count}} element oxuna bilmədi (yanlış JSON): {{files}}. İş sahənizin qalan hissəsi normal yükləndi.",
+    "reload": "Yenidən yüklə"
   }
 }

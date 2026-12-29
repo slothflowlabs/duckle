@@ -56,7 +56,9 @@
     "importJson": "Mewnforio .duckle.json...",
     "importJsonDesc": "Agorwch JSON cludadwy fel piblinell newydd",
     "importJob": "Mewnforio swydd Talend...",
-    "importJobDesc": "Trosi swydd .item Talend yn biblinell"
+    "importJobDesc": "Trosi swydd .item Talend yn biblinell",
+    "deploy": "Gosod ar weinydd…",
+    "deployDesc": "Anfon y biblinell hon i weinydd sy'n eiddo i chi"
   },
   "palette": {
     "sources": "Ffynonellau",
@@ -134,7 +136,10 @@
     "thinking": "Meddwl...",
     "placeholder": "Disgrifiwch beth sydd ei angen arnoch chi...",
     "sendAria": "Anfon",
-    "sendTooltip": "Anfon (Rhowch)"
+    "sendTooltip": "Anfon (Rhowch)",
+    "modelLabel": "Model sgwrsio",
+    "modelBody": "Mae'r cynorthwyydd yn rhedeg yn gyfan gwbl ar eich peiriant - dim allweddi API, dim galwadau i'r cwmwl. Dewiswch y model sy'n addas i'ch caledwedd.",
+    "installCtaSized": "Gosod ({{size}})"
   },
   "properties": {
     "nothingSelected": "Dim byd wedi'i ddewis",
@@ -158,7 +163,12 @@
     "noSchema": "Dim sgema eto",
     "noSchemaDesc": "Rhedeg schema autodetect (tab Sgema) neu cysylltwch nod i fyny'r afon i weld data sampl yma.",
     "noSample": "Dim rhesi sampl",
-    "noSampleDescHtml": "Cliciwch <b>Autodetect</b> ar y tab Sgema i dynnu sampl, neu rhedwch y biblinell i lenwi hwn."
+    "noSampleDescHtml": "Cliciwch <b>Autodetect</b> ar y tab Sgema i dynnu sampl, neu rhedwch y biblinell i lenwi hwn.",
+    "expandPanel": "Ehangu panel",
+    "collapsePanel": "Cwymp panel",
+    "sqlName": "Enw SQL",
+    "optional": "(dewisol)",
+    "sqlNameHelp": "Cyfeiriwch at y nod hwn wrth yr enw hwn mewn nodau Raw / Pure SQL. ID y nod yw'r rhagosodiad."
   },
   "bottom": {
     "problems": "Problemau",
@@ -194,7 +204,9 @@
     "nodes": "nodau",
     "edges": "ymylon",
     "engineLabel": "Injan:",
-    "runtimeLabel": "Amser rhedeg:"
+    "runtimeLabel": "Amser rhedeg:",
+    "reportBug": "Rhoi gwybod am nam",
+    "support": "Rhoi gwybod am nam neu gael help ar ein Discord"
   },
   "engine": {
     "label": "Injan",
@@ -253,5 +265,26 @@
       "operate": "Gweithredu",
       "govern": "Llywodraethu"
     }
+  },
+  "account": {
+    "menu": "Cyfrif",
+    "switch": "Newid cyfrif",
+    "add": "Ychwanegu cyfrif",
+    "addTitle": "Ychwanegu cyfrif",
+    "edit": "Golygu",
+    "editTitle": "Golygu cyfrif",
+    "remove": "Tynnu",
+    "create": "Creu cyfrif",
+    "username": "Enw defnyddiwr",
+    "usernamePlaceholder": "Eich enw",
+    "avatarPick": "Dewis llun (dewisol)",
+    "avatarRemove": "Tynnu'r llun",
+    "setupTitle": "Croeso i Duckle",
+    "setupBody": "Dewiswch enw ar gyfer eich cyfrif. Gallwch ychwanegu rhagor o gyfrifon a newid rhyngddynt unrhyw bryd. Dim ond ar y ddyfais hon y caiff proffiliau eu storio ac ni chânt byth eu hanfon i unman."
+  },
+  "workspace": {
+    "loadError": "Methwyd agor y gweithle hwn: mae {{file}} yn cynnwys JSON annilys. Trwsiwch neu adferwch y ffeil honno, yna ail-lwythwch. Mae golygu wedi'i oedi er mwyn cadw eich ffeiliau eraill yn ddiogel.",
+    "partialLoad": "Methwyd darllen {{count}} eitem (JSON annilys): {{files}}. Llwythodd gweddill eich gweithle fel arfer.",
+    "reload": "Ail-lwytho"
   }
 }

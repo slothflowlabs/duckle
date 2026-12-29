@@ -89,7 +89,10 @@
     "thinking": "myšlení",
     "placeholder": "Popiš, co potřebuješ...",
     "sendAria": "Odeslat",
-    "sendTooltip": "Odeslat (Enter)"
+    "sendTooltip": "Odeslat (Enter)",
+    "modelLabel": "Model chatu",
+    "modelBody": "Asistent běží výhradně na vašem počítači - žádné klíče API, žádná cloudová volání. Vyberte model, který odpovídá vašemu hardwaru.",
+    "installCtaSized": "Instalovat ({{size}})"
   },
   "common": {
     "save": "Uložit",
@@ -146,7 +149,9 @@
     "importJson": "Importovat .duckle.json...",
     "importJsonDesc": "Otevřete přenosný JSON jako nový kanál",
     "importJob": "Importovat úlohu Talend...",
-    "importJobDesc": "Převést úlohu Talend .item na kanál"
+    "importJobDesc": "Převést úlohu Talend .item na kanál",
+    "deploy": "Nasadit na server…",
+    "deployDesc": "Odešlete tento kanál na server, který vlastníte"
   },
   "properties": {
     "nothingSelected": "Nebylo vybráno nic",
@@ -170,7 +175,12 @@
     "noSchema": "Zatím žádné schéma",
     "noSchemaDesc": "Spusťte autodetekci schématu (karta Schéma) nebo připojte upstream uzel, abyste zde viděli ukázková data.",
     "noSample": "Žádné ukázkové řádky",
-    "noSampleDescHtml": "Klikněte na <b>Autodetect</b> na kartě Schéma a vytáhněte vzorek, nebo spusťte kanál a vyplňte jej."
+    "noSampleDescHtml": "Klikněte na <b>Autodetect</b> na kartě Schéma a vytáhněte vzorek, nebo spusťte kanál a vyplňte jej.",
+    "expandPanel": "Rozbalit panel",
+    "collapsePanel": "Sbalit panel",
+    "sqlName": "SQL název",
+    "optional": "(volitelné)",
+    "sqlNameHelp": "V uzlech Raw / Pure SQL odkazujte na tento uzel pomocí tohoto názvu. Výchozí hodnota je ID uzlu."
   },
   "bottom": {
     "problems": "Problémy",
@@ -206,7 +216,9 @@
     "nodes": "uzly",
     "edges": "okraje",
     "engineLabel": "Motor:",
-    "runtimeLabel": "Doba běhu:"
+    "runtimeLabel": "Doba běhu:",
+    "reportBug": "Nahlásit chybu",
+    "support": "Nahlaste chybu nebo získejte pomoc na našem Discordu"
   },
   "engine": {
     "label": "Motor",
@@ -253,5 +265,26 @@
       "operate": "Provoz",
       "govern": "Správa"
     }
+  },
+  "account": {
+    "menu": "Účet",
+    "switch": "Přepnout účet",
+    "add": "Přidat účet",
+    "addTitle": "Přidat účet",
+    "edit": "Upravit",
+    "editTitle": "Upravit účet",
+    "remove": "Odstranit",
+    "create": "Vytvořit účet",
+    "username": "Uživatelské jméno",
+    "usernamePlaceholder": "Vaše jméno",
+    "avatarPick": "Vybrat obrázek (volitelné)",
+    "avatarRemove": "Odstranit obrázek",
+    "setupTitle": "Vítejte v Duckle",
+    "setupBody": "Zvolte si jméno pro svůj účet. Další účty můžete přidávat a kdykoliv mezi nimi přepínat. Profily jsou uloženy pouze v tomto zařízení a nikdy nejsou nikam odesílány."
+  },
+  "workspace": {
+    "loadError": "Tento pracovní prostor nebylo možné otevřít: {{file}} obsahuje neplatný JSON. Soubor opravte nebo obnovte a poté jej znovu načtěte. Úpravy jsou pozastaveny, aby byla zajištěna bezpečnost vašich ostatních souborů.",
+    "partialLoad": "{{count}} položka/y nebyly přečteny (neplatný JSON): {{files}}. Zbytek pracovního prostoru se načetl normálně.",
+    "reload": "Znovu načíst"
   }
 }

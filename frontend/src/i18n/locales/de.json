@@ -56,7 +56,9 @@
     "importJson": ".duckle.json importieren...",
     "importJsonDesc": "Ein portables JSON als neue Pipeline öffnen",
     "importJob": "Talend-Job importieren...",
-    "importJobDesc": "Einen Talend-.item-Job in eine Pipeline übersetzen"
+    "importJobDesc": "Einen Talend-.item-Job in eine Pipeline übersetzen",
+    "deploy": "Auf einem Server bereitstellen…",
+    "deployDesc": "Senden Sie diese Pipeline an einen Server, der Ihnen gehört"
   },
   "palette": {
     "sources": "Quellen",
@@ -134,7 +136,10 @@
     "thinking": "Denkt nach...",
     "placeholder": "Beschreiben Sie, was Sie brauchen...",
     "sendAria": "Senden",
-    "sendTooltip": "Senden (Eingabe)"
+    "sendTooltip": "Senden (Eingabe)",
+    "modelLabel": "Chat-Modell",
+    "modelBody": "Der Assistent läuft vollständig auf Ihrem Rechner – ohne API-Schlüssel und ohne Cloud-Aufrufe. Wählen Sie das Modell, das zu Ihrer Hardware passt.",
+    "installCtaSized": "Installieren ({{size}})"
   },
   "properties": {
     "nothingSelected": "Nichts ausgewählt",
@@ -158,7 +163,12 @@
     "noSchema": "Noch kein Schema",
     "noSchemaDesc": "Führen Sie die Schemaerkennung aus (Tab Schema) oder verbinden Sie einen vorgelagerten Knoten, um hier Beispieldaten zu sehen.",
     "noSample": "Keine Beispielzeilen",
-    "noSampleDescHtml": "Klicken Sie im Tab Schema auf <b>Erkennen</b>, um eine Stichprobe zu laden, oder führen Sie die Pipeline aus."
+    "noSampleDescHtml": "Klicken Sie im Tab Schema auf <b>Erkennen</b>, um eine Stichprobe zu laden, oder führen Sie die Pipeline aus.",
+    "expandPanel": "Bereich aufklappen",
+    "collapsePanel": "Bereich zuklappen",
+    "sqlName": "SQL-Name",
+    "optional": "(optional)",
+    "sqlNameHelp": "Verweisen Sie in Raw / Pure SQL-Knoten mit diesem Namen auf diesen Knoten. Standardmäßig wird die Knoten-ID verwendet."
   },
   "bottom": {
     "problems": "Probleme",
@@ -194,7 +204,9 @@
     "nodes": "Knoten",
     "edges": "Kanten",
     "engineLabel": "Engine:",
-    "runtimeLabel": "Laufzeit:"
+    "runtimeLabel": "Laufzeit:",
+    "reportBug": "Fehler melden",
+    "support": "Fehler melden oder Hilfe auf unserem Discord erhalten"
   },
   "engine": {
     "label": "Engine",
@@ -253,5 +265,26 @@
       "operate": "Betreiben",
       "govern": "Steuern"
     }
+  },
+  "account": {
+    "menu": "Konto",
+    "switch": "Konto wechseln",
+    "add": "Konto hinzufügen",
+    "addTitle": "Konto hinzufügen",
+    "edit": "Bearbeiten",
+    "editTitle": "Konto bearbeiten",
+    "remove": "Entfernen",
+    "create": "Konto erstellen",
+    "username": "Benutzername",
+    "usernamePlaceholder": "Ihr Name",
+    "avatarPick": "Bild auswählen (optional)",
+    "avatarRemove": "Bild entfernen",
+    "setupTitle": "Willkommen bei Duckle",
+    "setupBody": "Wählen Sie einen Namen für Ihr Konto. Sie können jederzeit weitere Konten hinzufügen und zwischen ihnen wechseln. Profile werden nur auf diesem Gerät gespeichert und niemals an andere Orte gesendet."
+  },
+  "workspace": {
+    "loadError": "Dieser Arbeitsbereich konnte nicht geöffnet werden: {{file}} enthält ungültiges JSON. Korrigieren oder stellen Sie die Datei wieder her und laden Sie sie dann neu. Das Bearbeiten ist pausiert, damit Ihre anderen Dateien sicher bleiben.",
+    "partialLoad": "{{count}} Element(e) konnten nicht gelesen werden (ungültiges JSON): {{files}}. Der Rest Ihres Arbeitsbereichs wurde normal geladen.",
+    "reload": "Neu laden"
   }
 }

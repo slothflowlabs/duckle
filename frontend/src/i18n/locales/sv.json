@@ -89,7 +89,10 @@
     "thinking": "Tänkande",
     "placeholder": "Beskriv vad du behöver...",
     "sendAria": "Skicka",
-    "sendTooltip": "Skicka (Enter)"
+    "sendTooltip": "Skicka (Enter)",
+    "modelLabel": "Chattmodell",
+    "modelBody": "Assistenten körs helt på din dator - inga API-nycklar, inga molnanrop. Välj den modell som passar din hårdvara.",
+    "installCtaSized": "Installera ({{size}})"
   },
   "common": {
     "save": "Spara",
@@ -146,7 +149,9 @@
     "importJson": "Importera .duckle.json...",
     "importJsonDesc": "Öppna en bärbar JSON som en ny pipeline",
     "importJob": "Importera Talend-jobb...",
-    "importJobDesc": "Översätt ett Talend .item-jobb till en pipeline"
+    "importJobDesc": "Översätt ett Talend .item-jobb till en pipeline",
+    "deploy": "Driftsätt till en server…",
+    "deployDesc": "Skicka denna pipeline till en server du äger"
   },
   "properties": {
     "nothingSelected": "Inget valt",
@@ -170,7 +175,12 @@
     "noSchema": "Inget schema än",
     "noSchemaDesc": "Kör schema autodetect (Schema-fliken) eller anslut en uppströmsnod för att se exempeldata här.",
     "noSample": "Inga exempelrader",
-    "noSampleDescHtml": "Klicka på <b>Autodetect</b> på fliken Schema för att ta ett prov, eller kör pipelinen för att fylla i detta."
+    "noSampleDescHtml": "Klicka på <b>Autodetect</b> på fliken Schema för att ta ett prov, eller kör pipelinen för att fylla i detta.",
+    "expandPanel": "Expandera panelen",
+    "collapsePanel": "Dölj panelen",
+    "sqlName": "SQL-namn",
+    "optional": "(valfritt)",
+    "sqlNameHelp": "Referera till denna nod med detta namn i Raw / Pure SQL-noder. Standardvärdet är nodens ID."
   },
   "bottom": {
     "problems": "Problem",
@@ -206,7 +216,9 @@
     "nodes": "noder",
     "edges": "kanter",
     "engineLabel": "Motor:",
-    "runtimeLabel": "Körning:"
+    "runtimeLabel": "Körning:",
+    "reportBug": "Rapportera ett fel",
+    "support": "Rapportera ett fel eller få hjälp på vår Discord"
   },
   "engine": {
     "label": "Motor",
@@ -253,5 +265,26 @@
       "operate": "Drift",
       "govern": "Styrning"
     }
+  },
+  "account": {
+    "menu": "Konto",
+    "switch": "Byt konto",
+    "add": "Lägg till konto",
+    "addTitle": "Lägg till ett konto",
+    "edit": "Redigera",
+    "editTitle": "Redigera konto",
+    "remove": "Ta bort",
+    "create": "Skapa konto",
+    "username": "Användarnamn",
+    "usernamePlaceholder": "Ditt namn",
+    "avatarPick": "Välj en bild (valfritt)",
+    "avatarRemove": "Ta bort bild",
+    "setupTitle": "Välkommen till Duckle",
+    "setupBody": "Välj ett namn för ditt konto. Du kan lägga till fler konton och byta mellan dem när som helst. Profiler lagras endast på denna enhet och skickas aldrig någonstans."
+  },
+  "workspace": {
+    "loadError": "Kunde inte öppna denna arbetsyta: {{file}} innehåller ogiltig JSON. Åtgärda eller återställ filen och ladda sedan om. Redigering är pausad så att dina andra filer förblir säkra.",
+    "partialLoad": "{{count}} objekt kunde inte läsas (ogiltig JSON): {{files}}. Resten av din arbetsyta laddades normalt.",
+    "reload": "Ladda om"
   }
 }

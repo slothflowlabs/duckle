@@ -89,7 +89,10 @@
     "thinking": "myślenie.",
     "placeholder": "Opisz, czego potrzebujesz...",
     "sendAria": "Wyślij",
-    "sendTooltip": "wyślij"
+    "sendTooltip": "wyślij",
+    "modelLabel": "Model czatu",
+    "modelBody": "Asystent działa w całości na Twoim komputerze — bez kluczy API, bez wywołań chmury. Wybierz model, który pasuje do Twojego sprzętu.",
+    "installCtaSized": "Zainstaluj ({{size}})"
   },
   "common": {
     "save": "Zapisz",
@@ -146,7 +149,9 @@
     "importJson": "Importuj plik .duckle.json...",
     "importJsonDesc": "Otwórz przenośny plik JSON jako nowy potok",
     "importJob": "Importuj zadanie Talend...",
-    "importJobDesc": "Przekształć zadanie Talend .item w potok"
+    "importJobDesc": "Przekształć zadanie Talend .item w potok",
+    "deploy": "Wdróż na serwer…",
+    "deployDesc": "Wyślij ten potok na własny serwer"
   },
   "properties": {
     "nothingSelected": "Nic nie zostało wybrane",
@@ -170,7 +175,12 @@
     "noSchema": "Nie ma jeszcze schematu",
     "noSchemaDesc": "Uruchom automatyczne wykrywanie schematu (karta Schemat) lub podłącz węzeł nadrzędny, aby zobaczyć tutaj przykładowe dane.",
     "noSample": "Brak przykładowych wierszy",
-    "noSampleDescHtml": "Kliknij opcję <b>Autowykryj</b> na karcie Schemat, aby pobrać próbkę, lub uruchom potok, aby ją wypełnić."
+    "noSampleDescHtml": "Kliknij opcję <b>Autowykryj</b> na karcie Schemat, aby pobrać próbkę, lub uruchom potok, aby ją wypełnić.",
+    "expandPanel": "Rozwiń panel",
+    "collapsePanel": "Zwiń panel",
+    "sqlName": "Nazwa SQL",
+    "optional": "(opcjonalnie)",
+    "sqlNameHelp": "Użyj tej nazwy, aby odwołać się do tego węzła w węzłach Raw / Pure SQL. Domyślnie jest to ID węzła."
   },
   "bottom": {
     "problems": "Problemy",
@@ -206,7 +216,9 @@
     "nodes": "węzły",
     "edges": "krawędzie",
     "engineLabel": "Silnik:",
-    "runtimeLabel": "Czas działania:"
+    "runtimeLabel": "Czas działania:",
+    "reportBug": "Zgłoś błąd",
+    "support": "Zgłoś błąd lub uzyskaj pomoc na naszym Discordzie"
   },
   "engine": {
     "label": "Silnik",
@@ -253,5 +265,26 @@
       "operate": "Eksploatacja",
       "govern": "Nadzór"
     }
+  },
+  "account": {
+    "menu": "Konto",
+    "switch": "Przełącz konto",
+    "add": "Dodaj konto",
+    "addTitle": "Dodaj konto",
+    "edit": "Edytuj",
+    "editTitle": "Edytuj konto",
+    "remove": "Usuń",
+    "create": "Utwórz konto",
+    "username": "Nazwa użytkownika",
+    "usernamePlaceholder": "Twoja nazwa",
+    "avatarPick": "Wybierz zdjęcie (opcjonalnie)",
+    "avatarRemove": "Usuń zdjęcie",
+    "setupTitle": "Witaj w Duckle",
+    "setupBody": "Wybierz nazwę dla swojego konta. Możesz dodawać kolejne konta i przełączać się między nimi w dowolnym momencie. Profile są przechowywane wyłącznie na tym urządzeniu i nigdy nie są nigdzie przesyłane."
+  },
+  "workspace": {
+    "loadError": "Nie można otworzyć tego obszaru roboczego: {{file}} zawiera nieprawidłowy JSON. Napraw lub przywróć ten plik, a następnie załaduj ponownie. Edycja została wstrzymana, aby Twoje pozostałe pliki były bezpieczne.",
+    "partialLoad": "Nie udało się odczytać {{count}} element(ów) (nieprawidłowy JSON): {{files}}. Reszta Twojego obszaru roboczego została załadowana poprawnie.",
+    "reload": "Załaduj ponownie"
   }
 }

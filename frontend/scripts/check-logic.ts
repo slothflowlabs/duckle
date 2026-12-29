@@ -5,7 +5,7 @@
 // check here calls the real module with a real input and fails the build if the
 // answer is wrong. Run via scripts/check-logic.mjs, which bundles this file.
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Edge, Node } from '@xyflow/react';
 import type { Column, DuckleNodeData } from '../src/pipeline-types';
@@ -2805,6 +2805,27 @@ function context(name: string, vars: Record<string, string>): RepoItem {
         answers.length === 3 && diagnosticsFor('late_sql').length === 0,
         `asked ${answers.length}, showing ${JSON.stringify(diagnosticsFor('late_sql'))}`,
     );
+}
+
+// A string shown through t() with an inline default renders in English when
+// en.json lacks its key, in every language: the locale test compares the other
+// files with en.json, so it cannot see a key missing from en.json itself.
+{
+    const src = resolve(__FRONTEND_DIR__, 'src');
+    const en = JSON.parse(readFileSync(resolve(src, 'i18n/locales/en.json'), 'utf8'));
+    const isString = (key: string) =>
+        typeof key.split('.').reduce((node, part) => node?.[part], en) === 'string';
+    const used = new Set<string>();
+    for (const file of readdirSync(src, { recursive: true, encoding: 'utf8' })) {
+        if (!/\.tsx?$/.test(file) || /\.test\.tsx?$/.test(file)) continue;
+        // Keys built at run time (`node.${kind}`) are template strings, so not matched.
+        for (const m of readFileSync(resolve(src, file), 'utf8').matchAll(/\bt\(\s*(['"])(\w+(?:\.\w+)+)\1/g)) {
+            used.add(m[2]);
+        }
+    }
+    const missing = [...used].filter(key => !isString(key)).sort();
+    check('i18n: the scan finds the keys the UI uses', used.size > 100, `found ${used.size}`);
+    check('i18n: every key the UI uses is in en.json', missing.length === 0, `missing ${missing.join(', ')}`);
 }
 
 if (failures.length) {

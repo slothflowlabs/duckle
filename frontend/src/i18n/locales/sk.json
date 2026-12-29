@@ -56,7 +56,9 @@
     "importJson": "Importovať súbor .duckle.json...",
     "importJsonDesc": "Otvorte prenosný JSON ako nový kanál",
     "importJob": "Importovať úlohu Talend...",
-    "importJobDesc": "Previesť úlohu Talend .item na kanál"
+    "importJobDesc": "Previesť úlohu Talend .item na kanál",
+    "deploy": "Nasadiť na server…",
+    "deployDesc": "Odošlite tento kanál na server, ktorý vlastníte"
   },
   "palette": {
     "sources": "Zdroje",
@@ -134,7 +136,10 @@
     "thinking": "Myslenie...",
     "placeholder": "Popíšte čo potrebujete...",
     "sendAria": "Odoslať",
-    "sendTooltip": "Odoslať (Enter)"
+    "sendTooltip": "Odoslať (Enter)",
+    "modelLabel": "Model chatu",
+    "modelBody": "Asistent beží výhradne na vašom počítači – žiadne kľúče API, žiadne cloudové volania. Vyberte si model, ktorý vyhovuje vášmu hardvéru.",
+    "installCtaSized": "Inštalovať ({{size}})"
   },
   "properties": {
     "nothingSelected": "Nie je vybraté nič",
@@ -158,7 +163,12 @@
     "noSchema": "Zatiaľ žiadna schéma",
     "noSchemaDesc": "Spustite autodetekciu schémy (karta Schéma) alebo pripojte upstream uzol, aby ste tu videli vzorové údaje.",
     "noSample": "Žiadne vzorové riadky",
-    "noSampleDescHtml": "Kliknite na položku <b>Automaticky zistiť</b> na karte Schéma, aby ste získali vzorku, alebo spustite kanál na vyplnenie."
+    "noSampleDescHtml": "Kliknite na položku <b>Automaticky zistiť</b> na karte Schéma, aby ste získali vzorku, alebo spustite kanál na vyplnenie.",
+    "expandPanel": "Rozbaliť panel",
+    "collapsePanel": "Zbaliť panel",
+    "sqlName": "SQL názov",
+    "optional": "(voliteľné)",
+    "sqlNameHelp": "V uzloch Raw / Pure SQL odkazujte na tento uzol pomocou tohto názvu. Predvolene sa používa ID uzla."
   },
   "bottom": {
     "problems": "Problémy",
@@ -194,7 +204,9 @@
     "nodes": "uzly",
     "edges": "hrany",
     "engineLabel": "motor:",
-    "runtimeLabel": "Doba spustenia:"
+    "runtimeLabel": "Doba spustenia:",
+    "reportBug": "Nahlásiť chybu",
+    "support": "Nahláste chybu alebo získajte pomoc na našom Discorde"
   },
   "engine": {
     "label": "Motor",
@@ -253,5 +265,26 @@
       "operate": "Prevádzka",
       "govern": "Správa"
     }
+  },
+  "account": {
+    "menu": "Účet",
+    "switch": "Prepnúť účet",
+    "add": "Pridať účet",
+    "addTitle": "Pridať účet",
+    "edit": "Upraviť",
+    "editTitle": "Upraviť účet",
+    "remove": "Odstrániť",
+    "create": "Vytvoriť účet",
+    "username": "Používateľské meno",
+    "usernamePlaceholder": "Vaše meno",
+    "avatarPick": "Vybrať obrázok (voliteľné)",
+    "avatarRemove": "Odstrániť obrázok",
+    "setupTitle": "Vitajte v Duckle",
+    "setupBody": "Zadajte meno pre svoj účet. Môžete pridať viac účtov a kedykoľvek medzi nimi prepínať. Profily sa ukladajú len v tomto zariadení a nikam sa neposielajú."
+  },
+  "workspace": {
+    "loadError": "Tento pracovný priestor sa nepodarilo otvoriť: {{file}} obsahuje neplatný JSON. Opravte alebo obnovte tento súbor a potom ho znova načítajte. Úprava je pozastavená, aby vaše ostatné súbory zostali v bezpečí.",
+    "partialLoad": "{{count}} položka/y sa nepodarilo prečítať (neplatný JSON): {{files}}. Ostatná časť vášho pracovného priestoru sa načítala normálne.",
+    "reload": "Znova načítať"
   }
 }

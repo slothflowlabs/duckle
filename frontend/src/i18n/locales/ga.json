@@ -56,7 +56,9 @@
     "importJson": "Iompórtáil .duckle.json...",
     "importJsonDesc": "Oscail JSON iniompartha mar phíblíne nua",
     "importJob": "Iompórtáil jab Talend...",
-    "importJobDesc": "Aistrigh jab .item Talend go píblíne"
+    "importJobDesc": "Aistrigh jab .item Talend go píblíne",
+    "deploy": "Imscar ar fhreastalaí…",
+    "deployDesc": "Seol an phíblíne seo chuig freastalaí de do chuid féin"
   },
   "palette": {
     "sources": "Foinsí",
@@ -134,7 +136,10 @@
     "thinking": "Ag smaoineamh...",
     "placeholder": "Déan cur síos ar a bhfuil uait...",
     "sendAria": "Seol",
-    "sendTooltip": "Seol (Iontráil)"
+    "sendTooltip": "Seol (Iontráil)",
+    "modelLabel": "Samhail chomhrá",
+    "modelBody": "Ritheann an cúntóir go hiomlán ar do ríomhaire - gan eochracha API, gan glaonna ar an néal. Roghnaigh an tsamhail a oireann do do chrua-earraí.",
+    "installCtaSized": "Suiteáil ({{size}})"
   },
   "properties": {
     "nothingSelected": "Ní dhéanfaidh aon ní roghnaithe",
@@ -158,7 +163,12 @@
     "noSchema": "Gan scéimre fós",
     "noSchemaDesc": "Rith uathbhrath scéimre (cluaisín Scéimre) nó ceangail nód in aghaidh an tsrutha chun sonraí samplacha a fheiceáil anseo.",
     "noSample": "Uimh sraitheanna samplacha",
-    "noSampleDescHtml": "Cliceáil <b>Autodeetect</b> ar an táb Scéimre chun sampla a tharraingt, nó rith an phíblíne chun é seo a líonadh."
+    "noSampleDescHtml": "Cliceáil <b>Autodeetect</b> ar an táb Scéimre chun sampla a tharraingt, nó rith an phíblíne chun é seo a líonadh.",
+    "expandPanel": "Painéal a leathnú",
+    "collapsePanel": "Laghdaigh an painéal",
+    "sqlName": "Ainm SQL",
+    "optional": "(roghnach)",
+    "sqlNameHelp": "Úsáid an t-ainm seo chun tagairt don nód seo i nóid Raw / Pure SQL. Is é ID an nóid an réamhshocrú."
   },
   "bottom": {
     "problems": "Fadhbanna",
@@ -194,7 +204,9 @@
     "nodes": "nóid",
     "edges": "imill",
     "engineLabel": "Inneall:",
-    "runtimeLabel": "Am rite:"
+    "runtimeLabel": "Am rite:",
+    "reportBug": "Tuairiscigh fabht",
+    "support": "Tuairiscigh fabht nó faigh cabhair ar ár Discord"
   },
   "engine": {
     "label": "Inneall",
@@ -253,5 +265,26 @@
       "operate": "Oibrigh",
       "govern": "Rialaigh"
     }
+  },
+  "account": {
+    "menu": "Cuntas",
+    "switch": "Athraigh an cuntas",
+    "add": "Cuir cuntas leis",
+    "addTitle": "Cuir cuntas leis",
+    "edit": "Cuir in eagar",
+    "editTitle": "Cuir an cuntas in eagar",
+    "remove": "Bain",
+    "create": "Cruthaigh cuntas",
+    "username": "Ainm úsáideora",
+    "usernamePlaceholder": "D'ainm",
+    "avatarPick": "Roghnaigh pictiúr (roghnach)",
+    "avatarRemove": "Bain an pictiúr",
+    "setupTitle": "Fáilte go Duckle",
+    "setupBody": "Roghnaigh ainm do do chuntas. Is féidir leat tuilleadh cuntas a chur leis agus athrú eatarthu am ar bith. Stóráiltear próifílí ar an ngléas seo amháin agus ní sheoltar áit ar bith iad riamh."
+  },
+  "workspace": {
+    "loadError": "Níorbh fhéidir an spás oibre seo a oscailt: tá JSON neamhbhailí i {{file}}. Deisigh nó athchóirigh an comhad sin, ansin athlódáil. Tá an eagarthóireacht curtha ar sos chun do chomhaid eile a choinneáil slán.",
+    "partialLoad": "Níorbh fhéidir {{count}} mír a léamh (JSON neamhbhailí): {{files}}. Lódáladh an chuid eile de do spás oibre mar is gnách.",
+    "reload": "Athlódáil"
   }
 }

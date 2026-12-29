@@ -56,7 +56,9 @@
     "importJson": ".duckle.json 가져오기...",
     "importJsonDesc": "이식 가능한 JSON을 새 파이프라인으로 열기",
     "importJob": "Talend 작업 가져오기...",
-    "importJobDesc": "Talend .item 작업을 파이프라인으로 변환"
+    "importJobDesc": "Talend .item 작업을 파이프라인으로 변환",
+    "deploy": "서버에 배포…",
+    "deployDesc": "이 파이프라인을 소유한 서버로 전송합니다"
   },
   "palette": {
     "sources": "소스",
@@ -134,7 +136,10 @@
     "thinking": "생각 중...",
     "placeholder": "필요한 내용을 설명해 주세요...",
     "sendAria": "보내기",
-    "sendTooltip": "보내기 (Enter)"
+    "sendTooltip": "보내기 (Enter)",
+    "modelLabel": "채팅 모델",
+    "modelBody": "어시스턴트는 API 키나 클라우드 호출 없이 사용자의 기기에서만 실행됩니다. 하드웨어에 맞는 모델을 선택하세요.",
+    "installCtaSized": "설치 ({{size}})"
   },
   "properties": {
     "nothingSelected": "선택된 항목 없음",
@@ -158,7 +163,12 @@
     "noSchema": "아직 스키마가 없습니다",
     "noSchemaDesc": "스키마 자동 감지를 실행하거나(스키마 탭) 업스트림 노드를 연결하면 여기에 샘플 데이터가 표시됩니다.",
     "noSample": "샘플 행 없음",
-    "noSampleDescHtml": "스키마 탭에서 <b>자동 감지</b>를 클릭해 샘플을 가져오거나 파이프라인을 실행하세요."
+    "noSampleDescHtml": "스키마 탭에서 <b>자동 감지</b>를 클릭해 샘플을 가져오거나 파이프라인을 실행하세요.",
+    "expandPanel": "패널 펼치기",
+    "collapsePanel": "패널 접기",
+    "sqlName": "SQL 이름",
+    "optional": "(선택 사항)",
+    "sqlNameHelp": "Raw / Pure SQL 노드에서 이 노드를 참조할 때 사용할 이름입니다. 기본값은 노드 ID입니다."
   },
   "bottom": {
     "problems": "문제",
@@ -194,7 +204,9 @@
     "nodes": "노드",
     "edges": "엣지",
     "engineLabel": "엔진:",
-    "runtimeLabel": "런타임:"
+    "runtimeLabel": "런타임:",
+    "reportBug": "버그 신고",
+    "support": "버그를 신고하거나 Discord에서 도움을 받으세요"
   },
   "engine": {
     "label": "엔진",
@@ -253,5 +265,26 @@
       "operate": "운영",
       "govern": "거버넌스"
     }
+  },
+  "account": {
+    "menu": "계정",
+    "switch": "계정 전환",
+    "add": "계정 추가",
+    "addTitle": "계정 추가",
+    "edit": "편집",
+    "editTitle": "계정 편집",
+    "remove": "삭제",
+    "create": "계정 생성",
+    "username": "사용자 이름",
+    "usernamePlaceholder": "이름",
+    "avatarPick": "사진 선택 (선택 사항)",
+    "avatarRemove": "사진 삭제",
+    "setupTitle": "Duckle에 오신 것을 환영합니다",
+    "setupBody": "계정 이름을 선택하세요. 언제든지 계정을 추가하거나 전환할 수 있습니다. 프로필은 이 기기에만 저장되며 외부로 전송되지 않습니다."
+  },
+  "workspace": {
+    "loadError": "이 작업 공간을 열 수 없습니다: {{file}}에 유효하지 않은 JSON이 포함되어 있습니다. 해당 파일을 수정하거나 복원한 후 다시 불러오세요. 다른 파일을 보호하기 위해 편집이 일시 중지되었습니다.",
+    "partialLoad": "{{count}}개의 항목을 읽을 수 없습니다 (유효하지 않은 JSON): {{files}}. 나머지 작업 공간은 정상적으로 불러왔습니다.",
+    "reload": "다시 불러오기"
   }
 }
