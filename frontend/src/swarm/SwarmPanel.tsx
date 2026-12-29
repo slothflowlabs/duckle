@@ -69,7 +69,7 @@ type SourceDef = {
 
 const CLAUDE_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'];
 
-const SOURCES: SourceDef[] = [
+export const SOURCES: SourceDef[] = [
     { id: 'claude-account', label: 'Claude', sub: 'your Anthropic account', models: CLAUDE_MODELS, hint: 'claude-opus-5-5' },
     { id: 'claude-key', label: 'Claude', sub: 'API key', keyEnv: 'ANTHROPIC_API_KEY', models: CLAUDE_MODELS, hint: 'claude-opus-5-5' },
     {
@@ -132,6 +132,21 @@ function save(key: string, v: unknown): void {
     }
 }
 
+/**
+ * What the swarm is told to use. A pasted key goes only to the source it was
+ * pasted for: one typed for OpenAI never reaches OpenRouter, a custom endpoint
+ * or a model on this machine chosen after it.
+ */
+export function swarmProvider(prefs: Prefs, keys: Partial<Record<Source, string>>): SwarmProvider {
+    const source = SOURCES.find(s => s.id === prefs.source) ?? SOURCES[0];
+    const model = (prefs.models[prefs.source] ?? '').trim();
+    const apiKey = keys[prefs.source] || undefined;
+    if (prefs.source === 'claude-account') return { kind: 'anthropic-account', model: model || undefined };
+    if (prefs.source === 'claude-key') return { kind: 'anthropic-key', model: model || undefined, apiKey };
+    const baseUrl = prefs.source === 'custom' ? prefs.baseUrl.trim() : source.base;
+    return { kind: 'openai-compatible', model: model || source.hint, baseUrl, apiKey };
+}
+
 const STAGE_IDS = STAGES.map(s => s.id);
 
 function isCrew(v: unknown): boolean {
@@ -185,7 +200,8 @@ export default function SwarmPanel({
     const [prefs, setPrefs] = useState<Prefs>(() =>
         load(PREFS_KEY, { source: 'claude-account', models: {}, baseUrl: '' }, v => !!v && typeof v === 'object' && 'source' in (v as object)),
     );
-    const [apiKey, setApiKey] = useState('');
+    /** Keys pasted in the Model tab, each held for the source it was pasted for. Never saved. */
+    const [apiKeys, setApiKeys] = useState<Partial<Record<Source, string>>>({});
     const [status, setStatus] = useState<SwarmStatus | null>(null);
     const [flights, setFlights] = useState<Flight[]>([]);
     const [busyTool, setBusyTool] = useState<string | null>(null);
@@ -223,12 +239,7 @@ export default function SwarmPanel({
         return () => onLive(false);
     }, [running, onLive]);
 
-    const provider = useMemo((): SwarmProvider => {
-        if (prefs.source === 'claude-account') return { kind: 'anthropic-account', model: model || undefined };
-        if (prefs.source === 'claude-key') return { kind: 'anthropic-key', model: model || undefined, apiKey: apiKey || undefined };
-        const baseUrl = prefs.source === 'custom' ? prefs.baseUrl.trim() : source.base;
-        return { kind: 'openai-compatible', model: model || source.hint, baseUrl, apiKey: apiKey || undefined };
-    }, [prefs, model, apiKey, source]);
+    const provider = useMemo(() => swarmProvider(prefs, apiKeys), [prefs, apiKeys]);
 
     /** Why Launch cannot go yet, if it cannot. */
     const blocker = useMemo((): string | null => {
@@ -410,8 +421,8 @@ export default function SwarmPanel({
                     <ModelTab
                         prefs={prefs}
                         setPrefs={setPrefs}
-                        apiKey={apiKey}
-                        setApiKey={setApiKey}
+                        apiKey={apiKeys[prefs.source] ?? ''}
+                        setApiKey={key => setApiKeys(keys => ({ ...keys, [prefs.source]: key }))}
                         status={status}
                         locked={running}
                     />

@@ -31,6 +31,7 @@ import { arrange } from '../src/canvas/arrange';
 import { DEFAULT_CREW, aboutCall, applySwarmEvent, crewProblem, initialSwarmState, newAgentId, working, type SwarmEvent } from '../src/swarm/swarm-state';
 import { engineGateFor } from '../src/engine-gate';
 import { seatsOf } from '../src/swarm/SwarmConstellation';
+import { SOURCES, swarmProvider } from '../src/swarm/SwarmPanel';
 import { pipelineDocument } from '../src/pipeline-doc';
 import { parseWkt } from '../src/geo/wkt';
 import { linkPort, linkRows, withBreakpoint } from '../src/link-rows';
@@ -2710,6 +2711,30 @@ function context(name: string, vars: Record<string, string>): RepoItem {
         'swarm: thirteen agents share the orbit in stage order, smaller and unnamed at rest',
         big.length === 13 && big[0].id === 'b' && big.every(s => s.scale < 1 && !s.named) && new Set(big.map(s => s.deg)).size === 13,
         JSON.stringify(big.slice(0, 3)),
+    );
+}
+
+// A key pasted in the swarm's Model tab goes only to the source it was pasted
+// for: one typed for OpenAI must not reach OpenRouter, Hugging Face, a custom
+// endpoint or a model on this machine chosen after it.
+{
+    type Source = (typeof SOURCES)[number]['id'];
+    const ids = SOURCES.map(s => s.id);
+    const prefs = (source: Source) => ({ source, models: {}, baseUrl: 'http://127.0.0.1:9/v1' });
+    const keysFor = (sources: Source[]) =>
+        sources.reduce<Partial<Record<Source, string>>>((keys, s) => ({ ...keys, [s]: `key-for-${s}` }), {});
+    const leaked = ids
+        .map(s => [s, swarmProvider(prefs(s), keysFor(ids.filter(other => other !== s))).apiKey] as const)
+        .filter(([, key]) => key !== undefined);
+    check('swarm: a key pasted for one source is given to no other', leaked.length === 0, JSON.stringify(leaked));
+    const takers = SOURCES.filter(s => s.keyEnv || s.id === 'custom').map(s => s.id);
+    const lost = takers
+        .map(s => [s, swarmProvider(prefs(s), keysFor(ids)).apiKey] as const)
+        .filter(([s, key]) => key !== `key-for-${s}`);
+    check(
+        'swarm: each source that takes a key is given the one pasted for it',
+        takers.includes('openai') && lost.length === 0,
+        JSON.stringify({ takers, lost }),
     );
 }
 

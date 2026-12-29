@@ -43,6 +43,9 @@ await esbuild.build({
     outfile: bundle,
     define: { __FRONTEND_DIR__: JSON.stringify(resolve(here, '..')) },
     plugins: [stubTauri],
+    // A component's stylesheet is nothing to a check, and would be written
+    // beside the bundle and left behind.
+    loader: { '.css': 'empty' },
     logLevel: 'warning',
 });
 
