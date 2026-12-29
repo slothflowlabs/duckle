@@ -6749,13 +6749,8 @@ fn rest_source_to_shapefile_writes_prj() {
             stream.set_read_timeout(Some(Duration::from_millis(250))).ok();
             stream.set_nodelay(true).ok();
             let mut chunk = [0u8; 4096];
-            for _ in 0..16 {
-                match stream.read(&mut chunk) {
-                    Ok(0) => break,
-                    Ok(_) => break, // one read is enough to see the GET request line
-                    Err(_) => break,
-                }
-            }
+            // One read is enough to see the GET request line.
+            let _ = stream.read(&mut chunk);
             let body = r#"[{"name":"a","lng":-73.9,"lat":40.7},{"name":"b","lng":2.35,"lat":48.85}]"#;
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -7467,13 +7462,7 @@ fn src_rest_errors_when_maxpages_truncates() {
             };
             stream.set_read_timeout(Some(Duration::from_millis(250))).ok();
             let mut chunk = [0u8; 4096];
-            for _ in 0..16 {
-                match stream.read(&mut chunk) {
-                    Ok(0) => break,
-                    Ok(_) => break,
-                    Err(_) => break,
-                }
-            }
+            let _ = stream.read(&mut chunk);
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 full_page.len()
@@ -21580,13 +21569,7 @@ fn src_rest_single_object_response_yields_one_row() {
             stream.set_read_timeout(Some(Duration::from_millis(250))).ok();
             stream.set_nodelay(true).ok();
             let mut chunk = [0u8; 4096];
-            for _ in 0..16 {
-                match stream.read(&mut chunk) {
-                    Ok(0) => break,
-                    Ok(_) => break,
-                    Err(_) => break,
-                }
-            }
+            let _ = stream.read(&mut chunk);
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
