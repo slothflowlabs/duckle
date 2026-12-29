@@ -56,10 +56,14 @@ jobs:
       - name: Every credential field is masked
         run: npm --prefix frontend run check-secret-fields
 
-      # The frontend has no unit-test runner. These call the real modules with
-      # real inputs, for logic whose bugs only showed up when it was executed.
+      # These call the real modules with real inputs, for logic whose bugs only
+      # showed up when it was executed.
       - name: Frontend logic behaves
         run: npm --prefix frontend run check-logic
+
+      # The Vitest unit tests, the `*.test.ts` files beside the modules they test.
+      - name: Unit tests
+        run: npm --prefix frontend test
 
       - name: Catalog is in sync with the manifests
         run: |
