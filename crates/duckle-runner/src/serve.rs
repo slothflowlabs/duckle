@@ -996,6 +996,11 @@ pub(crate) fn confine_to_workspace(workspace: &Path, path: &str) -> Result<PathB
     {
         return Err("that path holds key material and is not reachable through the file API".into());
     }
+    // The same holds for the credentials pipelines run with: secrets.env has them
+    // in the clear and secrets.enc encrypted, and the editor reads neither.
+    if rel == "secrets.env" || rel == "secrets.enc" {
+        return Err("that file holds the workspace's secrets and is not reachable through the file API".into());
+    }
     Ok(resolved)
 }
 
@@ -11101,6 +11106,47 @@ mod operator_runs_what_is_saved {
         }
         assert_eq!(fs("write", &admin, settings), 200);
         assert!(ws.join(".duckle/settings.json").exists());
+    }
+
+    /// secrets.env holds the credentials pipelines run with, in the clear, and
+    /// secrets.enc holds them encrypted. The editor fetches neither, and the
+    /// commands that handle credentials are an administrator's, so the file API
+    /// serves them to no role, under any spelling of the name.
+    #[test]
+    fn the_file_api_serves_no_role_the_workspace_secrets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().canonicalize().unwrap();
+        let state = state(&ws);
+        let (operator, admin) = (key(&ws, Role::Operator), key(&ws, Role::Admin));
+        save_orders(&ws);
+        std::fs::write(ws.join("secrets.env"), "API_TOKEN=test-token-value\n").unwrap();
+        std::fs::write(ws.join("secrets.enc"), "test-ciphertext-value").unwrap();
+        let mut paths: Vec<String> = ["secrets.env", "SECRETS.ENV", "./secrets.env", "pipelines/../secrets.env", "secrets.enc"]
+            .map(String::from)
+            .to_vec();
+        paths.push(at(&ws, "secrets.env"));
+        if cfg!(windows) {
+            // Windows opens the same file for a trailing dot or space, or a stream suffix.
+            paths.extend(["secrets.env.", "secrets.env ", "secrets.env::$DATA"].map(String::from));
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(ws.join("secrets.env"), ws.join("notes.txt")).unwrap();
+            paths.push("notes.txt".into());
+        }
+        let read = |auth: &str, path: &str| route_web(&post("/api/fs/read", auth, &json!({ "path": path })), &state);
+        for (role, auth) in [("operator", &operator), ("admin", &admin)] {
+            for path in &paths {
+                let reply = read(auth, path);
+                let text = String::from_utf8_lossy(&reply.body);
+                assert!(
+                    reply.code() != 200 && !text.contains("test-token-value") && !text.contains("test-ciphertext-value"),
+                    "an {role} read {path}: {} {text}",
+                    reply.code()
+                );
+            }
+        }
+        assert_eq!(read(&operator, "pipelines/orders.json").code(), 200);
     }
 
     /// Commands that hand the server SQL to run, a source to dial or a schedule
