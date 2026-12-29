@@ -206,7 +206,7 @@
     "nodes": "node",
     "edges": "tepian",
     "engineLabel": "Mesin:",
-    "runtimeLabel": "Waktu tayang:"
+    "runtimeLabel": "Lingkungan runtime:"
   },
   "engine": {
     "label": "Mesin",

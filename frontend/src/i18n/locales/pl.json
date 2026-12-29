@@ -177,7 +177,7 @@
     "output": "Wyjście",
     "console": "Konsola",
     "expand": "Rozwiń panel",
-    "collapse": "Collapse panel",
+    "collapse": "Zwiń panel",
     "noProblems": "Nie wykryto żadnych problemów",
     "noProblemsDesc": "Tutaj pojawiają się wymagane właściwości, wiszące krawędzie, cykle i błędy wykonania. Weryfikacja jest uruchamiana na bieżąco podczas edytowania potoku.",
     "running": "Trwa wykonywanie...",
@@ -206,7 +206,7 @@
     "nodes": "węzły",
     "edges": "krawędzie",
     "engineLabel": "Silnik:",
-    "runtimeLabel": "Czas działania:"
+    "runtimeLabel": "Środowisko uruchomieniowe:"
   },
   "engine": {
     "label": "Silnik",

@@ -36,7 +36,7 @@
     "run": "Exécuter",
     "runTooltip": "Exécuter le pipeline (F5)",
     "live": "Direct",
-    "liveTooltip": "Aperçu en direct : exécute jusqu'à un nœud quand vous le sélectionnez ou le modifiez",
+    "liveTooltip": "Aperçu en direct : exécute le pipeline jusqu'au nœud sélectionné ou modifié",
     "liveOnTooltip": "Aperçu en direct activé - sélectionner ou modifier un nœud exécute le pipeline jusqu'à lui",
     "save": "Enregistrer",
     "saveTooltip": "Enregistrer (Ctrl+S)",
@@ -98,7 +98,7 @@
       "jsonNested": "JSON / imbriqué",
       "array": "Tableaux",
       "cdcScd": "CDC / SCD",
-      "ai": "AI",
+      "ai": "IA",
       "geospatial": "Géospatial",
       "debug": "Débogage",
       "routing": "Routage",
@@ -164,8 +164,8 @@
     "problems": "Problèmes",
     "output": "Sortie",
     "console": "Console",
-    "expand": "Déplier le panneau",
-    "collapse": "Replier le panneau",
+    "expand": "Agrandir le panneau",
+    "collapse": "Réduire le panneau",
     "noProblems": "Aucun problème détecté",
     "noProblemsDesc": "Les propriétés obligatoires, les liens orphelins, les cycles et les erreurs d'exécution apparaissent ici. La validation s'exécute en direct pendant que vous modifiez le pipeline.",
     "running": "Exécution...",
@@ -194,7 +194,7 @@
     "nodes": "nœuds",
     "edges": "liens",
     "engineLabel": "Moteur :",
-    "runtimeLabel": "Exécution :"
+    "runtimeLabel": "Environnement d'exécution :"
   },
   "engine": {
     "label": "Moteur",

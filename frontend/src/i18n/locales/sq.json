@@ -194,7 +194,7 @@
     "nodes": "nyjet",
     "edges": "skajet",
     "engineLabel": "Motori:",
-    "runtimeLabel": "Koha e ekzekutimit:"
+    "runtimeLabel": "Mjedisi i ekzekutimit:"
   },
   "engine": {
     "label": "Motorri",

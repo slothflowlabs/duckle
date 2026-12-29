@@ -206,7 +206,7 @@
     "nodes": "nodi",
     "edges": "bordi",
     "engineLabel": "Motore:",
-    "runtimeLabel": "Durata:"
+    "runtimeLabel": "Ambiente di esecuzione:"
   },
   "engine": {
     "label": "Motore",

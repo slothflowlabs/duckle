@@ -206,7 +206,7 @@
     "nodes": "uzly",
     "edges": "okraje",
     "engineLabel": "Motor:",
-    "runtimeLabel": "Doba běhu:"
+    "runtimeLabel": "Běhové prostředí:"
   },
   "engine": {
     "label": "Motor",

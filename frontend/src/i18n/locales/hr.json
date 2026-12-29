@@ -194,7 +194,7 @@
     "nodes": "čvorovi",
     "edges": "rubovi",
     "engineLabel": "Motor:",
-    "runtimeLabel": "Vrijeme izvođenja:"
+    "runtimeLabel": "Okruženje za izvođenje:"
   },
   "engine": {
     "label": "Motor",

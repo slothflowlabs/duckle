@@ -194,7 +194,7 @@
     "nodes": "nós",
     "edges": "Vantagens",
     "engineLabel": "Motor:",
-    "runtimeLabel": "Tempo de execução:"
+    "runtimeLabel": "Ambiente de execução:"
   },
   "engine": {
     "label": "Motor",

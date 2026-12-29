@@ -206,7 +206,7 @@
     "nodes": "κόμβους",
     "edges": "άκρες",
     "engineLabel": "Μηχανή:",
-    "runtimeLabel": "Χρόνος εκτέλεσης:"
+    "runtimeLabel": "Περιβάλλον εκτέλεσης:"
   },
   "engine": {
     "label": "Μηχανή",

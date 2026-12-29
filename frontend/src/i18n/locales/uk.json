@@ -206,7 +206,7 @@
     "nodes": "вузлів",
     "edges": "краю",
     "engineLabel": "двигун:",
-    "runtimeLabel": "час виконання:"
+    "runtimeLabel": "Середовище виконання:"
   },
   "engine": {
     "label": "Двигун",
