@@ -194,7 +194,7 @@
     "nodes": "noder",
     "edges": "kanter",
     "engineLabel": "Motor:",
-    "runtimeLabel": "Kørselstid:"
+    "runtimeLabel": "Kørselsmiljø:"
   },
   "engine": {
     "label": "Motor",

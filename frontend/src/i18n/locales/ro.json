@@ -206,7 +206,7 @@
     "nodes": "noduri",
     "edges": "marginile",
     "engineLabel": "Motor:",
-    "runtimeLabel": "Timp de rulare:"
+    "runtimeLabel": "Mediu de execuție:"
   },
   "engine": {
     "label": "Motor",

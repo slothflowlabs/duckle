@@ -194,7 +194,7 @@
     "nodes": "sõlmed",
     "edges": "servad",
     "engineLabel": "Mootor:",
-    "runtimeLabel": "Kestus:"
+    "runtimeLabel": "Käituskeskkond:"
   },
   "engine": {
     "label": "Mootor",

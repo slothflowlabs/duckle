@@ -194,7 +194,7 @@
     "nodes": "nodes",
     "edges": "vores",
     "engineLabel": "Motor:",
-    "runtimeLabel": "Temps d'execució:"
+    "runtimeLabel": "Entorn d'execució:"
   },
   "engine": {
     "label": "Motor",

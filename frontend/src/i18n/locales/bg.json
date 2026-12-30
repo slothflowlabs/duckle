@@ -194,7 +194,7 @@
     "nodes": "възли",
     "edges": "ръбове",
     "engineLabel": "Двигател:",
-    "runtimeLabel": "Време на изпълнение:"
+    "runtimeLabel": "Среда за изпълнение:"
   },
   "engine": {
     "label": "Двигател",

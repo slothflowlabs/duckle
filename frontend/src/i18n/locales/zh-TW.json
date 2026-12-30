@@ -194,7 +194,7 @@
     "nodes": "節點",
     "edges": "邊緣",
     "engineLabel": "引擎",
-    "runtimeLabel": "運行時間"
+    "runtimeLabel": "執行階段："
   },
   "engine": {
     "label": "引擎",

@@ -194,7 +194,7 @@
     "nodes": "vozlišča",
     "edges": "robovi",
     "engineLabel": "Motor:",
-    "runtimeLabel": "čas izvajanja:"
+    "runtimeLabel": "Izvajalno okolje:"
   },
   "engine": {
     "label": "Motor",

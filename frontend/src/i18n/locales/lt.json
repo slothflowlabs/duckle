@@ -194,7 +194,7 @@
     "nodes": "mazgai",
     "edges": "briaunos",
     "engineLabel": "Variklis:",
-    "runtimeLabel": "Veikimo laikas:"
+    "runtimeLabel": "Vykdymo aplinka:"
   },
   "engine": {
     "label": "Variklis",

@@ -194,7 +194,7 @@
     "nodes": "түйіндер",
     "edges": "жиектері",
     "engineLabel": "Қозғалтқыш:",
-    "runtimeLabel": "Орындалу уақыты:"
+    "runtimeLabel": "Орындау ортасы:"
   },
   "engine": {
     "label": "Қозғалтқыш",

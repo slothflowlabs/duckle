@@ -194,7 +194,7 @@
     "nodes": "solmut",
     "edges": "reunat",
     "engineLabel": "Moottori:",
-    "runtimeLabel": "Kesto:"
+    "runtimeLabel": "Suoritusympäristö:"
   },
   "engine": {
     "label": "Moottori",

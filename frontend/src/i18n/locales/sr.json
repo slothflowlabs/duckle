@@ -194,7 +194,7 @@
     "nodes": "чворови",
     "edges": "ивице",
     "engineLabel": "Мотор:",
-    "runtimeLabel": "време извођења:"
+    "runtimeLabel": "Извршно окружење:"
   },
   "engine": {
     "label": "Мотор",

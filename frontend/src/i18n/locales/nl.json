@@ -206,7 +206,7 @@
     "nodes": "knooppunten",
     "edges": "randen",
     "engineLabel": "Motor:",
-    "runtimeLabel": "Looptijd:"
+    "runtimeLabel": "Runtime-omgeving:"
   },
   "engine": {
     "label": "Motor",

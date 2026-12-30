@@ -206,7 +206,7 @@
     "nodes": "nod",
     "edges": "tepi",
     "engineLabel": "Enjin:",
-    "runtimeLabel": "Masa jalan:"
+    "runtimeLabel": "Persekitaran masa jalan:"
   },
   "engine": {
     "label": "Enjin",

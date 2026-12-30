@@ -194,7 +194,7 @@
     "nodes": "uzly",
     "edges": "hrany",
     "engineLabel": "motor:",
-    "runtimeLabel": "Doba spustenia:"
+    "runtimeLabel": "Behové prostredie:"
   },
   "engine": {
     "label": "Motor",

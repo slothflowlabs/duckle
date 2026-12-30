@@ -194,7 +194,7 @@
     "nodes": "mezgli",
     "edges": "malām",
     "engineLabel": "Dzinējs:",
-    "runtimeLabel": "Izpildes laiks:"
+    "runtimeLabel": "Izpildes vide:"
   },
   "engine": {
     "label": "Dzinējs",
