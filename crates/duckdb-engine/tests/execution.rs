@@ -33818,3 +33818,504 @@ fn src_html_waits_out_a_rate_limit_too() {
     assert_eq!(r.status, "ok", "{:?}", r.error);
     assert_eq!(rx.try_iter().count(), 2);
 }
+
+// Issue #422. The Qlik load script and provenance are beside the fixture.
+const QLIK_DUALS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/qvd-duals-qlik-anonymized.qvd"
+);
+
+#[test]
+fn qvd_legacy_duals_preserve_labels_and_nulls() {
+    let expected = vec![
+        json!({
+            "RowId": 1, "MonthDual": "December", "DecimalDual": "EUR 1,250.50",
+            "DateDual": "13/12/2026", "SignedDual": "Zero", "MixedValue": "December",
+            "NumericLookingText": "0012", "DateLookingText": "13/12/2026",
+            "PlainText": "alpha", "OrdinaryNumber": "12"
+        }),
+        json!({
+            "RowId": 2, "MonthDual": "February", "DecimalDual": "25%",
+            "DateDual": "13/12/2026 12:00:00", "SignedDual": "Negative seven", "MixedValue": "N/A",
+            "NumericLookingText": "0002", "DateLookingText": "14/12/2026",
+            "PlainText": "beta", "OrdinaryNumber": "2"
+        }),
+        json!({
+            "RowId": 3, "MonthDual": "October", "DecimalDual": "minus 3.5",
+            "DateDual": "14/12/2026", "SignedDual": "Forty-two", "MixedValue": "7",
+            "NumericLookingText": "0010", "DateLookingText": "15/12/2026",
+            "PlainText": "café", "OrdinaryNumber": "10"
+        }),
+        json!({
+            "RowId": 4, "MonthDual": null, "DecimalDual": null, "DateDual": null,
+            "SignedDual": null, "MixedValue": null, "NumericLookingText": null,
+            "DateLookingText": null, "PlainText": null, "OrdinaryNumber": null
+        }),
+    ];
+    let decoded = duckle_duckdb_engine::qvd::read_file(Path::new(QLIK_DUALS)).unwrap();
+    assert_eq!(decoded, expected);
+
+    let engine = engine_or_skip!();
+    let sql = "SELECT count(*) AS total, count(MonthDual) AS months,
+                      sum(try_cast(MonthDual AS DOUBLE)) AS month_sum,
+                      sum(try_cast(DecimalDual AS DOUBLE)) AS decimal_sum,
+                      sum(try_cast(DateDual AS DOUBLE)) AS date_sum,
+                      sum(try_cast(SignedDual AS DOUBLE)) AS signed_sum,
+                      cast(sum(cast(OrdinaryNumber AS BIGINT)) AS BIGINT) AS control_sum,
+                      list(RowId ORDER BY MonthDual NULLS LAST) AS month_order,
+                      list(RowId ORDER BY DecimalDual NULLS LAST) AS decimal_order,
+                      list(RowId ORDER BY SignedDual NULLS LAST) AS signed_order
+               FROM input";
+    let result = engine.execute_pipeline(&doc(
+        json!([
+            node("qvd", "src.qvd", json!({ "path": QLIK_DUALS })),
+            node("stats", "code.sql", json!({ "sql": sql })),
+        ]),
+        json!([main_edge("e", "qvd", "stats")]),
+    ));
+    assert_eq!(result.status, "ok", "{:?}", result.error);
+    let source = result.preview.iter().find(|p| p.node_id == "qvd").unwrap();
+    let stats = result
+        .preview
+        .iter()
+        .find(|p| p.node_id == "stats")
+        .unwrap();
+    assert_eq!(source.rows, expected);
+    assert_eq!(source.sql_types.len(), 10);
+    for (column, ty) in source.columns.iter().zip(&source.sql_types) {
+        let expected_type = if column.name == "RowId" {
+            "BIGINT"
+        } else {
+            "VARCHAR"
+        };
+        assert_eq!(ty, expected_type, "{}", column.name);
+    }
+    assert_eq!(
+        stats.rows,
+        vec![json!({
+            "total": 4, "months": 3, "month_sum": null, "decimal_sum": null,
+            "date_sum": null, "signed_sum": null, "control_sum": 24,
+            "month_order": [1, 2, 3, 4], "decimal_order": [2, 1, 3, 4],
+            "signed_order": [3, 2, 1, 4]
+        })]
+    );
+}
+
+#[test]
+fn qvd_legacy_sum_rejects_dual_labels() {
+    let engine = engine_or_skip!();
+    for field in ["MonthDual", "DecimalDual"] {
+        let sql = format!("SELECT sum({field}) FROM input");
+        let result = engine.execute_pipeline(&doc(
+            json!([
+                node("qvd", "src.qvd", json!({ "path": QLIK_DUALS })),
+                node("stats", "code.sql", json!({ "sql": sql })),
+            ]),
+            json!([main_edge("e", "qvd", "stats")]),
+        ));
+        let error = result.error.expect("SUM on a display label must fail");
+        assert!(error.contains("sum(VARCHAR)"), "{field}: {error}");
+    }
+}
+
+// Synthetic, single-column QVDs. Each record is one byte with a three-bit
+// index: 0 is NULL and 2 + i selects symbol i. Keeping the record bytes
+// explicit lets a fixture contain a symbol that no record references.
+fn qvd_fixture(dir: &Path, name: &str, symbols: &[&[u8]], records: &[u8]) -> std::path::PathBuf {
+    let count = symbols.len();
+    let length: usize = symbols.iter().map(|symbol| symbol.len()).sum();
+    let rows = records.len();
+    let header = format!(
+        "<QvdTableHeader><Fields><QvdFieldHeader>\
+         <FieldName>v</FieldName><BitOffset>0</BitOffset><BitWidth>3</BitWidth><Bias>-2</Bias>\
+         <NoOfSymbols>{count}</NoOfSymbols><Offset>0</Offset><Length>{length}</Length>\
+         </QvdFieldHeader></Fields><RecordByteSize>1</RecordByteSize><NoOfRecords>{rows}</NoOfRecords>\
+         <Offset>{length}</Offset><Length>{rows}</Length></QvdTableHeader>\r\n\0"
+    );
+    let mut bytes = header.into_bytes();
+    for symbol in symbols {
+        bytes.extend_from_slice(symbol);
+    }
+    bytes.extend_from_slice(records);
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+fn qvd_values(path: &Path) -> Vec<Value> {
+    duckle_duckdb_engine::qvd::read_file(path)
+        .unwrap()
+        .into_iter()
+        .map(|row| row["v"].clone())
+        .collect()
+}
+
+// Little-endian numbers, followed by NUL-terminated labels for tags 5 and 6.
+const QVD_INTS: &[&[u8]] = &[
+    b"\x01\xff\xff\xff\xff", // -1
+    b"\x05\0\0\0\0\0",       // 0, empty display
+    b"\x05\x0c\0\0\0December\0",
+];
+const QVD_DOUBLES: &[&[u8]] = &[
+    b"\x02\0\0\0\0\0\0\xd0\x3f", // 0.25
+    b"\x06\0\0\0\0\0\0\x0c\xc0minus 3.5\0",
+    b"\x06\0\0\0\0\0\0\xf8\x3f\0", // 1.5, empty display
+];
+const QVD_MIXED: &[&[u8]] = &[
+    b"\x01\x07\0\0\0",
+    b"\x02\0\0\0\0\0\0\xd0\x3f",
+    b"\x05\x0c\0\0\0December\0",
+    b"\x06\0\0\0\0\0\0\xf8\x3f\0",
+    b"\x04N/A\0",
+];
+
+// The unreferenced tag 4 must still make the field textual in numeric mode.
+const QVD_UNUSED: &[&[u8]] = &[
+    b"\x01\x07\0\0\0",
+    b"\x05\x0c\0\0\x00\x30\x3012\0",
+    b"\x04N/A\0",
+];
+
+#[test]
+fn qvd_legacy_numeric_symbols_and_empty_displays() {
+    let dir = tempfile::tempdir().unwrap();
+    let ints = qvd_fixture(dir.path(), "ints.qvd", QVD_INTS, &[2, 3, 4]);
+    let doubles = qvd_fixture(dir.path(), "doubles.qvd", QVD_DOUBLES, &[2, 3, 4]);
+    let mixed = qvd_fixture(dir.path(), "mixed.qvd", QVD_MIXED, &[2, 3, 4, 5, 6, 0]);
+    let unused = qvd_fixture(dir.path(), "unused.qvd", QVD_UNUSED, &[2, 3]);
+    assert_eq!(qvd_values(&unused), [json!(7), json!("0012")]);
+    assert_eq!(qvd_values(&ints), [json!(-1), json!(0), json!("December")]);
+    assert_eq!(
+        qvd_values(&doubles),
+        [json!(0.25), json!("minus 3.5"), json!(1.5)]
+    );
+    assert_eq!(
+        qvd_values(&mixed),
+        [
+            json!(7),
+            json!(0.25),
+            json!("December"),
+            json!(1.5),
+            json!("N/A"),
+            Value::Null
+        ]
+    );
+}
+
+#[test]
+fn qvd_legacy_empty_text_and_null_records_are_distinct() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = qvd_fixture(dir.path(), "text.qvd", &[b"\x04\0"], &[2, 0]);
+    let nulls = qvd_fixture(dir.path(), "nulls.qvd", &[b"\x01\x07\0\0\0"], &[0, 0]);
+    let empty = qvd_fixture(dir.path(), "empty.qvd", &[], &[]);
+    assert_eq!(qvd_values(&text), [json!(""), Value::Null]);
+    assert_eq!(qvd_values(&nulls), [Value::Null, Value::Null]);
+    assert!(qvd_values(&empty).is_empty());
+
+    let engine = engine_or_skip!();
+    for (path, expected) in [
+        (text, vec![json!(""), Value::Null]),
+        (nulls, vec![Value::Null; 2]),
+    ] {
+        let result = engine.execute_pipeline(&doc(
+            json!([node("qvd", "src.qvd", json!({ "path": path }))]),
+            json!([]),
+        ));
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        let source = &result.preview[0];
+        let values: Vec<_> = source.rows.iter().map(|row| row["v"].clone()).collect();
+        assert_eq!(values, expected);
+        if expected[0].is_string() {
+            assert_eq!(source.sql_types, ["VARCHAR"]);
+        }
+    }
+    let result = engine.execute_pipeline(&doc(
+        json!([node("qvd", "src.qvd", json!({ "path": empty }))]),
+        json!([]),
+    ));
+    assert!(result
+        .error
+        .unwrap()
+        .contains("0 records and no schema is declared"));
+}
+
+#[test]
+fn qvd_legacy_all_null_field_without_symbols_reports_index_overlap() {
+    // With no symbol bytes, the legacy reader consumes the zero record bytes
+    // while skipping the header terminator. Keep this distinct from NULLs
+    // in a field that has a symbol table.
+    let dir = tempfile::tempdir().unwrap();
+    let path = qvd_fixture(dir.path(), "no-symbols.qvd", &[], &[0, 0]);
+    assert_eq!(
+        duckle_duckdb_engine::qvd::read_file(&path).unwrap_err(),
+        "QVD: malformed (record index overlaps the symbol table)"
+    );
+}
+
+#[test]
+fn qvd_malformed_symbols_retain_reader_diagnostics() {
+    let dir = tempfile::tempdir().unwrap();
+    let unknown = qvd_fixture(dir.path(), "unknown.qvd", &[b"\x03"], &[2]);
+    let truncated = qvd_fixture(dir.path(), "truncated.qvd", &[b"\x06\0"], &[2]);
+    assert_eq!(
+        duckle_duckdb_engine::qvd::read_file(&unknown).unwrap_err(),
+        "QVD: unknown symbol type byte 3"
+    );
+    assert_eq!(
+        duckle_duckdb_engine::qvd::read_file(&truncated).unwrap_err(),
+        "QVD: truncated double symbol"
+    );
+}
+
+fn qvd_numeric_preview(engine: &DuckdbEngine, path: &Path) -> duckle_duckdb_engine::NodePreview {
+    let result = engine.execute_pipeline(&doc(
+        json!([node(
+            "qvd",
+            "src.qvd",
+            json!({ "path": path, "dualValueStrategy": "numeric" })
+        )]),
+        json!([]),
+    ));
+    assert_eq!(result.status, "ok", "{:?}", result.error);
+    result
+        .preview
+        .into_iter()
+        .find(|p| p.node_id == "qvd")
+        .unwrap()
+}
+
+#[test]
+fn qvd_numeric_strategy_retains_underlying_months() {
+    let engine = engine_or_skip!();
+    let source = qvd_numeric_preview(&engine, Path::new(QLIK_DUALS));
+    let months: Vec<_> = source
+        .rows
+        .iter()
+        .map(|row| row["MonthDual"].clone())
+        .collect();
+    assert_eq!(months, [json!(12), json!(2), json!(10), Value::Null]);
+}
+
+fn qvd_numeric_column(
+    engine: &DuckdbEngine,
+    symbols: &[&[u8]],
+    records: &[u8],
+) -> (String, Vec<Value>) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = qvd_fixture(dir.path(), "field.qvd", symbols, records);
+    let source = qvd_numeric_preview(engine, &path);
+    let values = source
+        .rows
+        .into_iter()
+        .map(|row| row["v"].clone())
+        .collect();
+    (source.sql_types[0].clone(), values)
+}
+
+#[test]
+fn qvd_numeric_strategy_combines_plain_and_dual_integers() {
+    let engine = engine_or_skip!();
+    let (ty, values) = qvd_numeric_column(&engine, QVD_INTS, &[2, 3, 4]);
+    assert_eq!(values, [json!(-1), json!(0), json!(12)]);
+    assert!(matches!(ty.as_str(), "INTEGER" | "BIGINT"), "{ty}");
+}
+
+#[test]
+fn qvd_numeric_strategy_combines_plain_and_dual_doubles() {
+    let engine = engine_or_skip!();
+    let (ty, values) = qvd_numeric_column(&engine, QVD_DOUBLES, &[2, 3, 4]);
+    assert_eq!(values.len(), 3);
+    for (value, expected) in values.iter().zip([0.25, -3.5, 1.5]) {
+        let actual = value
+            .as_f64()
+            .unwrap_or_else(|| panic!("expected {expected}, got {value}"));
+        assert!((actual - expected).abs() < 1e-9);
+    }
+    assert!(matches!(ty.as_str(), "FLOAT" | "DOUBLE"), "{ty}");
+}
+
+#[test]
+fn qvd_numeric_strategy_keeps_mixed_symbols_textual() {
+    let engine = engine_or_skip!();
+    let (ty, values) = qvd_numeric_column(&engine, QVD_MIXED, &[2, 3, 4, 5, 6, 0]);
+    // Proposed canonical string fallback for plain numbers and empty displays.
+    assert_eq!(
+        values,
+        [
+            json!("7"),
+            json!("0.25"),
+            json!("December"),
+            json!("1.5"),
+            json!("N/A"),
+            Value::Null
+        ]
+    );
+    assert_eq!(ty, "VARCHAR");
+}
+
+#[test]
+fn qvd_numeric_strategy_counts_unreferenced_text() {
+    let engine = engine_or_skip!();
+    let (ty, values) = qvd_numeric_column(&engine, QVD_UNUSED, &[2, 3]);
+    assert_eq!(values, [json!("7"), json!("0012")]);
+    assert_eq!(ty, "VARCHAR");
+}
+
+#[test]
+fn qvd_numeric_strategy_preserves_empty_text() {
+    let engine = engine_or_skip!();
+    let (ty, values) = qvd_numeric_column(&engine, &[b"\x04\0"], &[2, 0]);
+    assert_eq!(values, [json!(""), Value::Null]);
+    assert_eq!(ty, "VARCHAR");
+}
+
+#[test]
+fn qvd_strategy_survives_pipeline_round_trip_and_reaches_the_planner() {
+    use duckle_duckdb_engine::plan::{compile, DualValueStrategy, RuntimeSpec};
+
+    for (props, expected) in [
+        (json!({ "path": QLIK_DUALS }), DualValueStrategy::Text),
+        (
+            json!({ "path": QLIK_DUALS, "dualValueStrategy": "text" }),
+            DualValueStrategy::Text,
+        ),
+        (
+            json!({ "path": QLIK_DUALS, "dualValueStrategy": "numeric" }),
+            DualValueStrategy::Numeric,
+        ),
+    ] {
+        let pipeline = doc(json!([node("qvd", "src.qvd", props)]), json!([]));
+        let saved = serde_json::to_string(&pipeline).unwrap();
+        let reopened: PipelineDoc = serde_json::from_str(&saved).unwrap();
+        assert!(duckle_duckdb_engine::props::check(&reopened).is_empty());
+        let plan = compile(&reopened).unwrap();
+        let Some(RuntimeSpec::QvdSource(spec)) = &plan.stages[0].runtime else {
+            panic!("expected a QVD source");
+        };
+        assert_eq!(spec.dual_value_strategy, expected);
+    }
+
+    for invalid in [json!("auto"), json!(42), Value::Null] {
+        let pipeline = doc(
+            json!([node(
+                "qvd",
+                "src.qvd",
+                json!({ "path": QLIK_DUALS, "dualValueStrategy": invalid })
+            )]),
+            json!([]),
+        );
+        let error = compile(&pipeline).unwrap_err().to_string();
+        assert!(
+            error.contains("dualValueStrategy") && error.contains("text or numeric"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn qvd_explicit_text_matches_the_omitted_strategy() {
+    let engine = engine_or_skip!();
+    let read = |props| {
+        let result =
+            engine.execute_pipeline(&doc(json!([node("qvd", "src.qvd", props)]), json!([])));
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        result.preview.into_iter().next().unwrap()
+    };
+    let omitted = read(json!({ "path": QLIK_DUALS }));
+    let explicit = read(json!({ "path": QLIK_DUALS, "dualValueStrategy": "text" }));
+    assert_eq!(explicit.rows, omitted.rows);
+    assert_eq!(explicit.sql_types, omitted.sql_types);
+}
+
+#[test]
+fn qvd_numeric_strategy_uses_physical_types_even_when_rows_look_different() {
+    let engine = engine_or_skip!();
+    let (ty, values) = qvd_numeric_column(&engine, QVD_UNUSED, &[2, 0]);
+    assert_eq!(ty, "VARCHAR");
+    assert_eq!(values, [json!("7"), Value::Null]);
+
+    let (ty, values) = qvd_numeric_column(
+        &engine,
+        &[b"\x042026-12-13\0", b"\x042026-12-14\0"],
+        &[2, 3],
+    );
+    assert_eq!(ty, "VARCHAR");
+    assert_eq!(values, [json!("2026-12-13"), json!("2026-12-14")]);
+
+    let (ty, values) = qvd_numeric_column(&engine, &[QVD_INTS[0], QVD_DOUBLES[1]], &[2, 3, 0]);
+    assert_eq!(ty, "DOUBLE");
+    assert_eq!(values, [json!(-1.0), json!(-3.5), Value::Null]);
+}
+
+#[test]
+fn qvd_numeric_strategy_preserves_precision_and_mixed_fallbacks() {
+    let engine = engine_or_skip!();
+    let mut dual = vec![6];
+    dual.extend_from_slice(&std::f64::consts::PI.to_le_bytes());
+    dual.extend_from_slice(b"3.14\0");
+    let (ty, values) = qvd_numeric_column(&engine, &[&dual], &[2, 0]);
+    assert_eq!(ty, "DOUBLE");
+    assert_eq!(values[0].as_f64(), Some(std::f64::consts::PI));
+    assert_eq!(values[1], Value::Null);
+
+    let (ty, values) = qvd_numeric_column(&engine, &[QVD_INTS[1], b"\x04\0"], &[2, 3, 0]);
+    assert_eq!(ty, "VARCHAR");
+    assert_eq!(values, [json!("0"), json!(""), Value::Null]);
+}
+
+#[test]
+fn qvd_numeric_strategy_supports_sql_aggregation_and_ordering() {
+    let engine = engine_or_skip!();
+    let sql = "SELECT count(*) AS total, count(MonthDual) AS months,
+                      sum(MonthDual) AS month_sum, sum(DecimalDual) AS decimal_sum,
+                      sum(SignedDual) AS signed_sum,
+                      list(RowId ORDER BY MonthDual) FILTER (WHERE MonthDual IS NOT NULL) AS month_order,
+                      list(RowId ORDER BY DecimalDual) FILTER (WHERE DecimalDual IS NOT NULL) AS decimal_order,
+                      list(RowId ORDER BY SignedDual) FILTER (WHERE SignedDual IS NOT NULL) AS signed_order,
+                      list(DateDual ORDER BY RowId) AS dates
+               FROM input";
+    let result = engine.execute_pipeline(&doc(
+        json!([
+            node(
+                "qvd",
+                "src.qvd",
+                json!({ "path": QLIK_DUALS, "dualValueStrategy": "numeric" })
+            ),
+            node("stats", "code.sql", json!({ "sql": sql })),
+        ]),
+        json!([main_edge("e", "qvd", "stats")]),
+    ));
+    assert_eq!(result.status, "ok", "{:?}", result.error);
+    let source = result.preview.iter().find(|p| p.node_id == "qvd").unwrap();
+    assert_eq!(source.sql_types.len(), 10);
+    for (column, ty) in source.columns.iter().zip(&source.sql_types) {
+        let expected = match column.name.as_str() {
+            "RowId" | "MonthDual" | "SignedDual" | "OrdinaryNumber" => "BIGINT",
+            "DecimalDual" | "DateDual" => "DOUBLE",
+            _ => "VARCHAR",
+        };
+        assert_eq!(ty, expected, "{}", column.name);
+    }
+    let stats = result
+        .preview
+        .iter()
+        .find(|p| p.node_id == "stats")
+        .unwrap();
+    assert_eq!(stats.rows.len(), 1);
+    let row = &stats.rows[0];
+    assert_eq!(row["total"], 4);
+    assert_eq!(row["months"], 3);
+    // DuckDB's JSON CLI can encode HUGEINT sums as decimal strings.
+    for (field, expected) in [("month_sum", 24), ("signed_sum", 35)] {
+        let index = stats.columns.iter().position(|c| c.name == field).unwrap();
+        assert_eq!(stats.sql_types[index], "HUGEINT");
+        let value = &row[field];
+        let sum = value.as_i64().or_else(|| value.as_str()?.parse().ok());
+        assert_eq!(sum, Some(expected));
+    }
+    assert_eq!(row["decimal_sum"], 1247.25);
+    assert_eq!(row["month_order"], json!([2, 3, 1]));
+    assert_eq!(row["decimal_order"], json!([3, 2, 1]));
+    assert_eq!(row["signed_order"], json!([2, 1, 3]));
+    assert_eq!(row["dates"], json!([46369.0, 46369.5, 46370.0, null]));
+}

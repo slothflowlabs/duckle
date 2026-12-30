@@ -1,0 +1,97 @@
+/*
+    Project : Duckle
+    Issue   : #422
+    Purpose : Synthetic QVD test fixtures
+    Author  : Stragittus
+*/
+
+SET DecimalSep='.';
+SET ThousandSep=',';
+SET DateFormat='DD/MM/YYYY';
+SET TimestampFormat='DD/MM/YYYY hh:mm:ss';
+
+LET vFixtureRoot = 'lib://DuckleFixtures';
+
+FixtureSeed:
+LOAD
+    RecNo() AS RowId
+AUTOGENERATE 4;
+
+QvdDualFixture:
+NoConcatenate
+LOAD
+    RowId,
+
+    // Dual integer
+    If(RowId=4, Null(),
+        Dual(
+            Pick(RowId,'December','February','October'),
+            Pick(RowId,12,2,10)
+        )
+    ) AS MonthDual,
+
+    // Dual decimal
+    If(RowId=4, Null(),
+        Dual(
+            Pick(RowId,'EUR 1,250.50','25%','minus 3.5'),
+            Pick(RowId,1250.5,0.25,-3.5)
+        )
+    ) AS DecimalDual,
+
+    // Date and timestamp
+    If(RowId=4, Null(),
+        Dual(
+            Pick(RowId,
+                '13/12/2026',
+                '13/12/2026 12:00:00',
+                '14/12/2026'
+            ),
+            MakeDate(2026,12,13)+Pick(RowId,0,0.5,1)
+        )
+    ) AS DateDual,
+
+    // Zero and negative numbers
+    If(RowId=4, Null(),
+        Dual(
+            Pick(RowId,'Zero','Negative seven','Forty-two'),
+            Pick(RowId,0,-7,42)
+        )
+    ) AS SignedDual,
+
+    // Mixed symbol types
+    If(RowId=1, Dual('December',12),
+        If(RowId=2, Text('N/A'),
+            If(RowId=3, 7, Null())
+        )
+    ) AS MixedValue,
+
+    // Numeric-looking text
+    If(RowId=4, Null(),
+        Text(Pick(RowId,'0012','0002','0010'))
+    ) AS NumericLookingText,
+
+    // Date-looking text
+    If(RowId=4, Null(),
+        Text(Pick(RowId,
+            '13/12/2026',
+            '14/12/2026',
+            '15/12/2026'
+        ))
+    ) AS DateLookingText,
+
+    // Plain text and Unicode
+    If(RowId=4, Null(),
+        Text(Pick(RowId,'alpha','beta','café'))
+    ) AS PlainText,
+
+    // Ordinary numeric values
+    If(RowId=4, Null(),
+        Pick(RowId,12,2,10)
+    ) AS OrdinaryNumber
+
+RESIDENT FixtureSeed;
+
+DROP TABLE FixtureSeed;
+
+STORE QvdDualFixture
+INTO [$(vFixtureRoot)/qvd-duals-qlik.qvd] (qvd);

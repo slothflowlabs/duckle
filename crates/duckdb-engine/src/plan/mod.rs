@@ -6496,9 +6496,20 @@ fn build_stage(
         let path = string_prop(&props, "path")
             .filter(|s| !s.is_empty())
             .ok_or_else(|| EngineError::Config(format!("{}: path required", component_id)))?;
+        let dual_value_strategy = match props.get("dualValueStrategy") {
+            None => DualValueStrategy::Text,
+            Some(JsonValue::String(s)) if s == "text" => DualValueStrategy::Text,
+            Some(JsonValue::String(s)) if s == "numeric" => DualValueStrategy::Numeric,
+            Some(other) => {
+                return Err(EngineError::Config(format!(
+                    "src.qvd: unknown dualValueStrategy {other} - expected text or numeric"
+                )))
+            }
+        };
         qvd_source = Some(QvdSourceSpec {
             node_id: node.id.clone(),
             path,
+            dual_value_strategy,
         });
         (String::new(), StageKind::View, None)
     } else if component_id == "src.arrow" {

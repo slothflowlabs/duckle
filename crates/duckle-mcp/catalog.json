@@ -3251,6 +3251,28 @@
                 "description": "Treat the path as a glob (e.g. data/*.csv) to read many files."
               }
             ]
+          },
+          {
+            "label": "Format",
+            "fields": [
+              {
+                "key": "dualValueStrategy",
+                "label": "Dual values",
+                "kind": "select",
+                "defaultValue": "text",
+                "options": [
+                  {
+                    "label": "Prefer text (default)",
+                    "value": "text"
+                  },
+                  {
+                    "label": "Prefer numeric",
+                    "value": "numeric"
+                  }
+                ],
+                "description": "Prefer numeric uses the stored numbers, including Qlik date serials. If any symbol in a column is plain text, the whole column uses text, even when that symbol is unused."
+              }
+            ]
           }
         ],
         "ports": {
