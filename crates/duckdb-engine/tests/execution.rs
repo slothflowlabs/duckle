@@ -24434,6 +24434,82 @@ fn a_fan_out_over_no_parents_makes_no_requests() {
     assert_eq!(count(&format!("read_csv_auto('{}')", out)), 0);
 }
 
+/// #257: a request made for an upstream row pages through that row's own URL.
+///
+/// Page 2 onward of an offset, page or cursor walk was built from the step's
+/// URL, which with only a URL per row is the template itself, so the second
+/// page went to `/companies/{id}/officers` with the braces in it. With a URL
+/// set as well it went there, and that endpoint's rows joined the row's.
+#[test]
+fn every_page_of_a_row_request_goes_to_that_rows_url() {
+    let engine = engine_or_skip!();
+    let tmp = tempfile::tempdir().unwrap();
+    // (style, its settings, the pages the API serves, each request's page
+    // parameter, the rows read)
+    let cases = [
+        (
+            "offset",
+            json!({ "paginationType": "offset", "offsetParam": "offset", "pageSize": 2 }),
+            vec![r#"[{"n":1},{"n":2}]"#, r#"[{"n":3}]"#],
+            vec!["", "offset=2"],
+            3,
+        ),
+        (
+            "page",
+            json!({ "paginationType": "page", "pageParam": "page" }),
+            vec![r#"[{"n":1}]"#, r#"[{"n":2}]"#, "[]"],
+            vec!["page=1", "page=2", "page=3"],
+            2,
+        ),
+        (
+            "cursor",
+            json!({
+                "paginationType": "cursor",
+                "cursorNextPath": "/next",
+                "cursorParam": "cursor",
+                "responsePath": "/data",
+            }),
+            vec![r#"{"data":[{"n":1}],"next":"c2"}"#, r#"{"data":[{"n":2}],"next":""}"#],
+            vec!["", "cursor=c2"],
+            2,
+        ),
+    ];
+    for (style, paging, pages, params, rows) in cases {
+        // Plain, then with a query string in the template and a URL set as
+        // well: the template wins for the row's request, and so for its pages.
+        for query in ["", "?active=1"] {
+            let (port, sent) = serve_script(pages.iter().map(|b| http_reply("200 OK", "", b)).collect());
+            let mut rest = paging.clone();
+            rest["urlTemplate"] = json!(format!("http://127.0.0.1:{port}/companies/{{id}}/officers{query}"));
+            if !query.is_empty() {
+                rest["url"] = json!(format!("http://127.0.0.1:{port}/elsewhere"));
+            }
+            let out = out_path(tmp.path(), &format!("{style}{}.csv", query.len()));
+            let r = engine.execute_pipeline(&doc(
+                json!([
+                    node("q", "code.sql", json!({ "sql": "SELECT 7 AS id" })),
+                    node("r", "src.rest", rest),
+                    node("k", "snk.csv", json!({ "path": out, "hasHeader": true })),
+                ]),
+                json!([main_edge("e1", "q", "r"), main_edge("e2", "r", "k")]),
+            ));
+            assert_eq!(r.status, "ok", "{style}{query}: run failed: {:?}", r.error);
+            let sent: Vec<String> = sent.try_iter().collect();
+            let asked: Vec<&str> = sent.iter().map(|req| req.split(' ').nth(1).unwrap_or("")).collect();
+            let sep = if query.is_empty() { "?" } else { "&" };
+            let want: Vec<String> = params
+                .iter()
+                .map(|p| match *p {
+                    "" => format!("/companies/7/officers{query}"),
+                    p => format!("/companies/7/officers{query}{sep}{p}"),
+                })
+                .collect();
+            assert_eq!(asked, want, "{style}{query}: a page went to another URL");
+            assert_eq!(count(&format!("read_csv_auto('{}')", out)), rows, "{style}{query}");
+        }
+    }
+}
+
 /// #257 + #101: one parent's failure does not discard the others, and the
 /// failure itself survives as a row.
 ///

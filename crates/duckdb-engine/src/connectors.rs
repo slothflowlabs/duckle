@@ -17213,6 +17213,10 @@ impl DuckdbEngine {
                 Some(t) => render_url_template(t, parent)?,
                 None => spec.url.clone(),
             };
+            // Each later page of an offset, page or cursor walk is this URL with
+            // its parameter added: the row's own URL, not the step's, which with
+            // a URL per row is the template itself.
+            let walk_url = url.clone();
             // #436: and the row reaches the request's headers and body, so a token or a
             // key can differ from row to row. A single request has no row to read.
             let row = parent.as_object().filter(|_| !one_walk);
@@ -17595,10 +17599,10 @@ impl DuckdbEngine {
                             .map(String::from);
                         match next {
                             Some(token) => {
-                                let sep = if spec.url.contains('?') { '&' } else { '?' };
+                                let sep = if walk_url.contains('?') { '&' } else { '?' };
                                 url = format!(
                                     "{}{}{}={}",
-                                    spec.url,
+                                    walk_url,
                                     sep,
                                     param,
                                     urlencode_simple(&token)
@@ -17649,8 +17653,8 @@ impl DuckdbEngine {
                                     body = Some(for_row(page)?);
                                 }
                                 if !paged_in_body("{offset}") {
-                                    let sep = if spec.url.contains('?') { '&' } else { '?' };
-                                    url = format!("{}{}{}={}", spec.url, sep, offset_param, offset);
+                                    let sep = if walk_url.contains('?') { '&' } else { '?' };
+                                    url = format!("{}{}{}={}", walk_url, sep, offset_param, offset);
                                 }
                                 true
                             }
@@ -17683,8 +17687,8 @@ impl DuckdbEngine {
                                 body = Some(for_row(page)?);
                             }
                             if !paged_in_body("{page}") {
-                                let sep = if spec.url.contains('?') { '&' } else { '?' };
-                                url = format!("{}{}{}={}", spec.url, sep, page_param, page_no);
+                                let sep = if walk_url.contains('?') { '&' } else { '?' };
+                                url = format!("{}{}{}={}", walk_url, sep, page_param, page_no);
                             }
                             true
                         }
