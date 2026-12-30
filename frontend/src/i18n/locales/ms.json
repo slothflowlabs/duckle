@@ -89,7 +89,10 @@
     "thinking": "Berfikir....",
     "placeholder": "Terangkan apa yang anda perlukan...",
     "sendAria": "Hantar",
-    "sendTooltip": "Hantar (Masuk)"
+    "sendTooltip": "Hantar (Masuk)",
+    "modelLabel": "Model sembang",
+    "modelBody": "Pembantu berjalan sepenuhnya pada mesin anda - tiada kunci API, tiada panggilan awan. Pilih model yang sesuai dengan perkakasan anda.",
+    "installCtaSized": "Pasang ({{size}})"
   },
   "common": {
     "save": "Simpan",
@@ -146,7 +149,9 @@
     "importJson": "Import .duckle.json...",
     "importJsonDesc": "Buka JSON mudah alih sebagai saluran paip baharu",
     "importJob": "Import kerja Talend...",
-    "importJobDesc": "Terjemah kerja Talend .item kepada saluran paip"
+    "importJobDesc": "Terjemah kerja Talend .item kepada saluran paip",
+    "deploy": "Deploy ke pelayan…",
+    "deployDesc": "Hantar saluran paip ini ke pelayan milik anda"
   },
   "properties": {
     "nothingSelected": "Tiada apa-apa yang dipilih",
@@ -170,7 +175,12 @@
     "noSchema": "Belum ada skema",
     "noSchemaDesc": "Jalankan autodetect skema (tab Skema) atau sambungkan nod huluan untuk melihat data sampel di sini.",
     "noSample": "Tiada baris sampel",
-    "noSampleDescHtml": "Klik <b>Autodete</b> pada tab Skema untuk menarik sampel atau jalankan saluran paip untuk mengisi ini."
+    "noSampleDescHtml": "Klik <b>Autodete</b> pada tab Skema untuk menarik sampel atau jalankan saluran paip untuk mengisi ini.",
+    "expandPanel": "Kembangkan panel",
+    "collapsePanel": "Runtuhkan panel",
+    "sqlName": "Nama SQL",
+    "optional": "(pilihan)",
+    "sqlNameHelp": "Rujuk nod ini dengan nama ini dalam nod Raw / Pure SQL. Lalai kepada ID nod."
   },
   "bottom": {
     "problems": "Masalah",
@@ -206,7 +216,9 @@
     "nodes": "nod",
     "edges": "tepi",
     "engineLabel": "Enjin:",
-    "runtimeLabel": "Masa jalan:"
+    "runtimeLabel": "Masa jalan:",
+    "reportBug": "Laporkan pepijat",
+    "support": "Laporkan pepijat atau dapatkan bantuan di Discord kami"
   },
   "engine": {
     "label": "Enjin",
@@ -253,5 +265,26 @@
       "operate": "Kendali",
       "govern": "Tadbir"
     }
+  },
+  "account": {
+    "menu": "Akaun",
+    "switch": "Tukar akaun",
+    "add": "Tambah akaun",
+    "addTitle": "Tambah akaun",
+    "edit": "Edit",
+    "editTitle": "Edit akaun",
+    "remove": "Alih keluar",
+    "create": "Cipta akaun",
+    "username": "Nama pengguna",
+    "usernamePlaceholder": "Nama anda",
+    "avatarPick": "Pilih gambar (pilihan)",
+    "avatarRemove": "Alih keluar gambar",
+    "setupTitle": "Selamat datang ke Duckle",
+    "setupBody": "Pilih nama untuk akaun anda. Anda boleh menambah lebih banyak akaun dan bertukar antaranya pada bila-bila masa. Profil disimpan hanya pada peranti ini dan tidak pernah dihantar ke mana-mana."
+  },
+  "workspace": {
+    "loadError": "Tidak dapat membuka ruang kerja ini: {{file}} mengandungi JSON yang tidak sah. Baiki atau pulihkan fail tersebut, kemudian muat semula. Pengeditan dihentikan sementara supaya fail anda yang lain kekal selamat.",
+    "partialLoad": "{{count}} item tidak dapat dibaca (JSON tidak sah): {{files}}. Selebihnya ruang kerja anda dimuatkan seperti biasa.",
+    "reload": "Muat semula"
   }
 }

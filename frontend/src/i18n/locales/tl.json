@@ -89,7 +89,10 @@
     "thinking": "Pag-iisip",
     "placeholder": "Ilarawan kung ano ang kailangan mo...",
     "sendAria": "Ipadala",
-    "sendTooltip": "Ipadala (Ipasok)"
+    "sendTooltip": "Ipadala (Ipasok)",
+    "modelLabel": "Chat model",
+    "modelBody": "Ang katulong ay ganap na tumatakbo sa iyong makina - walang mga key ng API, walang mga cloud call. Pumili ng model na angkop sa iyong hardware.",
+    "installCtaSized": "I-install ({{size}})"
   },
   "common": {
     "save": "I-save",
@@ -146,7 +149,9 @@
     "importJson": "Mag-import ng .duckle.json...",
     "importJsonDesc": "Magbukas ng portable JSON bilang bagong pipeline",
     "importJob": "Mag-import ng Talend job...",
-    "importJobDesc": "Isalin ang isang Talend .item na job sa isang pipeline"
+    "importJobDesc": "Isalin ang isang Talend .item na job sa isang pipeline",
+    "deploy": "I-deploy sa isang server…",
+    "deployDesc": "Ipadala ang pipeline na ito sa isang server na pagmamay-ari mo"
   },
   "properties": {
     "nothingSelected": "Walang napili",
@@ -170,7 +175,12 @@
     "noSchema": "Wala pang schema",
     "noSchemaDesc": "Patakbuhin ang schema autodetect (Schema tab) o ikonekta ang isang upstream node upang makita ang sample na data dito.",
     "noSample": "Walang sample na row",
-    "noSampleDescHtml": "I-click ang <b>Autodetect</b> sa tab na Schema upang kumuha ng sample, o patakbuhin ang pipeline upang punan ito."
+    "noSampleDescHtml": "I-click ang <b>Autodetect</b> sa tab na Schema upang kumuha ng sample, o patakbuhin ang pipeline upang punan ito.",
+    "expandPanel": "Palawakin ang panel",
+    "collapsePanel": "I-collapse ang panel",
+    "sqlName": "SQL name",
+    "optional": "(opsyonal)",
+    "sqlNameHelp": "Gamitin ang pangalang ito bilang reference para sa node na ito sa mga Raw / Pure SQL node. Ang default ay ang node id."
   },
   "bottom": {
     "problems": "Mga problema",
@@ -206,7 +216,9 @@
     "nodes": "mga node",
     "edges": "mga gilid",
     "engineLabel": "Engine:",
-    "runtimeLabel": "Runtime:"
+    "runtimeLabel": "Runtime:",
+    "reportBug": "Mag-ulat ng bug",
+    "support": "Mag-ulat ng bug o humingi ng tulong sa aming Discord"
   },
   "engine": {
     "label": "makina",
@@ -253,5 +265,26 @@
       "operate": "Magpatakbo",
       "govern": "Pamahalaan"
     }
+  },
+  "account": {
+    "menu": "Account",
+    "switch": "Lumipat ng account",
+    "add": "Magdagdag ng account",
+    "addTitle": "Magdagdag ng account",
+    "edit": "I-edit",
+    "editTitle": "I-edit ang account",
+    "remove": "Alisin",
+    "create": "Gumawa ng account",
+    "username": "Username",
+    "usernamePlaceholder": "Iyong pangalan",
+    "avatarPick": "Pumili ng larawan (opsyonal)",
+    "avatarRemove": "Alisin ang larawan",
+    "setupTitle": "Maligayang pagdating sa Duckle",
+    "setupBody": "Pumili ng pangalan para sa iyong account. Maaari kang magdagdag ng higit pang mga account at lumipat sa pagitan ng mga ito anumang oras. Ang mga profile ay nakaimbak lamang sa device na ito at hindi kailanman ipapadala kahit saan."
+  },
+  "workspace": {
+    "loadError": "Hindi mabuksan ang lugar ng trabahong ito: ang {{file}} ay naglalaman ng hindi wastong JSON. Ayusin o i-restore ang file na iyon, pagkatapos ay i-reload. Ang pag-edit ay nakahinto upang manatiling ligtas ang iba mo pang mga file.",
+    "partialLoad": "{{count}} item(s) ang hindi mabasa (hindi wastong JSON): {{files}}. Ang natitirang bahagi ng iyong lugar ng trabaho ay normal na na-load.",
+    "reload": "I-reload"
   }
 }

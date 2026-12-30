@@ -56,7 +56,9 @@
     "importJson": "Flytja inn .duckle.json...",
     "importJsonDesc": "Opnaðu færanlegan JSON sem nýja leiðslu",
     "importJob": "Flytja inn Talend-verk...",
-    "importJobDesc": "Þýða Talend .item-verk yfir í leiðslu"
+    "importJobDesc": "Þýða Talend .item-verk yfir í leiðslu",
+    "deploy": "Setja upp á þjónn…",
+    "deployDesc": "Senda þessa leiðslu á þjónn sem þú átt"
   },
   "palette": {
     "sources": "Heimildir",
@@ -134,7 +136,10 @@
     "thinking": "Er að hugsa...",
     "placeholder": "Lýstu því sem þú þarft...",
     "sendAria": "Senda",
-    "sendTooltip": "Senda (Enter)"
+    "sendTooltip": "Senda (Enter)",
+    "modelLabel": "Spjalllíkan",
+    "modelBody": "Aðstoðarmaðurinn keyrir algjörlega á vélinni þinni - engir API lyklar, engin skýjaköll. Veldu það líkan sem hentar vélbúnaðinum þínum.",
+    "installCtaSized": "Setja upp ({{size}})"
   },
   "properties": {
     "nothingSelected": "Ekkert valið",
@@ -158,7 +163,12 @@
     "noSchema": "Ekkert skema ennþá",
     "noSchemaDesc": "Keyrðu sjálfvirka greiningu skema (skemaflipi) eða tengdu andstreymishnút til að sjá sýnishornsgögn hér.",
     "noSample": "Engar sýnislínur",
-    "noSampleDescHtml": "Smelltu á <b>Sjálfvirkt greina</b> á Skema flipanum til að taka sýnishorn, eða keyrðu leiðsluna til að fylla þetta út."
+    "noSampleDescHtml": "Smelltu á <b>Sjálfvirkt greina</b> á Skema flipanum til að taka sýnishorn, eða keyrðu leiðsluna til að fylla þetta út.",
+    "expandPanel": "Stækkaðu spjaldið",
+    "collapsePanel": "Draga saman spjaldið",
+    "sqlName": "SQL nafn",
+    "optional": "(valfritt)",
+    "sqlNameHelp": "Vísaðu í þennan hnút með þessu nafni í Raw / Pure SQL hnútum. Sjálfgefið er auðkenni hnútsins."
   },
   "bottom": {
     "problems": "Vandamál",
@@ -194,7 +204,9 @@
     "nodes": "hnúta",
     "edges": "brúnir",
     "engineLabel": "Vél:",
-    "runtimeLabel": "Runtime:"
+    "runtimeLabel": "Runtime:",
+    "reportBug": "Tilkynna villu",
+    "support": "Tilkynna villu eða fá hjálp á Discord"
   },
   "engine": {
     "label": "Vél",
@@ -253,5 +265,26 @@
       "operate": "Reka",
       "govern": "Stýra"
     }
+  },
+  "account": {
+    "menu": "Reikningur",
+    "switch": "Skipta reikningi",
+    "add": "Bæta við reikningi",
+    "addTitle": "Bæta við reikningi",
+    "edit": "Breyta",
+    "editTitle": "Breyta reikningi",
+    "remove": "Fjarlægja",
+    "create": "Búa til reikning",
+    "username": "Notandanafn",
+    "usernamePlaceholder": "Nafnið þitt",
+    "avatarPick": "Veldu mynd (valfritt)",
+    "avatarRemove": "Fjarlægja mynd",
+    "setupTitle": "Velkominn í Duckle",
+    "setupBody": "Veldu nafn fyrir reikninginn þinn. Þú getur bætt við fleiri reikningum og skipt á milli þeirra hvenær sem er. Prófílar eru aðeins geymdir á þessu tæki og eru aldrei sendir annað."
+  },
+  "workspace": {
+    "loadError": "Ekki tókst að opna þetta vinnusvæði: {{file}} inniheldur ógilt JSON. Lagaðu eða endurheimtu skrána og endurhlaðið síðan. Hlé hefur verið gert á breytingum svo aðrar skrár þínar haldist öruggar.",
+    "partialLoad": "Ekki tókst að lesa {{count}} atriði (ógilt JSON): {{files}}. Restin af vinnusvæðinu hlóðst eðlilega.",
+    "reload": "Endurhlaða"
   }
 }

@@ -56,7 +56,9 @@
     "importJson": "Uvezi .duckle.json...",
     "importJsonDesc": "Otvorite prijenosni JSON kao novi cjevovod",
     "importJob": "Uvezi Talend posao...",
-    "importJobDesc": "Pretvori Talend .item posao u pipeline"
+    "importJobDesc": "Pretvori Talend .item posao u pipeline",
+    "deploy": "Objavi na poslužitelju…",
+    "deployDesc": "Pošaljite ovaj cjevovod na poslužitelj koji posjedujete"
   },
   "palette": {
     "sources": "Izvori",
@@ -134,7 +136,10 @@
     "thinking": "razmišljanje...",
     "placeholder": "Opišite što vam je potrebno...",
     "sendAria": "Poslati",
-    "sendTooltip": "Pošalji (Enter)"
+    "sendTooltip": "Pošalji (Enter)",
+    "modelLabel": "Model za chat",
+    "modelBody": "Pomoćnik u potpunosti radi na vašem računalu - bez API ključeva, bez poziva u oblaku. Odaberite model koji odgovara vašem hardveru.",
+    "installCtaSized": "Instaliraj ({{size}})"
   },
   "properties": {
     "nothingSelected": "Ništa nije odabrano",
@@ -158,7 +163,12 @@
     "noSchema": "Još nema sheme",
     "noSchemaDesc": "Pokrenite automatsko otkrivanje sheme (kartica Shema) ili povežite uzvodni čvor kako biste ovdje vidjeli ogledne podatke.",
     "noSample": "Nema oglednih redaka",
-    "noSampleDescHtml": "Kliknite <b>Automatsko otkrivanje</b> na kartici Shema da biste izvukli uzorak ili pokrenite cjevovod da biste ovo ispunili."
+    "noSampleDescHtml": "Kliknite <b>Automatsko otkrivanje</b> na kartici Shema da biste izvukli uzorak ili pokrenite cjevovod da biste ovo ispunili.",
+    "expandPanel": "Proširi ploču",
+    "collapsePanel": "Sažmi ploču",
+    "sqlName": "SQL naziv",
+    "optional": "(opcionalno)",
+    "sqlNameHelp": "Referencirajte ovaj čvor pod ovim imenom u Raw / Pure SQL čvorovima. Zadano je ID čvora."
   },
   "bottom": {
     "problems": "Problemi",
@@ -194,7 +204,9 @@
     "nodes": "čvorovi",
     "edges": "rubovi",
     "engineLabel": "Motor:",
-    "runtimeLabel": "Vrijeme izvođenja:"
+    "runtimeLabel": "Vrijeme izvođenja:",
+    "reportBug": "Prijavi pogrešku",
+    "support": "Prijavite pogrešku ili potražite pomoć na našem Discordu"
   },
   "engine": {
     "label": "Motor",
@@ -253,5 +265,26 @@
       "operate": "Rad",
       "govern": "Upravljanje"
     }
+  },
+  "account": {
+    "menu": "Račun",
+    "switch": "Promijeni račun",
+    "add": "Dodaj račun",
+    "addTitle": "Dodaj račun",
+    "edit": "Uredi",
+    "editTitle": "Uredi račun",
+    "remove": "Ukloni",
+    "create": "Stvori račun",
+    "username": "Korisničko ime",
+    "usernamePlaceholder": "Vaše ime",
+    "avatarPick": "Odaberi sliku (opcionalno)",
+    "avatarRemove": "Ukloni sliku",
+    "setupTitle": "Dobrodošli u Duckle",
+    "setupBody": "Odaberite ime za svoj račun. Možete dodati više računa i bilo kada se prebacivati između njih. Profili se pohranjuju samo na ovom uređaju i nikada se nikamo ne šalju."
+  },
+  "workspace": {
+    "loadError": "Nije moguće otvoriti ovaj radni prostor: {{file}} sadrži nevažeći JSON. Popravite ili vratite tu datoteku, a zatim je ponovno učitajte. Uređivanje je pauzirano kako bi vaše ostale datoteke ostale sigurne.",
+    "partialLoad": "{{count}} stavki nije moguće pročitati (nevažeći JSON): {{files}}. Ostatak vašeg radnog prostora učitan je normalno.",
+    "reload": "Ponovno učitaj"
   }
 }

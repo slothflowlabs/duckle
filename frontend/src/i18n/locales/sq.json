@@ -56,7 +56,9 @@
     "importJson": "Importo .duckle.json...",
     "importJsonDesc": "Hapni një JSON portativ si një pipeline të ri",
     "importJob": "Importo punë Talend...",
-    "importJobDesc": "Shndërro një punë Talend .item në pipeline"
+    "importJobDesc": "Shndërro një punë Talend .item në pipeline",
+    "deploy": "Shpërndaj në një server…",
+    "deployDesc": "Dërgoni këtë pipeline në një server që ju zotëroni"
   },
   "palette": {
     "sources": "Burimet",
@@ -134,7 +136,10 @@
     "thinking": "Duke menduar...",
     "placeholder": "Përshkruani atë që ju nevojitet...",
     "sendAria": "Dërgo",
-    "sendTooltip": "Dërgo (Enter)"
+    "sendTooltip": "Dërgo (Enter)",
+    "modelLabel": "Modeli i chat-it",
+    "modelBody": "Asistenti funksionon tërësisht në kompjuterin tuaj - pa çelësa API, pa thirrje në renë kompjuterike. Zgjidhni modelin që i përshtatet pajisjes suaj.",
+    "installCtaSized": "Instalo ({{size}})"
   },
   "properties": {
     "nothingSelected": "Asgjë e zgjedhur",
@@ -158,7 +163,12 @@
     "noSchema": "Asnjë skemë ende",
     "noSchemaDesc": "Ekzekutoni zbulimin automatik të skemës (skedën e skemës) ose lidhni një nyje në rrjedhën e sipërme për të parë të dhënat e mostrës këtu.",
     "noSample": "Asnjë rresht mostër",
-    "noSampleDescHtml": "Klikoni <b>Zbulim automatik</b> në skedën Skema për të tërhequr një mostër ose ekzekutoni pipeline-in për ta plotësuar këtë."
+    "noSampleDescHtml": "Klikoni <b>Zbulim automatik</b> në skedën Skema për të tërhequr një mostër ose ekzekutoni pipeline-in për ta plotësuar këtë.",
+    "expandPanel": "Zgjero panelin",
+    "collapsePanel": "Palos panelin",
+    "sqlName": "Emri SQL",
+    "optional": "(opsionale)",
+    "sqlNameHelp": "Referojeni këtë nyje me këtë emër në nyjet Raw / Pure SQL. Parazgjedhur është ID e nyjes."
   },
   "bottom": {
     "problems": "Problemet",
@@ -194,7 +204,9 @@
     "nodes": "nyjet",
     "edges": "skajet",
     "engineLabel": "Motori:",
-    "runtimeLabel": "Koha e ekzekutimit:"
+    "runtimeLabel": "Koha e ekzekutimit:",
+    "reportBug": "Raporto një gabim",
+    "support": "Raportoni një gabim ose merrni ndihmë në Discord"
   },
   "engine": {
     "label": "Motorri",
@@ -253,5 +265,26 @@
       "operate": "Opero",
       "govern": "Qeverisje"
     }
+  },
+  "account": {
+    "menu": "Llogaria",
+    "switch": "Ndrysho llogarinë",
+    "add": "Shto llogari",
+    "addTitle": "Shto një llogari",
+    "edit": "Modifiko",
+    "editTitle": "Modifiko llogarinë",
+    "remove": "Hiq",
+    "create": "Krijo llogari",
+    "username": "Emri i përdoruesit",
+    "usernamePlaceholder": "Emri juaj",
+    "avatarPick": "Zgjidhni një foto (opsionale)",
+    "avatarRemove": "Hiq foton",
+    "setupTitle": "Mirësevini në Duckle",
+    "setupBody": "Zgjidhni një emër për llogarinë tuaj. Ju mund të shtoni më shumë llogari dhe të kaloni midis tyre në çdo kohë. Profilet ruhen vetëm në këtë pajisje dhe nuk dërgohen kurrë diku."
+  },
+  "workspace": {
+    "loadError": "Nuk mund të hapet kjo hapësirë pune: {{file}} përmban JSON të pavlefshëm. Rregulloni ose riktheni atë skedar, pastaj rishkarkoni. Modifikimi është ndaluar në mënyrë që skedarët tuaj të tjerë të mbeten të sigurt.",
+    "partialLoad": "{{count}} artikull(e) nuk mund të lexoheshin (JSON i pavlefshëm): {{files}}. Pjesa tjetër e hapësirës suaj të punës u ngarkua normalisht.",
+    "reload": "Rishkarko"
   }
 }

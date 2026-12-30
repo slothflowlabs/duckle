@@ -56,7 +56,9 @@
     "importJson": "Importēt failu .duckle.json...",
     "importJsonDesc": "Atveriet portatīvo JSON kā jaunu konveijeru",
     "importJob": "Importēt Talend darbu...",
-    "importJobDesc": "Pārveidot Talend .item darbu konveijerā"
+    "importJobDesc": "Pārveidot Talend .item darbu konveijerā",
+    "deploy": "Izvietot serverī…",
+    "deployDesc": "Nosūtiet šo konveijeru uz savu serveri"
   },
   "palette": {
     "sources": "Avoti",
@@ -134,7 +136,10 @@
     "thinking": "Domājot...",
     "placeholder": "Aprakstiet, kas jums nepieciešams...",
     "sendAria": "Sūtīt",
-    "sendTooltip": "Sūtīt (ievadīt)"
+    "sendTooltip": "Sūtīt (ievadīt)",
+    "modelLabel": "Čata modelis",
+    "modelBody": "Palīgs pilnībā darbojas jūsu datorā — bez API atslēgām, bez mākoņa izsaukumiem. Izvēlieties modeli, kas atbilst jūsu aparatūrai.",
+    "installCtaSized": "Instalēt ({{size}})"
   },
   "properties": {
     "nothingSelected": "Nekas nav atlasīts",
@@ -158,7 +163,12 @@
     "noSchema": "Vēl nav shēmas",
     "noSchemaDesc": "Palaidiet shēmas automātisko noteikšanu (cilne Shēma) vai pievienojiet augšupējo mezglu, lai šeit skatītu datu paraugus.",
     "noSample": "Nav paraugu rindu",
-    "noSampleDescHtml": "Cilnē Shēma noklikšķiniet uz <b>Automātiski noteikt</b>, lai iegūtu paraugu, vai palaidiet konveijeru, lai to aizpildītu."
+    "noSampleDescHtml": "Cilnē Shēma noklikšķiniet uz <b>Automātiski noteikt</b>, lai iegūtu paraugu, vai palaidiet konveijeru, lai to aizpildītu.",
+    "expandPanel": "Izvērst paneli",
+    "collapsePanel": "Sakļaut paneli",
+    "sqlName": "SQL nosaukums",
+    "optional": "(pēc izvēles)",
+    "sqlNameHelp": "Izmantojiet šo nosaukumu, lai atsauktos uz šo mezglu Raw / Pure SQL mezglos. Pēc noklusējuma tiek izmantots mezgla ID."
   },
   "bottom": {
     "problems": "Problēmas",
@@ -194,7 +204,9 @@
     "nodes": "mezgli",
     "edges": "malām",
     "engineLabel": "Dzinējs:",
-    "runtimeLabel": "Izpildes laiks:"
+    "runtimeLabel": "Izpildes laiks:",
+    "reportBug": "Ziņot par kļūdu",
+    "support": "Ziņojiet par kļūdu vai saņemiet palīdzību mūsu Discord"
   },
   "engine": {
     "label": "Dzinējs",
@@ -253,5 +265,26 @@
       "operate": "Darbināt",
       "govern": "Pārvaldīt"
     }
+  },
+  "account": {
+    "menu": "Konts",
+    "switch": "Pārslēgties uz citu kontu",
+    "add": "Pievienot kontu",
+    "addTitle": "Pievienot kontu",
+    "edit": "Rediģēt",
+    "editTitle": "Rediģēt kontu",
+    "remove": "Noņemt",
+    "create": "Izveidot kontu",
+    "username": "Lietotājvārds",
+    "usernamePlaceholder": "Jūsu vārds",
+    "avatarPick": "Izvēlieties attēlu (pēc izvēles)",
+    "avatarRemove": "Noņemt attēlu",
+    "setupTitle": "Laipni lūdzam Duckle",
+    "setupBody": "Izvēlieties vārdu savam kontam. Jūs varat pievienot vairāk kontu un jebkurā laikā starp tiem pārslēgties. Profili tiek glabāti tikai šajā ierīcē un nekad netiek nosūtīti nekur citur."
+  },
+  "workspace": {
+    "loadError": "Nevarēja atvērt šo darbvietu: {{file}} satur nederīgu JSON. Labojiet vai atjaunojiet šo failu, tad pārlādējiet. Rediģēšana ir apturēta, lai pārējie faili būtu drošībā.",
+    "partialLoad": "Nevarēja nolasīt {{count}} vienumu(s) (nederīgs JSON): {{files}}. Pārējā darbvieta tika ielādēta normāli.",
+    "reload": "Pārlādēt"
   }
 }

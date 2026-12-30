@@ -56,7 +56,9 @@
     "importJson": "Importar .duckle.json...",
     "importJsonDesc": "Abrir un JSON portátil como un nuevo pipeline",
     "importJob": "Importar trabajo de Talend...",
-    "importJobDesc": "Convertir un trabajo .item de Talend en un pipeline"
+    "importJobDesc": "Convertir un trabajo .item de Talend en un pipeline",
+    "deploy": "Desplegar en un servidor…",
+    "deployDesc": "Enviar este pipeline a un servidor de su propiedad"
   },
   "palette": {
     "sources": "Origenes",
@@ -134,7 +136,10 @@
     "thinking": "Pensando",
     "placeholder": "\"Describa lo que necesita\"",
     "sendAria": "Enviar",
-    "sendTooltip": "Enviar (Introducir)"
+    "sendTooltip": "Enviar (Introducir)",
+    "modelLabel": "Modelo de chat",
+    "modelBody": "El asistente se ejecuta completamente en su máquina: sin claves API ni llamadas a la nube. Elija el modelo que mejor se adapte a su hardware.",
+    "installCtaSized": "Instalar ({{size}})"
   },
   "properties": {
     "nothingSelected": "No hay nada seleccionado",
@@ -158,7 +163,12 @@
     "noSchema": "Aún no hay ningún esquema",
     "noSchemaDesc": "Ejecute la detección automática del esquema (pestaña Esquema) o conecte un nodo ascendente para ver los datos de ejemplo aquí.",
     "noSample": "Ninguna muestra",
-    "noSampleDescHtml": "Haga clic en <b>Detectar automáticamente</b> en la pestaña Esquema para extraer una muestra o ejecute el pipeline para completarla."
+    "noSampleDescHtml": "Haga clic en <b>Detectar automáticamente</b> en la pestaña Esquema para extraer una muestra o ejecute el pipeline para completarla.",
+    "expandPanel": "Expandir panel",
+    "collapsePanel": "Contraer panel",
+    "sqlName": "Nombre SQL",
+    "optional": "(opcional)",
+    "sqlNameHelp": "Haga referencia a este nodo con este nombre en los nodos de Raw / Pure SQL. Por defecto se usa el ID del nodo."
   },
   "bottom": {
     "problems": "Problemas",
@@ -194,7 +204,9 @@
     "nodes": "nodos",
     "edges": "enlaces",
     "engineLabel": "Motor:",
-    "runtimeLabel": "Runtime:"
+    "runtimeLabel": "Runtime:",
+    "reportBug": "Informar de un error",
+    "support": "Informar de un error o pedir ayuda en nuestro Discord"
   },
   "engine": {
     "label": "Motor",
@@ -253,5 +265,26 @@
       "operate": "Operar",
       "govern": "Gobernar"
     }
+  },
+  "account": {
+    "menu": "Cuenta",
+    "switch": "Cambiar de cuenta",
+    "add": "Añadir cuenta",
+    "addTitle": "Añadir una cuenta",
+    "edit": "Editar",
+    "editTitle": "Editar cuenta",
+    "remove": "Eliminar",
+    "create": "Crear cuenta",
+    "username": "Nombre de usuario",
+    "usernamePlaceholder": "Su nombre",
+    "avatarPick": "Elegir una imagen (opcional)",
+    "avatarRemove": "Eliminar imagen",
+    "setupTitle": "Bienvenido a Duckle",
+    "setupBody": "Elija un nombre para su cuenta. Puede añadir más cuentas y cambiar entre ellas en cualquier momento. Los perfiles se almacenan solo en este dispositivo y nunca se envían a ningún sitio."
+  },
+  "workspace": {
+    "loadError": "No se pudo abrir este espacio de trabajo: {{file}} contiene JSON no válido. Corrija o restaure ese archivo y luego recargue. La edición está en pausa para que sus otros archivos permanezcan a salvo.",
+    "partialLoad": "No se pudieron leer {{count}} elemento(s) (JSON no válido): {{files}}. El resto de su espacio de trabajo se cargó normalmente.",
+    "reload": "Recargar"
   }
 }

@@ -56,7 +56,9 @@
     "importJson": ".duckle.json をインポート...",
     "importJsonDesc": "ポータブルな JSON を新しいパイプラインとして開く",
     "importJob": "Talend ジョブをインポート...",
-    "importJobDesc": "Talend の .item ジョブをパイプラインに変換"
+    "importJobDesc": "Talend の .item ジョブをパイプラインに変換",
+    "deploy": "サーバーにデプロイ…",
+    "deployDesc": "このパイプラインを所有するサーバーに送信します"
   },
   "palette": {
     "sources": "ソース",
@@ -134,7 +136,10 @@
     "thinking": "考え中...",
     "placeholder": "必要なことを説明してください...",
     "sendAria": "送信",
-    "sendTooltip": "送信 (Enter)"
+    "sendTooltip": "送信 (Enter)",
+    "modelLabel": "チャットモデル",
+    "modelBody": "アシスタントはすべてお使いのマシン上で動作します。API キーもクラウド呼び出しも不要です。ハードウェアに適したモデルを選択してください。",
+    "installCtaSized": "インストール ({{size}})"
   },
   "properties": {
     "nothingSelected": "何も選択されていません",
@@ -158,7 +163,12 @@
     "noSchema": "スキーマはまだありません",
     "noSchemaDesc": "スキーマの自動検出を実行するか (スキーマタブ)、上流ノードを接続すると、ここにサンプルデータが表示されます。",
     "noSample": "サンプル行はありません",
-    "noSampleDescHtml": "スキーマタブで <b>自動検出</b> をクリックしてサンプルを取得するか、パイプラインを実行してください。"
+    "noSampleDescHtml": "スキーマタブで <b>自動検出</b> をクリックしてサンプルを取得するか、パイプラインを実行してください。",
+    "expandPanel": "パネルを展開",
+    "collapsePanel": "パネルを折りたたむ",
+    "sqlName": "SQL名",
+    "optional": "（任意）",
+    "sqlNameHelp": "Raw / Pure SQL ノードでこのノードをこの名前で参照します。デフォルトはノード ID です。"
   },
   "bottom": {
     "problems": "問題",
@@ -194,7 +204,9 @@
     "nodes": "ノード",
     "edges": "エッジ",
     "engineLabel": "エンジン:",
-    "runtimeLabel": "ランタイム:"
+    "runtimeLabel": "ランタイム:",
+    "reportBug": "バグを報告",
+    "support": "バグを報告するか、Discord でヘルプを受けてください"
   },
   "engine": {
     "label": "エンジン",
@@ -253,5 +265,26 @@
       "operate": "運用",
       "govern": "ガバナンス"
     }
+  },
+  "account": {
+    "menu": "アカウント",
+    "switch": "アカウントを切り替え",
+    "add": "アカウントを追加",
+    "addTitle": "アカウントを追加",
+    "edit": "編集",
+    "editTitle": "アカウントを編集",
+    "remove": "削除",
+    "create": "アカウントを作成",
+    "username": "ユーザー名",
+    "usernamePlaceholder": "お名前",
+    "avatarPick": "画像を選択（任意）",
+    "avatarRemove": "画像を削除",
+    "setupTitle": "Duckle へようこそ",
+    "setupBody": "アカウントの名前を入力してください。アカウントを追加して、いつでも切り替えることができます。プロフィールはこのデバイスにのみ保存され、外部に送信されることはありません。"
+  },
+  "workspace": {
+    "loadError": "ワークスペースを開けませんでした: {{file}} に無効な JSON が含まれています。ファイルを修正または復元してから、再読み込みしてください。他のファイルを保護するため、編集は一時停止されています。",
+    "partialLoad": "{{count}} 個のアイテムを読み込めませんでした (無効な JSON): {{files}}。ワークスペースの残りの部分は正常に読み込まれました。",
+    "reload": "再読み込み"
   }
 }

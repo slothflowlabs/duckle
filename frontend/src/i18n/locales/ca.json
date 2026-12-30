@@ -56,7 +56,9 @@
     "importJson": "Importa .duckle.json...",
     "importJsonDesc": "Obriu un JSON portàtil com a canalització nova",
     "importJob": "Importa un treball de Talend...",
-    "importJobDesc": "Tradueix un treball .item de Talend a una canalització"
+    "importJobDesc": "Tradueix un treball .item de Talend a una canalització",
+    "deploy": "Implementar a un servidor…",
+    "deployDesc": "Envia aquesta canalització a un servidor propi"
   },
   "palette": {
     "sources": "Fonts",
@@ -134,7 +136,10 @@
     "thinking": "Pensant...",
     "placeholder": "Descriu el que necessites...",
     "sendAria": "Enviar",
-    "sendTooltip": "Enviar (Entrar)"
+    "sendTooltip": "Enviar (Entrar)",
+    "modelLabel": "Model de xat",
+    "modelBody": "L'assistent s'executa completament a la vostra màquina: sense claus API, sense crides al núvol. Trieu el model que millor s'adapti al vostre maquinari.",
+    "installCtaSized": "Instal·la ({{size}})"
   },
   "properties": {
     "nothingSelected": "Res seleccionat",
@@ -158,7 +163,12 @@
     "noSchema": "Encara no hi ha esquema",
     "noSchemaDesc": "Executeu la detecció automàtica d'esquemes (pestanya Esquema) o connecteu un node amunt per veure dades de mostra aquí.",
     "noSample": "No hi ha files de mostra",
-    "noSampleDescHtml": "Feu clic a <b>Detecció automàtica</b> a la pestanya Esquema per extreure una mostra o executeu la canalització per omplir-la."
+    "noSampleDescHtml": "Feu clic a <b>Detecció automàtica</b> a la pestanya Esquema per extreure una mostra o executeu la canalització per omplir-la.",
+    "expandPanel": "Amplieu el panell",
+    "collapsePanel": "Redueix el tauler",
+    "sqlName": "Nom SQL",
+    "optional": "(opcional)",
+    "sqlNameHelp": "Fes referència a aquest node amb aquest nom en els nodes Raw / Pure SQL. Per defecte és l'ID del node."
   },
   "bottom": {
     "problems": "Problemes",
@@ -194,7 +204,9 @@
     "nodes": "nodes",
     "edges": "vores",
     "engineLabel": "Motor:",
-    "runtimeLabel": "Temps d'execució:"
+    "runtimeLabel": "Temps d'execució:",
+    "reportBug": "Informar d'un error",
+    "support": "Informa d'un error o demana ajuda al nostre Discord"
   },
   "engine": {
     "label": "Motor",
@@ -253,5 +265,26 @@
       "operate": "Operar",
       "govern": "Governar"
     }
+  },
+  "account": {
+    "menu": "Compte",
+    "switch": "Canviar de compte",
+    "add": "Afegir compte",
+    "addTitle": "Afegir un compte",
+    "edit": "Edita",
+    "editTitle": "Edita el compte",
+    "remove": "Elimina",
+    "create": "Crear compte",
+    "username": "Nom d'usuari",
+    "usernamePlaceholder": "El teu nom",
+    "avatarPick": "Tria una foto (opcional)",
+    "avatarRemove": "Elimina la foto",
+    "setupTitle": "Benvingut a Duckle",
+    "setupBody": "Tria un nom per al teu compte. Pots afegir més comptes i canviar entre ells quan vulguis. Els perfils s'emmagatzemen només en aquest dispositiu i mai s'envien a cap lloc."
+  },
+  "workspace": {
+    "loadError": "No s'ha pogut obrir aquest espai de treball: {{file}} conté un JSON no vàlid. Repara o restaura aquest fitxer i torna a carregar-lo. L'edició s'ha pausat per mantenir la seguretat dels vostres altres fitxers.",
+    "partialLoad": "No s'han pogut llegir {{count}} element(s) (JSON no vàlid): {{files}}. La resta de l'espai de treball s'ha carregat normalment.",
+    "reload": "Recarregar"
   }
 }

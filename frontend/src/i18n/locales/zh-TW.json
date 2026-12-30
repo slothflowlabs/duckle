@@ -56,7 +56,9 @@
     "importJson": "匯入.duckle.json...",
     "importJsonDesc": "開啟可攜式JSON作為新管線",
     "importJob": "匯入 Talend 作業...",
-    "importJobDesc": "將 Talend .item 作業轉換為管線"
+    "importJobDesc": "將 Talend .item 作業轉換為管線",
+    "deploy": "部署至伺服器…",
+    "deployDesc": "將此管線傳送到您擁有的伺服器"
   },
   "palette": {
     "sources": "來源",
@@ -134,7 +136,10 @@
     "thinking": "思考中......",
     "placeholder": "描述您的需求……",
     "sendAria": "發送 ",
-    "sendTooltip": "發送（輸入）"
+    "sendTooltip": "發送（輸入）",
+    "modelLabel": "對話模型",
+    "modelBody": "助手完全在您的機器上運行 - 沒有 API 金鑰，沒有雲端調用。請選擇適合您硬體的模型。",
+    "installCtaSized": "安裝 ({{size}})"
   },
   "properties": {
     "nothingSelected": "未選擇任何內容",
@@ -158,7 +163,12 @@
     "noSchema": "尚無架構",
     "noSchemaDesc": "執行架構自動偵測(架構索引標籤)或連接上遊節點以在此處查看範例資料。",
     "noSample": "無示例行",
-    "noSampleDescHtml": "單擊架構選項卡上的<b>自動偵測</b>以拉取樣本，或執行管線以填寫此內容。"
+    "noSampleDescHtml": "單擊架構選項卡上的<b>自動偵測</b>以拉取樣本，或執行管線以填寫此內容。",
+    "expandPanel": "展開面板",
+    "collapsePanel": "收起面板",
+    "sqlName": "SQL 名稱",
+    "optional": "(選填)",
+    "sqlNameHelp": "在 Raw / Pure SQL 節點中透過此名稱引用此節點。預設為節點 ID。"
   },
   "bottom": {
     "problems": "問題&#10;",
@@ -194,7 +204,9 @@
     "nodes": "節點",
     "edges": "邊緣",
     "engineLabel": "引擎",
-    "runtimeLabel": "運行時間"
+    "runtimeLabel": "運行時間",
+    "reportBug": "回報錯誤",
+    "support": "回報錯誤或在我們的 Discord 上尋求協助"
   },
   "engine": {
     "label": "引擎",
@@ -253,5 +265,26 @@
       "operate": "營運",
       "govern": "治理"
     }
+  },
+  "account": {
+    "menu": "帳戶",
+    "switch": "切換帳戶",
+    "add": "新增帳戶",
+    "addTitle": "新增帳戶",
+    "edit": "編輯",
+    "editTitle": "編輯帳戶",
+    "remove": "移除",
+    "create": "建立帳戶",
+    "username": "使用者名稱",
+    "usernamePlaceholder": "您的名稱",
+    "avatarPick": "選擇圖片（選填）",
+    "avatarRemove": "移除圖片",
+    "setupTitle": "歡迎使用 Duckle",
+    "setupBody": "為您的帳戶選擇一個名稱。您可以隨時新增更多帳戶並進行切換。個人資料僅儲存在此裝置上，絕不會傳送到任何地方。"
+  },
+  "workspace": {
+    "loadError": "無法開啟此工作空間：{{file}} 包含無效的 JSON。請修復或還原該檔案，然後重新載入。編輯功能已暫停，以確保您的其他檔案安全。",
+    "partialLoad": "{{count}} 個項目無法讀取（無效的 JSON）：{{files}}。工作空間的其他部分已正常載入。",
+    "reload": "重新載入"
   }
 }

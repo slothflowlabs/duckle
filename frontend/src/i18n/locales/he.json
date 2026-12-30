@@ -89,7 +89,10 @@
     "thinking": "חושב",
     "placeholder": "תארו מה אתם צריכים...",
     "sendAria": "שליחה",
-    "sendTooltip": "שליחה (Enter)"
+    "sendTooltip": "שליחה (Enter)",
+    "modelLabel": "דגם צ'אט",
+    "modelBody": "העוזר פועל כולו במחשב שלך - אין מפתחות API, אין קריאות לענן. בחר את הדגם שמתאים לחומרה שלך.",
+    "installCtaSized": "התקן ({{size}})"
   },
   "common": {
     "save": "שמירה",
@@ -146,7 +149,9 @@
     "importJson": "ייבוא ​​‎.duckle.json...",
     "importJsonDesc": "פתח JSON נייד כצינור חדש",
     "importJob": "ייבוא משימת Talend...",
-    "importJobDesc": "המרת משימת Talend בפורמט .item לצינור"
+    "importJobDesc": "המרת משימת Talend בפורמט .item לצינור",
+    "deploy": "פריסה לשרת…",
+    "deployDesc": "שלח את הצינור הזה לשרת שבבעלותך"
   },
   "properties": {
     "nothingSelected": "שום דבר לא נבחר",
@@ -170,7 +175,12 @@
     "noSchema": "אין עדיין סכימה",
     "noSchemaDesc": "הפעל זיהוי אוטומטי של סכימה (כרטיסיית סכימה) או חבר צומת במעלה הזרם כדי לראות נתונים לדוגמה כאן.",
     "noSample": "No sample rows",
-    "noSampleDescHtml": "לחץ על <b>זיהוי אוטומטי</b> בכרטיסייה סכימה כדי למשוך דוגמה, או הפעל את הצינור כדי למלא זאת."
+    "noSampleDescHtml": "לחץ על <b>זיהוי אוטומטי</b> בכרטיסייה סכימה כדי למשוך דוגמה, או הפעל את הצינור כדי למלא זאת.",
+    "expandPanel": "הרחב את הלוח",
+    "collapsePanel": "כווץ לוח",
+    "sqlName": "שם SQL",
+    "optional": "(אופציונלי)",
+    "sqlNameHelp": "התייחס לצומת זה בשם זה בצמתי Raw / Pure SQL. ברירת המחדל היא מזהה הצומת (id)."
   },
   "bottom": {
     "problems": "Problems",
@@ -206,7 +216,9 @@
     "nodes": "צמתים",
     "edges": "קצוות",
     "engineLabel": "מָנוֹעַ:",
-    "runtimeLabel": "זמן ריצה:"
+    "runtimeLabel": "זמן ריצה:",
+    "reportBug": "דווח על באג",
+    "support": "דווח על באג או קבל עזרה ב-Discord שלנו"
   },
   "engine": {
     "label": "מָנוֹעַ",
@@ -253,5 +265,26 @@
       "operate": "תפעול",
       "govern": "ממשל"
     }
+  },
+  "account": {
+    "menu": "חשבון",
+    "switch": "החלף חשבון",
+    "add": "הוסף חשבון",
+    "addTitle": "הוסף חשבון",
+    "edit": "ערוך",
+    "editTitle": "ערוך חשבון",
+    "remove": "הסר",
+    "create": "צור חשבון",
+    "username": "שם משתמש",
+    "usernamePlaceholder": "השם שלך",
+    "avatarPick": "בחר תמונה (אופציונלי)",
+    "avatarRemove": "הסר תמונה",
+    "setupTitle": "ברוכים הבאים ל-Duckle",
+    "setupBody": "בחר שם לחשבון שלך. תוכל להוסיף חשבונות נוספים ולהחליף ביניהם בכל עת. הפרופילים נשמרים רק במכשיר זה ולעולם אינם נשלחים לשום מקום."
+  },
+  "workspace": {
+    "loadError": "לא ניתן היה לפתוח את סביבת העבודה הזו: הקובץ {{file}} מכיל JSON לא תקין. תקן או שחזר את הקובץ, ואז טען מחדש. העריכה הופסקה כדי לשמור על שאר הקבצים שלך.",
+    "partialLoad": "לא ניתן היה לקרוא {{count}} פריט(ים) (JSON לא תקין): {{files}}. שאר סביבת העבודה שלך נטענה כרגיל.",
+    "reload": "טען מחדש"
   }
 }

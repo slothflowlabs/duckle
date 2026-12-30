@@ -56,7 +56,9 @@
     "importJson": "Importer .duckle.json...",
     "importJsonDesc": "Åpne en bærbar JSON som en ny pipeline",
     "importJob": "Importer Talend-jobb...",
-    "importJobDesc": "Oversett en Talend .item-jobb til en pipeline"
+    "importJobDesc": "Oversett en Talend .item-jobb til en pipeline",
+    "deploy": "Distribuer til server…",
+    "deployDesc": "Send denne pipelinen til en server du eier"
   },
   "palette": {
     "sources": "Kilder",
@@ -134,7 +136,10 @@
     "thinking": "Tenker...",
     "placeholder": "Beskriv hva du trenger...",
     "sendAria": "Sende",
-    "sendTooltip": "Send (Enter)"
+    "sendTooltip": "Send (Enter)",
+    "modelLabel": "Chat-modell",
+    "modelBody": "Assistenten kjører helt på maskinen din - ingen API-nøkler, ingen skyanrop. Velg modellen som passer din maskinvare.",
+    "installCtaSized": "Installer ({{size}})"
   },
   "properties": {
     "nothingSelected": "Ingenting er valgt",
@@ -158,7 +163,12 @@
     "noSchema": "Ingen skjema ennå",
     "noSchemaDesc": "Kjør skjema autodetect (Schema-fanen) eller koble til en oppstrømsnode for å se eksempeldata her.",
     "noSample": "Ingen prøverader",
-    "noSampleDescHtml": "Klikk <b>Autodetect</b> på Schema-fanen for å ta en prøve, eller kjør pipelinen for å fylle ut denne."
+    "noSampleDescHtml": "Klikk <b>Autodetect</b> på Schema-fanen for å ta en prøve, eller kjør pipelinen for å fylle ut denne.",
+    "expandPanel": "Utvid panelet",
+    "collapsePanel": "Skjul panelet",
+    "sqlName": "SQL-navn",
+    "optional": "(valgfritt)",
+    "sqlNameHelp": "Referer til denne noden med dette navnet i Raw / Pure SQL-noder. Standard er nodens ID."
   },
   "bottom": {
     "problems": "Problemer",
@@ -194,7 +204,9 @@
     "nodes": "noder",
     "edges": "kanter",
     "engineLabel": "Motor:",
-    "runtimeLabel": "Kjøretid:"
+    "runtimeLabel": "Kjøretid:",
+    "reportBug": "Rapporter en feil",
+    "support": "Rapporter en feil eller få hjelp på vår Discord"
   },
   "engine": {
     "label": "Motor",
@@ -253,5 +265,26 @@
       "operate": "Drift",
       "govern": "Styring"
     }
+  },
+  "account": {
+    "menu": "Brukerkonto",
+    "switch": "Bytt brukerkonto",
+    "add": "Legg til konto",
+    "addTitle": "Legg til en konto",
+    "edit": "Rediger",
+    "editTitle": "Rediger konto",
+    "remove": "Fjern",
+    "create": "Opprett konto",
+    "username": "Brukernavn",
+    "usernamePlaceholder": "Navnet ditt",
+    "avatarPick": "Velg et bilde (valgfritt)",
+    "avatarRemove": "Fjern bilde",
+    "setupTitle": "Velkommen til Duckle",
+    "setupBody": "Velg et navn for kontoen din. Du kan legge til flere kontoer og bytte mellom dem når som helst. Profiler lagres kun på denne enheten og sendes aldri videre."
+  },
+  "workspace": {
+    "loadError": "Kunne ikke åpne dette arbeidsområdet: {{file}} inneholder ugyldig JSON. Rett eller gjenopprett filen, og last deretter på nytt. Redigering er satt på pause slik at de andre filene dine forblir trygge.",
+    "partialLoad": "{{count}} element(er) kunne ikke leses (ugyldig JSON): {{files}}. Resten av arbeidsområdet ditt ble lastet som normalt.",
+    "reload": "Last inn på nytt"
   }
 }

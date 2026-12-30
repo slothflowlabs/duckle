@@ -56,7 +56,9 @@
     "importJson": "Voer .duckle.json in...",
     "importJsonDesc": "Maak 'n draagbare JSON oop as 'n nuwe pyplyn",
     "importJob": "Voer Talend-taak in...",
-    "importJobDesc": "Vertaal 'n Talend .item-taak na 'n pyplyn"
+    "importJobDesc": "Vertaal 'n Talend .item-taak na 'n pyplyn",
+    "deploy": "Ontplooi na 'n bediener…",
+    "deployDesc": "Stuur hierdie pyplyn na 'n bediener wat jy besit"
   },
   "palette": {
     "sources": "Bronne",
@@ -134,7 +136,10 @@
     "thinking": "Dink...",
     "placeholder": "Beskryf wat jy nodig het...",
     "sendAria": "Stuur",
-    "sendTooltip": "Stuur (Enter)"
+    "sendTooltip": "Stuur (Enter)",
+    "modelLabel": "Kletsmodel",
+    "modelBody": "Die assistent werk heeltemal op jou masjien - geen API-sleutels, geen wolkoproepe nie. Kies die model wat by jou hardeware pas.",
+    "installCtaSized": "Installeer ({{size}})"
   },
   "properties": {
     "nothingSelected": "Niks gekies nie",
@@ -158,7 +163,12 @@
     "noSchema": "Nog geen skema nie",
     "noSchemaDesc": "Begin skema outodetectie (Skema-oortjie) of koppel 'n stroomop-nodus om voorbeelddata hier te sien.",
     "noSample": "Geen voorbeeldrye nie",
-    "noSampleDescHtml": "Klik <b>Outoopsporing</b> op die Skema-oortjie om 'n monster te trek, of voer die pyplyn uit om dit in te vul."
+    "noSampleDescHtml": "Klik <b>Outoopsporing</b> op die Skema-oortjie om 'n monster te trek, of voer die pyplyn uit om dit in te vul.",
+    "expandPanel": "Vou paneel uit",
+    "collapsePanel": "Vou paneel in",
+    "sqlName": "SQL-naam",
+    "optional": "(opsioneel)",
+    "sqlNameHelp": "Verwys na hierdie nodus met hierdie naam in Raw / Pure SQL-nodusse. Standaard is die nodus-id."
   },
   "bottom": {
     "problems": "Probleme",
@@ -194,7 +204,9 @@
     "nodes": "nodusse",
     "edges": "rande",
     "engineLabel": "Enjin:",
-    "runtimeLabel": "Looptyd:"
+    "runtimeLabel": "Looptyd:",
+    "reportBug": "Meld 'n fout aan",
+    "support": "Meld 'n fout aan of kry hulp op ons Discord"
   },
   "engine": {
     "label": "Enjin",
@@ -253,5 +265,26 @@
       "operate": "Bedryf",
       "govern": "Beheer"
     }
+  },
+  "account": {
+    "menu": "Rekening",
+    "switch": "Skakel rekening oor",
+    "add": "Voeg rekening by",
+    "addTitle": "Voeg 'n rekening by",
+    "edit": "Wysig",
+    "editTitle": "Wysig rekening",
+    "remove": "Verwyder",
+    "create": "Skep rekening",
+    "username": "Gebruikersnaam",
+    "usernamePlaceholder": "Jou naam",
+    "avatarPick": "Kies 'n prentjie (opsioneel)",
+    "avatarRemove": "Verwyder prentjie",
+    "setupTitle": "Welkom by Duckle",
+    "setupBody": "Kies 'n naam vir jou rekening. Jy kan enige tyd meer rekeninge byvoeg en tussen hulle oorskakel. Profiele word slegs op hierdie toestel gestoor en word nooit iewers heen gestuur nie."
+  },
+  "workspace": {
+    "loadError": "Kon nie hierdie werkspasie oopmaak nie: {{file}} bevat ongeldige JSON. Maak die lêer reg of herstel dit, en laai dan weer. Wysiging is gepouseer sodat jou ander lêers veilig bly.",
+    "partialLoad": "{{count}} item(s) kon nie gelees word nie (ongeldige JSON): {{files}}. Die res van jou werkspasie is normaalweg gelaai.",
+    "reload": "Laai oor"
   }
 }

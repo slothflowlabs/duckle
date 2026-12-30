@@ -56,7 +56,9 @@
     "importJson": "Import .duckle.json...",
     "importJsonDesc": "Open a portable JSON as a new pipeline",
     "importJob": "Import Talend job...",
-    "importJobDesc": "Translate a Talend .item job into a pipeline"
+    "importJobDesc": "Translate a Talend .item job into a pipeline",
+    "deploy": "Deploy to a server…",
+    "deployDesc": "Send this pipeline to a server you own"
   },
   "palette": {
     "sources": "Sources",
@@ -134,7 +136,10 @@
     "thinking": "Thinking...",
     "placeholder": "Describe what you need...",
     "sendAria": "Send",
-    "sendTooltip": "Send (Enter)"
+    "sendTooltip": "Send (Enter)",
+    "modelLabel": "Chat model",
+    "modelBody": "The assistant runs entirely on your machine - no API keys, no cloud calls. Pick the model that suits your hardware.",
+    "installCtaSized": "Install ({{size}})"
   },
   "properties": {
     "nothingSelected": "Nothing selected",
@@ -158,7 +163,12 @@
     "noSchema": "No schema yet",
     "noSchemaDesc": "Run schema autodetect (Schema tab) or connect an upstream node to see sample data here.",
     "noSample": "No sample rows",
-    "noSampleDescHtml": "Click <b>Autodetect</b> on the Schema tab to pull a sample, or run the pipeline to fill this in."
+    "noSampleDescHtml": "Click <b>Autodetect</b> on the Schema tab to pull a sample, or run the pipeline to fill this in.",
+    "expandPanel": "Expand panel",
+    "collapsePanel": "Collapse panel",
+    "sqlName": "SQL name",
+    "optional": "(optional)",
+    "sqlNameHelp": "Reference this node by this name in Raw / Pure SQL nodes. Defaults to the node id."
   },
   "bottom": {
     "problems": "Problems",
@@ -194,7 +204,9 @@
     "nodes": "nodes",
     "edges": "edges",
     "engineLabel": "Engine:",
-    "runtimeLabel": "Runtime:"
+    "runtimeLabel": "Runtime:",
+    "reportBug": "Report a bug",
+    "support": "Report a bug or get help on our Discord"
   },
   "engine": {
     "label": "Engine",
@@ -253,5 +265,26 @@
       "govern": "Govern"
     },
     "groupCount": "{{ready}} of {{total}} ready"
+  },
+  "account": {
+    "menu": "Account",
+    "switch": "Switch account",
+    "add": "Add account",
+    "addTitle": "Add an account",
+    "edit": "Edit",
+    "editTitle": "Edit account",
+    "remove": "Remove",
+    "create": "Create account",
+    "username": "Username",
+    "usernamePlaceholder": "Your name",
+    "avatarPick": "Choose a picture (optional)",
+    "avatarRemove": "Remove picture",
+    "setupTitle": "Welcome to Duckle",
+    "setupBody": "Pick a name for your account. You can add more accounts and switch between them anytime. Profiles are stored only on this device and never sent anywhere."
+  },
+  "workspace": {
+    "loadError": "Could not open this workspace: {{file}} contains invalid JSON. Fix or restore that file, then reload. Editing is paused so your other files stay safe.",
+    "partialLoad": "{{count}} item(s) could not be read (invalid JSON): {{files}}. The rest of your workspace loaded normally.",
+    "reload": "Reload"
   }
 }

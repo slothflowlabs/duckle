@@ -56,7 +56,9 @@
     "importJson": "Importar .duckle.json...",
     "importJsonDesc": "Abrir um JSON portátil como um novo pipeline",
     "importJob": "Importar job do Talend...",
-    "importJobDesc": "Converter um job .item do Talend em um pipeline"
+    "importJobDesc": "Converter um job .item do Talend em um pipeline",
+    "deploy": "Implantar em um servidor…",
+    "deployDesc": "Enviar este pipeline para um servidor que você possui"
   },
   "palette": {
     "sources": "Fontes",
@@ -134,7 +136,10 @@
     "thinking": "Pensar",
     "placeholder": "Descreva o que precisa ser feito",
     "sendAria": "Enviar",
-    "sendTooltip": "Enviar (Enter)"
+    "sendTooltip": "Enviar (Enter)",
+    "modelLabel": "Modelo de chat",
+    "modelBody": "O assistente roda inteiramente na sua máquina — sem chaves de API, sem chamadas à nuvem. Escolha o modelo que melhor se adapta ao seu hardware.",
+    "installCtaSized": "Instalar ({{size}})"
   },
   "properties": {
     "nothingSelected": "Nada selecionado",
@@ -158,7 +163,12 @@
     "noSchema": "Nenhum Esquema",
     "noSchemaDesc": "Execute a detecção automática do esquema (guia Esquema) ou conecte um nó upstream para ver os dados de amostra aqui.",
     "noSample": "Sem linhas de amostra",
-    "noSampleDescHtml": "Clique em <b>Detecção automática</b> na guia Esquema para extrair uma amostra ou execute o pipeline para preenchê-la."
+    "noSampleDescHtml": "Clique em <b>Detecção automática</b> na guia Esquema para extrair uma amostra ou execute o pipeline para preenchê-la.",
+    "expandPanel": "Expandir painel",
+    "collapsePanel": "Recolher painel",
+    "sqlName": "Nome SQL",
+    "optional": "(opcional)",
+    "sqlNameHelp": "Referencie este nó por este nome em nós Raw / Pure SQL. O padrão é o ID do nó."
   },
   "bottom": {
     "problems": "Problemas",
@@ -194,7 +204,9 @@
     "nodes": "nós",
     "edges": "Vantagens",
     "engineLabel": "Motor:",
-    "runtimeLabel": "Tempo de execução:"
+    "runtimeLabel": "Tempo de execução:",
+    "reportBug": "Reportar um bug",
+    "support": "Reportar um bug ou obter ajuda em nosso Discord"
   },
   "engine": {
     "label": "Motor",
@@ -253,5 +265,26 @@
       "operate": "Operar",
       "govern": "Governar"
     }
+  },
+  "account": {
+    "menu": "Conta",
+    "switch": "Trocar de conta",
+    "add": "Adicionar conta",
+    "addTitle": "Adicionar uma conta",
+    "edit": "Editar",
+    "editTitle": "Editar conta",
+    "remove": "Remover",
+    "create": "Criar conta",
+    "username": "Nome de usuário",
+    "usernamePlaceholder": "Seu nome",
+    "avatarPick": "Escolher uma imagem (opcional)",
+    "avatarRemove": "Remover imagem",
+    "setupTitle": "Bem-vindo ao Duckle",
+    "setupBody": "Escolha um nome para sua conta. Você pode adicionar mais contas e alternar entre elas a qualquer momento. Os perfis são armazenados apenas neste dispositivo e nunca são enviados para lugar nenhum."
+  },
+  "workspace": {
+    "loadError": "Não foi possível abrir este espaço de trabalho: {{file}} contém JSON inválido. Corrija ou restaure esse arquivo e depois recarregue. A edição está pausada para que seus outros arquivos permaneçam seguros.",
+    "partialLoad": "{{count}} item(ns) não puderam ser lidos (JSON inválido): {{files}}. O restante do seu espaço de trabalho foi carregado normalmente.",
+    "reload": "Recarregar"
   }
 }

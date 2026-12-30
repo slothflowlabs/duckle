@@ -89,7 +89,10 @@
     "thinking": "Aan het denken…",
     "placeholder": "Beschrijf wat je nodig hebt...",
     "sendAria": "Versturen",
-    "sendTooltip": "Verzenden (Enter)"
+    "sendTooltip": "Verzenden (Enter)",
+    "modelLabel": "Chatmodel",
+    "modelBody": "De assistent draait volledig op je machine - geen API-sleutels, geen cloudaanroepen. Kies het model dat bij je hardware past.",
+    "installCtaSized": "Installeren ({{size}})"
   },
   "common": {
     "save": "Opslaan",
@@ -146,7 +149,9 @@
     "importJson": "Importeer .ducle.json...",
     "importJsonDesc": "Open een draagbare JSON als een nieuwe pijplijn",
     "importJob": "Talend-job importeren...",
-    "importJobDesc": "Een Talend .item-job omzetten naar een pijplijn"
+    "importJobDesc": "Een Talend .item-job omzetten naar een pijplijn",
+    "deploy": "Deployen naar een server…",
+    "deployDesc": "Stuur deze pijplijn naar een server die van jou is"
   },
   "properties": {
     "nothingSelected": "Niets geselecteerd",
@@ -170,7 +175,12 @@
     "noSchema": "Nog geen schema",
     "noSchemaDesc": "Voer automatische schemadetectie uit (tabblad Schema) of sluit een upstream-knooppunt aan om hier voorbeeldgegevens te bekijken.",
     "noSample": "Geen voorbeeldrijen",
-    "noSampleDescHtml": "Klik op <b>Autodetectie</b> op het tabblad Schema om een ​​voorbeeld op te halen, of voer de pijplijn uit om dit in te vullen."
+    "noSampleDescHtml": "Klik op <b>Autodetectie</b> op het tabblad Schema om een ​​voorbeeld op te halen, of voer de pijplijn uit om dit in te vullen.",
+    "expandPanel": "Vouw paneel uit",
+    "collapsePanel": "Deelvenster samenvouwen",
+    "sqlName": "SQL-naam",
+    "optional": "(optioneel)",
+    "sqlNameHelp": "Verwijs naar dit knooppunt met deze naam in Raw / Pure SQL knooppunten. Standaard wordt de knooppunt-id gebruikt."
   },
   "bottom": {
     "problems": "Problemen",
@@ -206,7 +216,9 @@
     "nodes": "knooppunten",
     "edges": "randen",
     "engineLabel": "Motor:",
-    "runtimeLabel": "Looptijd:"
+    "runtimeLabel": "Looptijd:",
+    "reportBug": "Bug rapporteren",
+    "support": "Rapporteer een bug of krijg hulp op onze Discord"
   },
   "engine": {
     "label": "Motor",
@@ -253,5 +265,26 @@
       "operate": "Beheren",
       "govern": "Governance"
     }
+  },
+  "account": {
+    "menu": "Account",
+    "switch": "Account wisselen",
+    "add": "Account toevoegen",
+    "addTitle": "Account toevoegen",
+    "edit": "Bewerken",
+    "editTitle": "Account bewerken",
+    "remove": "Verwijderen",
+    "create": "Account aanmaken",
+    "username": "Gebruikersnaam",
+    "usernamePlaceholder": "Je naam",
+    "avatarPick": "Kies een afbeelding (optioneel)",
+    "avatarRemove": "Afbeelding verwijderen",
+    "setupTitle": "Welkom bij Duckle",
+    "setupBody": "Kies een naam voor je account. Je kunt op elk moment meer accounts toevoegen en tussen deze wisselen. Profielen worden alleen op dit apparaat opgeslagen en worden nooit ergens anders naartoe verzonden."
+  },
+  "workspace": {
+    "loadError": "Kon deze werkruimte niet openen: {{file}} bevat ongeldige JSON. Repareer of herstel dit bestand en laad het opnieuw. Bewerken is gepauzeerd zodat je andere bestanden veilig blijven.",
+    "partialLoad": "{{count}} item(s) konden niet worden gelezen (ongeldige JSON): {{files}}. De rest van je werkruimte is normaal geladen.",
+    "reload": "Opnieuw laden"
   }
 }
