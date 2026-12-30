@@ -1266,7 +1266,7 @@ COMPONENTS = {
     'src.qvd': {
         'kind': 'source',
         'summary': 'Qlik QVD files (.qvd) via a clean-room pure-Rust reader (no Qlik runtime). The QVD header carries its own schema; the symbol table + bit-stuffed index are decoded directly. Move QlikView / Qlik Sense extracts into DuckDB, Parquet or any sink.',
-        'params': ['path', 'encoding', 'glob'],
+        'params': ['path', 'encoding', 'glob', 'dualValueStrategy'],
     },
     'src.r2': {
         'kind': 'source',
