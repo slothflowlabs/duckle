@@ -165,6 +165,9 @@ What that decided:
   stage is one plain view over its input: one SELECT, no OVER, its input named once,
   no other node named) and ends at an aggregate whose functions combine from
   partials, at a file sink the servers write (E9), or with the rows coming back.
+  A source whose settings name a run variable starts no fragment: the value is set
+  while the run goes, in this machine's database, and a server would read the
+  name as written.
 - **Kept only when it shrinks or writes.** A fragment with no filter, projection,
   aggregate or sink stays here: rows sent back cost more than rows read here (E7).
 - **Only the source's stage changes.** Its runtime tries the servers. If they cannot

@@ -511,6 +511,7 @@ pub fn plan(stages: &[Stage], doc: &PipelineDoc, config: &MultiConfig) -> Plan {
         .enumerate()
         .map(|(i, s)| (s.node_id.as_str(), i))
         .collect();
+    let run_vars = super::run_var_names(doc);
     for (i, stage) in stages.iter().enumerate() {
         let cid = stage.component_id.as_str();
         if !FILE_SOURCES.contains(&cid) && !RANGE_SOURCES.contains(&cid) {
@@ -520,6 +521,16 @@ pub fn plan(stages: &[Stage], doc: &PipelineDoc, config: &MultiConfig) -> Plan {
             .get(stage.node_id.as_str())
             .cloned()
             .unwrap_or(JsonValue::Null);
+        // A run variable's value is set while the run goes, into this
+        // machine's database, which no server has: a server would read the
+        // name as written, and a query comparing with it finds nothing.
+        if let Some((_, name)) = super::run_var_in_settings(Some(&node_props), &run_vars) {
+            out.notes.push(format!(
+                "{}: read here: it reads the run variable `{name}`, which no server has",
+                stage.node_id
+            ));
+            continue;
+        }
         let local = match &stage.runtime {
             None => None,
             Some(RuntimeSpec::AttachParquetSource(s)) if RANGE_SOURCES.contains(&cid) => {
@@ -1494,6 +1505,50 @@ mod tests {
                 && sent.contains("FORMAT CSV"),
             "{sent}"
         );
+    }
+
+    #[test]
+    fn a_database_query_that_reads_a_run_variable_is_read_here() {
+        // A run variable is set while the run goes, into this machine's
+        // database. A server running the query would compare with its name.
+        let nodes = |sql: &str| {
+            vec![
+                node("v", "ctl.setvar", r#"{"name":"region","value":"'north'"}"#),
+                node(
+                    "s",
+                    "src.postgres",
+                    &serde_json::json!({"host":"db","database":"shop","user":"etl",
+                        "sql":sql,"splitColumn":"id"})
+                    .to_string(),
+                ),
+                node(
+                    "a",
+                    "xf.agg",
+                    r#"{"groupKeys":["region"],"aggregations":[{"column":"amount","func":"sum","output":"total"}]}"#,
+                ),
+                node("k", "snk.duckdb", r#"{"database":"/out/x.duckdb","tableName":"t"}"#),
+            ]
+        };
+        let edges = [edge("s", "a"), edge("a", "k")];
+        let (_, p) = planned(&doc(
+            &nodes("SELECT * FROM orders WHERE region = '${region}'"),
+            &edges,
+        ));
+        let sent: Vec<String> = p.fragments.iter().map(|(_, f)| f.sent_sql()).collect();
+        assert!(p.fragments.is_empty(), "sent to the servers: {sent:?}");
+        assert!(
+            p.notes
+                .iter()
+                .any(|n| n.starts_with("s: read here") && n.contains("`region`")),
+            "{:?}",
+            p.notes
+        );
+        // The same query with the value written in is read on the servers.
+        let (_, p) = planned(&doc(
+            &nodes("SELECT * FROM orders WHERE region = 'north'"),
+            &edges,
+        ));
+        assert_eq!(p.fragments.len(), 1, "{:?}", p.notes);
     }
 
     #[test]

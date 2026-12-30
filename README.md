@@ -512,8 +512,9 @@ runs this Duckle's DuckDB, so the release lines match.
   and vector connectors, which Duckle reads itself; and a source whose rows
   nothing after it shrinks, because sending every row back costs more than
   reading it here (10% of 120M Parquet rows back from three servers took 0.93 s
-  against 0.58 s read locally). The run's log names every source it read here,
-  and why.
+  against 0.58 s read locally). A source whose settings name a run variable
+  runs here too, because the value is set while the run goes and no server
+  has it. The run's log names every source it read here, and why.
 - **No credential leaves this machine.** Quack keeps what a client sets, a
   temporary secret included, for every later client of that server, so none is
   sent. Each server reads files and opens databases with its own credentials:

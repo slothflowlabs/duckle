@@ -886,6 +886,15 @@ fn run_var_read_as_written<'a>(
     ) {
         return None;
     }
+    run_var_in_settings(properties, names)
+}
+
+/// The first run variable a node's settings name, and the setting it is named in.
+/// A note is only ever read by people, so it is not looked at.
+pub(crate) fn run_var_in_settings<'a>(
+    properties: Option<&'a JsonValue>,
+    names: &'a std::collections::BTreeSet<String>,
+) -> Option<(&'a str, &'a str)> {
     fn named<'n>(value: &JsonValue, names: &'n std::collections::BTreeSet<String>) -> Option<&'n str> {
         match value {
             JsonValue::String(s) => crate::connectors::run_var_spans(s, names)
