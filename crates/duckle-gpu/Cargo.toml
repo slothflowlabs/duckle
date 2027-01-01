@@ -16,7 +16,7 @@ description = "Optional GPU compute for Duckle pipeline stages, via wgpu (Vulkan
 # extra reach - and wgpu-hal 30's DX12 backend currently fails to build against
 # the windows-core version gpu-allocator pins. Compute has no reason to prefer
 # it, so one backend per platform keeps this honest and buildable.
-wgpu = { version = "30", default-features = false, features = [
+wgpu = { version = "31", default-features = false, features = [
     "vulkan",
     "metal",
     "wgsl",
