@@ -75,7 +75,7 @@ pub fn list_tools() -> Value {
                 "directory": { "type": "string", "description": "Alternative to 'workspace': write a loose <name>.json here (not registered in the GUI)." },
                 "name": { "type": "string", "description": "Pipeline display name." },
                 "id": { "type": "string", "description": "Pipeline id (file stem under workspace). Optional; generated if absent." },
-                "pipeline": { "type": "object", "description": "The pipeline object with at least a 'nodes' array (and usually 'edges')." },
+                "pipeline": { "type": "object", "description": "The pipeline object with a 'nodes' array (and optional 'edges'). Each node has { id, type?, position: { x, y }, data: { label, componentId, properties } }; each edge has { id, source, target, sourceHandle?, targetHandle?, data?: { connectionType } }." },
                 "overwrite": { "type": "boolean", "description": "Replace an existing file. Default false." },
                 "validate": { "type": "boolean", "description": "Compile-check before writing. Default true." }
             }, "required": ["name","pipeline"] })),
@@ -91,7 +91,7 @@ pub fn list_tools() -> Value {
         tool("validate_pipeline",
             "Compile a pipeline to SQL without running it. Returns the per-stage SQL on success, or a structured error.",
             json!({ "type": "object", "properties": {
-                "pipeline": { "type": "object", "description": "Inline pipeline object." },
+                "pipeline": { "type": "object", "description": "Inline pipeline object ({ nodes: [{ id, type?, position: { x, y }, data: { label, componentId, properties } }], edges?: [...] })." },
                 "path": { "type": "string", "description": "Path to a pipeline .json (use instead of 'pipeline')." },
                 "workspace": { "type": "string", "description": "Workspace root: a Sub-flow node's sub-flow is found in it by id. Defaults to DUCKLE_WORKSPACE." }
             }})),
@@ -118,14 +118,14 @@ pub fn list_tools() -> Value {
         tool("pipeline_lineage",
             "Resolve column-level lineage for a pipeline: for each node, map its output columns back to their root source columns. Read-only (writes nothing); needs a DuckDB binary.",
             json!({ "type": "object", "properties": {
-                "pipeline": { "type": "object", "description": "Inline pipeline object." },
+                "pipeline": { "type": "object", "description": "Inline pipeline object ({ nodes: [{ id, type?, position: { x, y }, data: { label, componentId, properties } }], edges?: [...] })." },
                 "path": { "type": "string", "description": "Path to a pipeline .json (use instead of 'pipeline')." },
                 "duckdb": { "type": "string", "description": "Path to the DuckDB CLI. Defaults to DUCKLE_DUCKDB_BIN or 'duckdb' on PATH." }
             }})),
         tool("verify_pipeline",
             "Check a pipeline without running it: compiles it to SQL, resolves column lineage, and reports structural risks (joins without keys, unconnected nodes, sink with no input, no sink). Returns one pass/fail verdict an agent can act on. Read-only; writes nothing.",
             json!({ "type": "object", "properties": {
-                "pipeline": { "type": "object", "description": "Inline pipeline object." },
+                "pipeline": { "type": "object", "description": "Inline pipeline object ({ nodes: [{ id, type?, position: { x, y }, data: { label, componentId, properties } }], edges?: [...] })." },
                 "path": { "type": "string", "description": "Path to a pipeline .json (use instead of 'pipeline')." },
                 "duckdb": { "type": "string", "description": "DuckDB CLI path for lineage resolution. Defaults to DUCKLE_DUCKDB_BIN or 'duckdb' on PATH." },
                 "workspace": { "type": "string", "description": "Workspace root: a Sub-flow node's sub-flow is found in it by id. Defaults to DUCKLE_WORKSPACE." }
@@ -133,7 +133,7 @@ pub fn list_tools() -> Value {
         tool("check_node_sql",
             "Bind a pipeline's SQL against its upstream columns WITHOUT running it, and report what DuckDB said: the message, the position in the node's own SQL, and the column it suggests instead of a typo. Also returns each node's inferred output schema. Scope to one node with 'node'. A source's query is sent to a remote system and is reported as not validated rather than checked against DuckDB. Read-only; runs nothing with effects.",
             json!({ "type": "object", "properties": {
-                "pipeline": { "type": "object", "description": "Inline pipeline object." },
+                "pipeline": { "type": "object", "description": "Inline pipeline object ({ nodes: [{ id, type?, position: { x, y }, data: { label, componentId, properties } }], edges?: [...] })." },
                 "path": { "type": "string", "description": "Path to a pipeline .json (use instead of 'pipeline')." },
                 "node": { "type": "string", "description": "Only this node. Omit for the whole pipeline." },
                 "duckdb": { "type": "string", "description": "DuckDB CLI path. Defaults to DUCKLE_DUCKDB_BIN or 'duckdb' on PATH." }
@@ -157,7 +157,7 @@ pub fn list_tools() -> Value {
         tool("complete_node_sql",
             "What could come next at a cursor position in a node's SQL: upstream columns with their types, the relations it can read, the pipeline's declared parameters, DuckDB functions and keywords - ranked, best first. Never executes the SQL and never touches a source; the only thing read is DuckDB's own function list.",
             json!({ "type": "object", "properties": {
-                "pipeline": { "type": "object", "description": "Inline pipeline object." },
+                "pipeline": { "type": "object", "description": "Inline pipeline object ({ nodes: [{ id, type?, position: { x, y }, data: { label, componentId, properties } }], edges?: [...] })." },
                 "path": { "type": "string", "description": "Path to a pipeline .json (use instead of 'pipeline')." },
                 "node": { "type": "string", "description": "The node whose SQL is being edited." },
                 "cursor": { "type": "integer", "description": "Byte offset into that node's SQL. Defaults to the end." },
@@ -167,14 +167,14 @@ pub fn list_tools() -> Value {
         tool("suggest_contracts",
             "Profile a pipeline's columns and suggest data contracts to add: PII tags (heuristic, name-based) and source requireColumns anchors. Returns per-node suggestedContracts you can merge with update_pipeline, after which verify_pipeline enforces the PII-to-sink guard. Static; uses declared schemas, and column lineage too when a DuckDB binary is available.",
             json!({ "type": "object", "properties": {
-                "pipeline": { "type": "object", "description": "Inline pipeline object." },
+                "pipeline": { "type": "object", "description": "Inline pipeline object ({ nodes: [{ id, type?, position: { x, y }, data: { label, componentId, properties } }], edges?: [...] })." },
                 "path": { "type": "string", "description": "Path to a pipeline .json (use instead of 'pipeline')." },
                 "duckdb": { "type": "string", "description": "DuckDB CLI path - lets lineage cover transform/sink columns too. Defaults to DUCKLE_DUCKDB_BIN or 'duckdb' on PATH." }
             }})),
         tool("pipeline_impact",
             "Blast-radius / impact analysis: inverts column lineage to show, for each source column, which downstream node columns derive from it - so you can see what breaks before changing or dropping a column. Scope to one column with 'column' (plus optional 'node'). Read-only; needs a DuckDB binary.",
             json!({ "type": "object", "properties": {
-                "pipeline": { "type": "object", "description": "Inline pipeline object." },
+                "pipeline": { "type": "object", "description": "Inline pipeline object ({ nodes: [{ id, type?, position: { x, y }, data: { label, componentId, properties } }], edges?: [...] })." },
                 "path": { "type": "string", "description": "Path to a pipeline .json (use instead of 'pipeline')." },
                 "node": { "type": "string", "description": "Optional source node id to scope the query to." },
                 "column": { "type": "string", "description": "Optional source column name; returns only its downstream dependents." },
@@ -198,7 +198,7 @@ pub fn list_tools() -> Value {
         tool("trust_report",
             "Score a pipeline's trustworthiness and explain every deduction: compile status, structural risks (joins without keys, orphan nodes, no sink), and columns that look like PII but are neither contract-tagged nor masked. Returns a 0-100 score, a letter grade, and the findings each lost point came from. Static by default (no DuckDB binary needed); pass checkDrift:true to also read each source's live schema and deduct for sources that drifted from their declared schema.",
             json!({ "type": "object", "properties": {
-                "pipeline": { "type": "object", "description": "Inline pipeline object." },
+                "pipeline": { "type": "object", "description": "Inline pipeline object ({ nodes: [{ id, type?, position: { x, y }, data: { label, componentId, properties } }], edges?: [...] })." },
                 "path": { "type": "string", "description": "Path to a pipeline .json (use instead of 'pipeline')." },
                 "checkDrift": { "type": "boolean", "description": "Also check live schema drift on the sources (needs a DuckDB binary). Default false keeps the report fully static." },
                 "workspace": { "type": "string", "description": "Workspace root: a Sub-flow node's sub-flow is found in it by id, and ${workspace}/${date} in source paths resolve against it (with checkDrift)." },
@@ -207,7 +207,7 @@ pub fn list_tools() -> Value {
         tool("schema_drift",
             "Detect schema drift in a pipeline's sources: for each source node that declares a schema, read the source's LIVE schema from the real data and compare it. Reports missing columns (the source no longer provides a declared column), added columns, and type changes, with a breaking/non-breaking verdict. Read-only; needs a DuckDB binary. Pass 'workspace' to resolve ${workspace}/${date} placeholders in source paths.",
             json!({ "type": "object", "properties": {
-                "pipeline": { "type": "object", "description": "Inline pipeline object." },
+                "pipeline": { "type": "object", "description": "Inline pipeline object ({ nodes: [{ id, type?, position: { x, y }, data: { label, componentId, properties } }], edges?: [...] })." },
                 "path": { "type": "string", "description": "Path to a pipeline .json (use instead of 'pipeline')." },
                 "workspace": { "type": "string", "description": "Workspace root to resolve ${workspace}/${date} placeholders in source paths." },
                 "duckdb": { "type": "string", "description": "Path to the DuckDB CLI. Defaults to DUCKLE_DUCKDB_BIN or 'duckdb' on PATH." }
@@ -2336,7 +2336,72 @@ fn call_workspace(args: &Value) -> Option<CallWorkspace> {
 }
 
 fn to_doc(v: &Value) -> Result<PipelineDoc, String> {
-    serde_json::from_value(v.clone()).map_err(|e| format!("not a valid pipeline: {e}"))
+    serde_json::from_value(v.clone()).map_err(|e| describe_pipeline_error(v, &e))
+}
+
+fn describe_pipeline_error(v: &Value, err: &serde_json::Error) -> String {
+    let Some(obj) = v.as_object() else {
+        return format!("not a valid pipeline: {err}");
+    };
+
+    if let Some(nodes) = obj.get("nodes").and_then(Value::as_array) {
+        for (idx, node) in nodes.iter().enumerate() {
+            let probe = json!({ "nodes": [node] });
+            let Err(node_err) = serde_json::from_value::<PipelineDoc>(probe) else {
+                continue;
+            };
+            let prefix = match node.get("id").and_then(Value::as_str) {
+                Some(id) if !id.is_empty() => format!("nodes[{idx}] (\"{id}\")"),
+                _ => format!("nodes[{idx}]"),
+            };
+            if let Some(node_obj) = node.as_object() {
+                if let Some(pos) = node_obj.get("position") {
+                    let pos_probe = json!({
+                        "nodes": [{ "id": "__probe", "position": pos, "data": { "label": "" } }]
+                    });
+                    if let Err(pos_err) = serde_json::from_value::<PipelineDoc>(pos_probe) {
+                        return format!("not a valid pipeline: {prefix}.position: {pos_err}");
+                    }
+                }
+                if let Some(data) = node_obj.get("data") {
+                    let data_probe = json!({
+                        "nodes": [{ "id": "__probe", "position": { "x": 0.0, "y": 0.0 }, "data": data }]
+                    });
+                    if let Err(data_err) = serde_json::from_value::<PipelineDoc>(data_probe) {
+                        return format!("not a valid pipeline: {prefix}.data: {data_err}");
+                    }
+                }
+            }
+            return format!("not a valid pipeline: {prefix}: {node_err}");
+        }
+    }
+
+    if let Some(edges) = obj.get("edges").and_then(Value::as_array) {
+        for (idx, edge) in edges.iter().enumerate() {
+            let probe = json!({ "nodes": [], "edges": [edge] });
+            let Err(edge_err) = serde_json::from_value::<PipelineDoc>(probe) else {
+                continue;
+            };
+            let prefix = match edge.get("id").and_then(Value::as_str) {
+                Some(id) if !id.is_empty() => format!("edges[{idx}] (\"{id}\")"),
+                _ => format!("edges[{idx}]"),
+            };
+            if let Some(edge_obj) = edge.as_object() {
+                if let Some(data) = edge_obj.get("data") {
+                    let data_probe = json!({
+                        "nodes": [],
+                        "edges": [{ "id": "__e", "source": "a", "target": "b", "data": data }]
+                    });
+                    if let Err(data_err) = serde_json::from_value::<PipelineDoc>(data_probe) {
+                        return format!("not a valid pipeline: {prefix}.data: {data_err}");
+                    }
+                }
+            }
+            return format!("not a valid pipeline: {prefix}: {edge_err}");
+        }
+    }
+
+    format!("not a valid pipeline: {err}")
 }
 
 fn resolve_duckdb(explicit: Option<&str>) -> Option<PathBuf> {
@@ -3800,5 +3865,85 @@ mod replication_actor {
             [("definition", "mcp"), ("stop-requested", "swarm agent Fixer"), ("reload-requested", "mcp")],
             "who each action is recorded as"
         );
+    }
+}
+
+#[cfg(test)]
+mod pipeline_error_location {
+    use super::*;
+
+    #[test]
+    fn missing_node_data_label_names_node_index_id_and_data_path() {
+        let bad_pipeline = json!({
+            "nodes": [{
+                "id": "source_csv",
+                "type": "source",
+                "label": "Orders CSV Source",
+                "position": { "x": 0, "y": 0 },
+                "data": {
+                    "componentId": "src.csv",
+                    "properties": { "path": "data/orders.csv" }
+                }
+            }],
+            "edges": []
+        });
+
+        let err = to_doc(&bad_pipeline).unwrap_err();
+        assert!(err.contains("nodes[0] (\"source_csv\").data"), "unexpected error: {err}");
+        assert!(err.contains("missing field `label`"), "unexpected error: {err}");
+
+        let val_err = t_validate_pipeline(&json!({ "pipeline": bad_pipeline })).unwrap_err();
+        assert!(val_err.contains("nodes[0] (\"source_csv\").data"), "unexpected validate error: {val_err}");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let create_err = t_create_pipeline(&json!({
+            "workspace": tmp.path().to_string_lossy(),
+            "name": "Orders",
+            "pipeline": bad_pipeline
+        }))
+        .unwrap_err();
+        assert!(create_err.contains("nodes[0] (\"source_csv\").data"), "unexpected create error: {create_err}");
+    }
+
+    #[test]
+    fn invalid_second_node_position_and_edge_data_report_exact_path() {
+        let bad_pos = json!({
+            "nodes": [
+                { "id": "n0", "position": { "x": 0, "y": 0 }, "data": { "label": "ok" } },
+                { "id": "n1", "position": { "x": 10 }, "data": { "label": "bad pos" } }
+            ],
+            "edges": []
+        });
+        let err = to_doc(&bad_pos).unwrap_err();
+        assert!(err.contains("nodes[1] (\"n1\").position"), "unexpected error: {err}");
+
+        let bad_edge = json!({
+            "nodes": [],
+            "edges": [
+                { "id": "e1", "source": "n0", "target": "n1", "data": {} }
+            ]
+        });
+        let err = to_doc(&bad_edge).unwrap_err();
+        assert!(err.contains("edges[0] (\"e1\").data"), "unexpected error: {err}");
+        assert!(err.contains("connectionType"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn create_and_validate_schemas_document_node_data_shape() {
+        let tools = list_tools();
+        for name in ["create_pipeline", "validate_pipeline"] {
+            let desc = tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["name"] == name)
+                .unwrap()["inputSchema"]["properties"]["pipeline"]["description"]
+                .as_str()
+                .unwrap();
+            assert!(desc.contains("data"), "{name} description missing data: {desc}");
+            assert!(desc.contains("label"), "{name} description missing label: {desc}");
+            assert!(desc.contains("componentId"), "{name} description missing componentId: {desc}");
+            assert!(desc.contains("properties"), "{name} description missing properties: {desc}");
+        }
     }
 }
